@@ -6,23 +6,6 @@ use App\Enums\IssueStatus;
 use App\Models\Project;
 use App\Models\User;
 use Database\Seeders\DatabaseSeeder;
-use Illuminate\Validation\ValidationException;
-
-/**
- * The error messages, by field, that an action refuses with.
- *
- * @return array<string, list<string>>
- */
-function refusal(Closure $attempt): array
-{
-    try {
-        $attempt();
-    } catch (ValidationException $exception) {
-        return $exception->errors();
-    }
-
-    return [];
-}
 
 test('creating a project stores its name and key and starts the issue counter at 0', function () {
     $project = app(CreateProject::class)->handle('Caitlin', 'CTLN');
