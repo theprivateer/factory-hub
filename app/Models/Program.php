@@ -34,7 +34,7 @@ class Program extends Model implements Actor, AuthenticatableContract, OAuthenti
      */
     public static function nameIsTaken(string $name): bool
     {
-        return static::query()->whereRaw('lower(name) = ?', [mb_strtolower($name)])->exists();
+        return static::findByName($name) !== null;
     }
 
     /**
