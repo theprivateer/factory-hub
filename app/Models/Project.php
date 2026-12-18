@@ -6,14 +6,20 @@ use App\Enums\IssueStatus;
 use Database\Factories\ProjectFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Casts\Attribute;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use LogicException;
 
 /**
  * A project: a name and a key, which prefixes every issue number in it. Every project uses the same statuses.
+ *
+ * `last_issue_number` is the last number given out in the project. It's only ever moved through
+ * allocateIssueNumber(), which locks the row.
  *
  * @property int $id
  * @property string $name
@@ -21,6 +27,8 @@ use LogicException;
  * @property int $last_issue_number
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
+ * @property-read Collection<int, Issue> $issues
+ * @property-read Collection<int, Initiative> $initiatives
  */
 #[Fillable(['name', 'key'])]
 class Project extends Model
@@ -87,6 +95,48 @@ class Project extends Model
     public function hasIssues(): bool
     {
         return $this->last_issue_number > 0;
+    }
+
+    /**
+     * Give out the project's next issue number. It locks the project row and counts on from what's in the database,
+     * never from this model, so two requests holding the same stale project still get different numbers. Call it
+     * inside the transaction that saves the issue, so the lock is held until the issue is saved and a failed save
+     * gives the number back.
+     */
+    public function allocateIssueNumber(): int
+    {
+        return DB::transaction(function (): int {
+            $locked = static::query()->whereKey($this->getKey())->lockForUpdate()->firstOrFail();
+
+            $number = $locked->last_issue_number + 1;
+
+            static::query()->whereKey($locked->getKey())->update(['last_issue_number' => $number]);
+
+            $this->last_issue_number = $number;
+            $this->syncOriginalAttribute('last_issue_number');
+
+            return $number;
+        });
+    }
+
+    /**
+     * The project's issues.
+     *
+     * @return HasMany<Issue, $this>
+     */
+    public function issues(): HasMany
+    {
+        return $this->hasMany(Issue::class);
+    }
+
+    /**
+     * The project's initiatives.
+     *
+     * @return HasMany<Initiative, $this>
+     */
+    public function initiatives(): HasMany
+    {
+        return $this->hasMany(Initiative::class);
     }
 
     /**
