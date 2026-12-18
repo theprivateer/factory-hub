@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Contracts\Actor;
 use App\Enums\Role;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -14,6 +15,8 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
+use Laravel\Passport\Contracts\OAuthenticatable;
+use Laravel\Passport\HasApiTokens;
 
 /**
  * A person in Hub. People sign in with an emailed link; there are no passwords.
@@ -30,10 +33,10 @@ use Illuminate\Support\Str;
  */
 #[Fillable(['name', 'email', 'role'])]
 #[Hidden(['remember_token'])]
-class User extends Authenticatable
+class User extends Authenticatable implements Actor, OAuthenticatable
 {
     /** @use HasFactory<UserFactory> */
-    use HasFactory, Notifiable;
+    use HasApiTokens, HasFactory, Notifiable;
 
     /**
      * A new person is a member unless they're made an admin.
@@ -85,6 +88,11 @@ class User extends Authenticatable
     public function loginTokens(): HasMany
     {
         return $this->hasMany(LoginToken::class);
+    }
+
+    public function actorName(): string
+    {
+        return $this->name;
     }
 
     /**
