@@ -2,11 +2,15 @@
 
 namespace App\Providers;
 
+use App\Models\User;
 use Carbon\CarbonImmutable;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
-use Illuminate\Validation\Rules\Password;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -24,6 +28,7 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->configureDefaults();
+        $this->configureRateLimiting();
     }
 
     /**
@@ -36,15 +41,28 @@ class AppServiceProvider extends ServiceProvider
         DB::prohibitDestructiveCommands(
             app()->isProduction(),
         );
+    }
 
-        Password::defaults(fn (): ?Password => app()->isProduction()
-            ? Password::min(12)
-                ->mixedCase()
-                ->letters()
-                ->numbers()
-                ->symbols()
-                ->uncompromised()
-            : null,
-        );
+    /**
+     * Limit how often sign-in links can be asked for: 5 a minute for an address, and 20 a minute from one IP address.
+     */
+    protected function configureRateLimiting(): void
+    {
+        RateLimiter::for('sign-in-links', function (Request $request): array {
+            $tooMany = fn (): RedirectResponse => redirect()->route('login')
+                ->withInput($request->only('email'))
+                ->withErrors(['email' => 'Too many sign-in requests. Try again in a minute.']);
+
+            $email = $request->input('email');
+
+            return [
+                Limit::perMinute(5)
+                    ->by('email:'.(is_string($email) ? User::normaliseEmail($email) : ''))
+                    ->response($tooMany),
+                Limit::perMinute(20)
+                    ->by('ip:'.$request->ip())
+                    ->response($tooMany),
+            ];
+        });
     }
 }
