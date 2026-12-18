@@ -113,6 +113,19 @@ describe('numbering', function () {
         },
     ]);
 
+    test('an issue that fails after taking its number gives the number back', function () {
+        makeIssue($this->project, $this->person);
+
+        $unsaved = User::factory()->make(['id' => 999999]);
+
+        expect(fn () => makeIssue($this->project, $unsaved, arguments: ['actor' => $this->person]))
+            ->toThrow(QueryException::class);
+
+        expect(Issue::query()->count())->toBe(1)
+            ->and(DB::table('projects')->where('id', $this->project->id)->value('last_issue_number'))->toBe(1)
+            ->and(makeIssue($this->project, $this->person)->number)->toBe(2);
+    });
+
     test("the factory's issues take numbers from the counter, so CreateIssue carries on after them", function () {
         $made = Issue::factory()->inProject($this->project)->create();
 

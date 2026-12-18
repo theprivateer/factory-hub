@@ -209,6 +209,27 @@ describe('linear:check-branch-names', function () {
         'no list of issues' => ['{"title": "Mend the garden gate"}', 'has no list of issues.'],
     ]);
 
+    test('fails when it compared nothing', function (string $content, string $counts) {
+        file_put_contents($this->path, $content);
+
+        $this->artisan('linear:check-branch-names', ['path' => $this->path])
+            ->expectsOutput($counts)
+            ->expectsOutputToContain('has no issues to compare.')
+            ->doesntExpectOutputToContain('Water the plants')
+            ->assertFailed();
+    })->with([
+        'an empty object' => ['{}', 'Matched: 0. Differed: 0. Skipped: 0.'],
+        'an empty list' => ['[]', 'Matched: 0. Differed: 0. Skipped: 0.'],
+        'an empty list of issues' => ['{"issues": []}', 'Matched: 0. Differed: 0. Skipped: 0.'],
+        'every entry skipped' => [
+            json_encode(['issues' => [
+                ['id' => '0b6f3c9e-uuid', 'title' => 'Water the plants', 'gitBranchName' => 'feature/abc-10-water-the-plants'],
+                ['id' => 'ABC-10', 'title' => 'Water the plants'],
+            ]]),
+            'Matched: 0. Differed: 0. Skipped: 2.',
+        ],
+    ]);
+
     test('fails when there is no file', function () {
         unlink($this->path);
 

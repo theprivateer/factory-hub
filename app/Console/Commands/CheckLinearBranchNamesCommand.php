@@ -15,7 +15,7 @@ use JsonException;
  *
  * The export is private and this repo is public, so it never prints the export's content, at any verbosity: only how
  * many entries matched, differed and were skipped, and errors that are fixed sentences. It fails when any differ, so a
- * mismatch shows in the exit code too. An entry is skipped when it isn't an object, lacks a string id, title or
+ * mismatch shows in the exit code too, and when none were compared, so a file in the wrong shape can't pass. An entry is skipped when it isn't an object, lacks a string id, title or
  * gitBranchName, or its id isn't a key and a number, such as HUB-5.
  */
 #[Signature('linear:check-branch-names {path : A Linear export: JSON with an "issues" list, or a list, of issues with id, title and gitBranchName}')]
@@ -71,6 +71,12 @@ class CheckLinearBranchNamesCommand extends Command
         }
 
         $this->line("Matched: {$matched}. Differed: {$differed}. Skipped: {$skipped}.");
+
+        if ($matched + $differed === 0) {
+            $this->components->error("{$path} has no issues to compare.");
+
+            return self::FAILURE;
+        }
 
         return $differed === 0 ? self::SUCCESS : self::FAILURE;
     }
