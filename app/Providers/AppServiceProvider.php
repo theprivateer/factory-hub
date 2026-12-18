@@ -53,9 +53,11 @@ class AppServiceProvider extends ServiceProvider
                 ->withInput($request->only('email'))
                 ->withErrors(['email' => 'Too many sign-in requests. Try again in a minute.']);
 
+            $email = $request->input('email');
+
             return [
                 Limit::perMinute(5)
-                    ->by('email:'.User::normaliseEmail((string) $request->input('email')))
+                    ->by('email:'.(is_string($email) ? User::normaliseEmail($email) : ''))
                     ->response($tooMany),
                 Limit::perMinute(20)
                     ->by('ip:'.$request->ip())

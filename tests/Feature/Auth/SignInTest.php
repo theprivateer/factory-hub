@@ -86,8 +86,26 @@ test('case and spaces in the email do not matter', function () {
 });
 
 test('an email address is required', function () {
+    $this->post('/login', [])
+        ->assertSessionHasErrors('email');
+
+    $this->post('/login', ['email' => ''])
+        ->assertSessionHasErrors('email');
+});
+
+test('an email address must be valid', function () {
     $this->post('/login', ['email' => 'not an email'])
         ->assertSessionHasErrors('email');
+});
+
+test('an email sent as a list gets a validation error, not a server error', function () {
+    Notification::fake();
+
+    $this->post('/login', ['email' => ['ada@example.com']])
+        ->assertRedirect()
+        ->assertSessionHasErrors('email');
+
+    Notification::assertNothingSent();
 });
 
 test('the link in the email is built from APP_URL, not the request host', function () {
