@@ -108,6 +108,26 @@ test("revoking never touches another program's token or a person's", function ()
         ->and($person->tokens()->where('revoked', false)->count())->toBe(1);
 });
 
+test("a token from an older programs' client still blocks its name, and can still be revoked by it", function () {
+    $program = Program::factory()->create(['name' => 'Factory']);
+    app(ClientRepository::class)->createPersonalAccessGrantClient('Old Hub programs', 'programs');
+    $older = $program->createToken('Runner', ['*'])->getToken();
+    $this->travel(1)->minute();
+    app(ClientRepository::class)->createPersonalAccessGrantClient('Hub programs', 'programs');
+
+    expect($older)->toBeInstanceOf(Token::class)
+        ->and(app(ClientRepository::class)->personalAccessClient('programs')->getKey())->not->toBe($older?->client_id)
+        ->and(app(RevokeProgramToken::class)->live($program)->pluck('name')->all())->toBe(['Runner'])
+        ->and(refusal(fn () => app(CreateProgramToken::class)->handle($program, 'Runner')))
+        ->toBe(['name' => ['Factory already has a token called Runner.']]);
+
+    $revoked = app(RevokeProgramToken::class)->handle($program, 'Runner');
+
+    expect($revoked->id)->toBe($older?->id)
+        ->and($revoked->fresh()?->revoked)->toBeTrue()
+        ->and(app(RevokeProgramToken::class)->live($program))->toBeEmpty();
+});
+
 test('program:create makes a program, and fails with the reason', function () {
     $this->artisan('program:create', ['name' => 'Factory'])
         ->expectsOutputToContain('Created Factory')
