@@ -17,6 +17,7 @@ class UpdateProject
      */
     public function handle(Project $project, string $name, string $key): Project
     {
+        $name = trim($name);
         $key = Project::normaliseKey($key);
 
         $validator = Validator::make(

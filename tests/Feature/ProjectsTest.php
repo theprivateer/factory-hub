@@ -37,6 +37,17 @@ test('a key is upper-cased and trimmed', function () {
     $this->assertDatabaseHas('projects', ['key' => 'CTLN']);
 });
 
+test('a name is trimmed when a project is created or updated', function () {
+    $project = app(CreateProject::class)->handle(' Caitlin ', 'CTLN');
+
+    expect($project->name)->toBe('Caitlin');
+
+    app(UpdateProject::class)->handle($project, '  Hub  ', 'CTLN');
+
+    expect($project->fresh()->name)->toBe('Hub');
+    expect(refusal(fn () => app(CreateProject::class)->handle('   ', 'HUB')))->toHaveKey('name');
+});
+
 test('valid keys are accepted', function (string $key) {
     expect(app(CreateProject::class)->handle('Project', $key)->key)->toBe($key);
 })->with(['HUB', 'CTLN', 'AB', 'A1B2C']);
