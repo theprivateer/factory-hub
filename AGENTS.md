@@ -1,3 +1,15 @@
+# Hub
+
+## Before pushing
+
+GitHub Actions' `tests` workflow is switched off for this repository, as it is for Caitlin's: it can't install Flux Pro without the licence, and nothing checks a push once it's made. Before every push, run the whole of what CI would run, and push only when it all passes:
+
+```bash
+npm run build && composer ci:check
+```
+
+`composer ci:check` is Pint in test mode, PHPStan and the whole Pest suite. Run it on the commit being pushed, not an earlier one. Say in the reply what was run and how it went. If something fails that isn't from the change being pushed, say so rather than pushing anyway. To turn CI back on, enable the workflow under the repository's Actions tab (it's `.github/workflows/tests.yml`), after adding the Flux Pro credentials as secrets, the way Caitlin's workflow uses them.
+
 <laravel-boost-guidelines>
 === foundation rules ===
 
