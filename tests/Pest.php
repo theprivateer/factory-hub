@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 /*
@@ -44,7 +45,18 @@ expect()->extend('toBeOne', function () {
 |
 */
 
-function something()
+/**
+ * The error messages, by field, that an action refuses with.
+ *
+ * @return array<string, list<string>>
+ */
+function refusal(Closure $attempt): array
 {
-    // ..
+    try {
+        $attempt();
+    } catch (ValidationException $exception) {
+        return $exception->errors();
+    }
+
+    return [];
 }
