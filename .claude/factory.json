@@ -1,0 +1,45 @@
+{
+  "linear": {
+    "team": "Hub",
+    "key": "HUB"
+  },
+  "state": ".scratchpad/linear",
+  "repos": {
+    "web": {
+      "path": "~/Herd/factory-hub",
+      "worktrees": "~/Herd/factory-hub-worktrees",
+      "stack": "laravel",
+      "checks": [
+        "npm run build",
+        "composer ci:check"
+      ],
+      "qa": {
+        "port": 8127,
+        "password": "password",
+        "people": "test@example.com, from database/seeders/DatabaseSeeder.php (until HUB-1 seeds Phil as the admin)",
+        "database": {
+          "connection": "pgsql",
+          "seed": "DatabaseSeeder"
+        }
+      }
+    }
+  },
+  "never_touch": {
+    "tools": [],
+    "commands": [
+      "forge"
+    ],
+    "notes": [
+      "No Forge: deploying is Phil's.",
+      "Linear's real data: Hub's code and tests never call Linear's API. The migration's tests use recorded responses.",
+      "The other projects' repos (caitlin, secondbrain, factory, subworthy, blog): Hub's issues may read them for patterns to copy, but changes to them belong to their own issues in their own Linear teams.",
+      "The other apps' databases on Herd's Postgres server, such as caitlin and secondbrain."
+    ]
+  },
+  "guidance": [
+    "Hub replaces Linear for Phil's projects. Its words: a project is what Linear calls a team (it owns the key and issue numbers), an initiative is what Linear calls a project, and an issue's person is its reporter (there's no assignee). Programs (the factory, the capture processor, Caitlin) act with identities of their own.",
+    "The decisions behind every HUB issue are numbered in ~/Herd/factory-hub/.scratchpad/linear-usage.md, and the plan is in ~/Herd/factory-hub/.scratchpad/scope.md. Read the decisions an issue's Agent notes name.",
+    "Caitlin, Second brain and Subworthy already do much of what Hub needs (Postgres full-text search, uploads straight to R2, an MCP server with Passport, backups): copy their approach rather than inventing a new one.",
+    "The screens, the MCP tools and the HTTP API call the same actions, so a rule added to one applies to all of them."
+  ]
+}
