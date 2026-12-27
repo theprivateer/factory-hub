@@ -23,6 +23,8 @@ class DatabaseSeeder extends Seeder
         $this->seedAdmin('Test User', 'test@example.com');
 
         $this->seedProjects();
+
+        $this->call(LabelSeeder::class);
     }
 
     /**
