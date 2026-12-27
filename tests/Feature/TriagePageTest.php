@@ -23,22 +23,6 @@ beforeEach(function () {
 });
 
 /**
- * The titles in the list, in order.
- *
- * @return list<string>
- */
-function listedTitles(Testable|string $page): array
-{
-    $html = $page instanceof Testable ? $page->html() : $page;
-    $document = HTMLDocument::createFromString($html, LIBXML_NOERROR);
-
-    return array_map(
-        fn (Element $link): string => trim($link->textContent),
-        iterator_to_array($document->querySelectorAll('[data-flux-row] a'), false),
-    );
-}
-
-/**
  * The text of the toast a component asked for, if any.
  */
 function expectToast(Testable $page, string $text): void

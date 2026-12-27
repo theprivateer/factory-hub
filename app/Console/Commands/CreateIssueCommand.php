@@ -4,6 +4,8 @@ namespace App\Console\Commands;
 
 use App\Actions\Issues\CreateIssue;
 use App\Contracts\Actor;
+use App\Enums\IssuePriority;
+use App\Enums\IssueStatus;
 use App\Models\Label;
 use App\Models\Program;
 use App\Models\Project;
@@ -14,6 +16,7 @@ use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Process\Pool;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -30,6 +33,8 @@ use Illuminate\Validation\ValidationException;
     {title : The issue\'s title}
     {reporter : The reporter\'s email address}
     {--description= : The description, in Markdown}
+    {--status= : The status to start in, such as in_progress, in any case; without it, triage}
+    {--priority= : none, urgent, high, medium or low, in any case; without it, none}
     {--label=* : A label to add, by name in any case; give it once for each label}
     {--program= : The program making it, such as "Factory"; without it, the reporter makes it}
     {--count=1 : How many to make at the same moment, each in a process of its own (1 to 50)}
@@ -97,6 +102,26 @@ class CreateIssueCommand extends Command
             }
         }
 
+        $statusName = $this->option('status');
+        $status = $statusName === null ? IssueStatus::Triage : IssueStatus::tryFrom(Str::lower(trim((string) $statusName)));
+
+        if ($status === null) {
+            $this->components->error("There's no status called {$statusName}.");
+
+            return self::FAILURE;
+        }
+
+        $priorityName = $this->option('priority');
+        $priority = $priorityName === null ? IssuePriority::None : collect(IssuePriority::cases())->first(
+            fn (IssuePriority $case): bool => Str::lower($case->name) === Str::lower(trim((string) $priorityName)),
+        );
+
+        if ($priority === null) {
+            $this->components->error("There's no priority called {$priorityName}.");
+
+            return self::FAILURE;
+        }
+
         /** @var Collection<int, Label> $labels */
         $labels = new Collection;
 
@@ -121,7 +146,7 @@ class CreateIssueCommand extends Command
             $this->waitUntil((float) $at);
         }
 
-        return $this->createOne($create, $actor, $project, $reporter, $labels);
+        return $this->createOne($create, $actor, $project, $reporter, $status, $priority, $labels);
     }
 
     /**
@@ -129,8 +154,15 @@ class CreateIssueCommand extends Command
      *
      * @param  Collection<int, Label>  $labels
      */
-    private function createOne(CreateIssue $create, Actor $actor, Project $project, User $reporter, Collection $labels): int
-    {
+    private function createOne(
+        CreateIssue $create,
+        Actor $actor,
+        Project $project,
+        User $reporter,
+        IssueStatus $status,
+        IssuePriority $priority,
+        Collection $labels,
+    ): int {
         $description = $this->option('description');
 
         try {
@@ -140,6 +172,8 @@ class CreateIssueCommand extends Command
                 $reporter,
                 (string) $this->argument('title'),
                 description: $description === null ? null : (string) $description,
+                status: $status,
+                priority: $priority,
                 labels: $labels,
             );
         } catch (ValidationException $e) {
@@ -173,6 +207,12 @@ class CreateIssueCommand extends Command
 
         if ($this->option('description') !== null) {
             $command[] = '--description='.$this->option('description');
+        }
+
+        foreach (['status', 'priority'] as $option) {
+            if ($this->option($option) !== null) {
+                $command[] = "--{$option}=".$this->option($option);
+            }
         }
 
         foreach ((array) $this->option('label') as $label) {

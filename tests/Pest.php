@@ -1,7 +1,10 @@
 <?php
 
+use Dom\Element;
+use Dom\HTMLDocument;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
+use Livewire\Features\SupportTesting\Testable;
 use Tests\TestCase;
 
 /*
@@ -44,6 +47,22 @@ expect()->extend('toBeOne', function () {
 | global functions to help you to reduce the number of lines of code in your test files.
 |
 */
+
+/**
+ * The titles in a page's list, in order.
+ *
+ * @return list<string>
+ */
+function listedTitles(Testable|string $page): array
+{
+    $html = $page instanceof Testable ? $page->html() : $page;
+    $document = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+
+    return array_map(
+        fn (Element $link): string => trim($link->textContent),
+        iterator_to_array($document->querySelectorAll('[data-flux-row] a'), false),
+    );
+}
 
 /**
  * The error messages, by field, that an action refuses with.
