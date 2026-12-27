@@ -9,7 +9,7 @@ use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * Makes comments without touching their issues, as AddComment would.
+ * Makes comments without updating their issues' `updated_at`; AddComment does that.
  *
  * @extends Factory<Comment>
  */
