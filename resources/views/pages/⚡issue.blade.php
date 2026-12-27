@@ -147,7 +147,18 @@ new class extends Component
             Flux::toast(variant: 'success', text: __('Title changed.'));
         }
 
+        // The tab's title is outside what Livewire updates. It's passed as data, so it's never run as script or HTML.
+        $this->js('(title) => { document.title = title }', $this->pageTitle().' - '.config('app.name', 'Hub'));
+
         $this->closeTitle();
+    }
+
+    /**
+     * The page's title. The layout adds the app's name after it.
+     */
+    private function pageTitle(): string
+    {
+        return $this->issue->identifier().' '.$this->issue->title;
     }
 
     private function closeTitle(): void
@@ -445,7 +456,7 @@ new class extends Component
             'incomingLinks.issue.project',
         ]);
 
-        return $this->view()->title($this->issue->identifier().' '.$this->issue->title);
+        return $this->view()->title($this->pageTitle());
     }
 };
 ?>

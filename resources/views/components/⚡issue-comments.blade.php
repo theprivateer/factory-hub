@@ -25,8 +25,19 @@ new class extends Component
      */
     public const int FORMATTED_BYTES = 500 * 1024;
 
+    /**
+     * How long after a comment is added a press on the emptied box is taken as the second of a double click.
+     */
+    public const int DOUBLE_CLICK_MS = 1000;
+
     #[Locked]
     public Issue $issue;
+
+    /**
+     * When a comment was last added here, in milliseconds.
+     */
+    #[Locked]
+    public ?int $addedAt = null;
 
     /**
      * The page asked for; null is the newest.
@@ -59,13 +70,21 @@ new class extends Component
     /**
      * Add the comment as the person signed in. The focus goes to the box either way, because the button pressed is
      * disabled while the request runs, which drops it.
+     *
+     * The second press of a double click can come once the first has emptied the box. It's ignored, because saying that
+     * a comment can't be blank would look as if the first had failed.
      */
     public function add(): void
     {
         $this->js("document.getElementById('comment-body')?.focus()");
 
+        if ($this->body === '' && $this->addedAt !== null && now()->getTimestampMs() - $this->addedAt < self::DOUBLE_CLICK_MS) {
+            return;
+        }
+
         app(AddComment::class)->handle(auth()->user(), $this->issue, $this->body);
 
+        $this->addedAt = now()->getTimestampMs();
         $this->reset('body', 'page');
         $this->resetValidation();
         unset($this->comments);

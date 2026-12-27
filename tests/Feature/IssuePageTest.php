@@ -2,6 +2,7 @@
 
 use App\Actions\Issues\ChangeIssueDescription;
 use App\Actions\Issues\ChangeIssueStatus;
+use App\Actions\Issues\ChangeIssueTitle;
 use App\Actions\Issues\CreateIssue;
 use App\Actions\Issues\LinkIssues;
 use App\Actions\Markdown\RenderMarkdown;
@@ -171,14 +172,27 @@ test('whoever last moved it to In Progress is shown, with a heading for whether 
 describe('title', function () {
     test('a new title is saved and shown, and the focus goes in and out of the field', function () {
         $page = issuePage()->call('editTitle')->assertSet('title', 'Mend <b>the</b> gate');
+        $page->assertJs("document.getElementById('issue-title')?.focus()");
         expect(issueDocument($page)->querySelector('#issue-title'))->not->toBeNull();
 
         $page->set('title', ' Mend the fence ')->call('saveTitle')->assertHasNoErrors()->assertSet('editingTitle', false);
 
+        $page->assertJs("document.getElementById('edit-title')?.focus()");
         expectToast($page, 'Title changed.');
         expect(shownTexts($page, 'h1'))->toBe(['Mend the fence'])
+            ->and(issueDocument($page)->querySelector('#edit-title'))->not->toBeNull()
             ->and($this->issue->fresh()->title)->toBe('Mend the fence')
             ->and(IssueChange::query()->sole()->actor->is($this->person))->toBeTrue();
+    });
+
+    test("the browser tab's title follows a new title, given to the script as text", function () {
+        $title = '</title><script>alert("1")</script> \' + x';
+
+        $page = issuePage()->call('editTitle')->set('title', $title)->call('saveTitle')->assertHasNoErrors();
+
+        $reloaded = issueDocument($this->get('/issues/HUB-1')->assertOk()->getContent())->title;
+        expect($reloaded)->toContain($title);
+        $page->assertJs('(title) => { document.title = title }', $reloaded);
     });
 
     test('cancelling leaves the title, and saving with nothing being edited does nothing', function () {
@@ -428,12 +442,37 @@ describe('comments', function () {
             ->and(shownTexts($page, 'li time'))->toHaveCount(1);
     });
 
-    test('a blank comment is refused, and a second press after adding adds nothing', function () {
+    test('a blank comment is refused, and what was typed is kept', function (string $body) {
         Livewire::test('issue-comments', ['issue' => $this->issue])
-            ->set('body', " \n ")->call('add')->assertHasErrors('body')->assertSee("A comment can't be blank.")
-            ->set('body', 'Once')->call('add')->call('add')->assertHasErrors('body');
+            ->set('body', $body)->call('add')->assertHasErrors('body')->assertSee("A comment can't be blank.")
+            ->assertSet('body', $body);
+
+        expect(Comment::query()->count())->toBe(0);
+    })->with(['nothing' => [''], 'white space' => [" \n "]]);
+
+    test('the second press of a double click adds nothing and says nothing, and a later press is refused', function () {
+        $this->freezeTime();
+        $page = Livewire::test('issue-comments', ['issue' => $this->issue])->set('body', 'Once')->call('add');
+
+        $this->travel(900)->milliseconds();
+        $page->call('add')->assertHasNoErrors()->assertDontSee("A comment can't be blank.")
+            ->assertJs("document.getElementById('comment-body')?.focus()");
+
+        $this->travel(200)->milliseconds();
+        $page->call('add')->assertHasErrors('body')->assertSee("A comment can't be blank.");
 
         expect(Comment::query()->count())->toBe(1);
+    });
+
+    test('a different comment straight after another is added, and white space is refused', function () {
+        $this->freezeTime();
+
+        Livewire::test('issue-comments', ['issue' => $this->issue])
+            ->set('body', 'First')->call('add')
+            ->set('body', 'Second')->call('add')->assertHasNoErrors()
+            ->set('body', ' ')->call('add')->assertHasErrors('body');
+
+        expect(Comment::query()->orderBy('id')->pluck('body')->all())->toBe(['First', 'Second']);
     });
 
     test("a program's comment has a badge, and its HTML is shown as text", function () {
@@ -512,12 +551,17 @@ describe('changes', function () {
 
 test('the number of queries does not grow with the comments, links, sub-issues, labels or changes', function () {
     $add = function (int $count): void {
-        foreach (range(1, $count) as $ignored) {
+        foreach (range(1, $count) as $number) {
             Comment::factory()->for($this->issue)->by(User::factory()->create())->create();
             Comment::factory()->for($this->issue)->by(Program::factory()->create())->create();
             Issue::factory()->create(['parent_id' => $this->issue->id]);
             app(LinkIssues::class)->handle($this->person, $this->issue, IssueLinkType::Related, Issue::factory()->create());
             $this->issue->labels()->attach(Label::factory()->inGroup(LabelGroup::factory()->create())->create());
+
+            foreach ([User::factory()->create(), Program::factory()->create()] as $actor) {
+                app(ChangeIssueTitle::class)->handle($actor, $this->issue, "Title {$number} of {$count} by {$actor->name}");
+                $this->issue->recordStatus(IssueStatus::Todo, $actor);
+            }
         }
     };
     $queries = function (): int {
@@ -534,5 +578,6 @@ test('the number of queries does not grow with the comments, links, sub-issues, 
     $add(18);
 
     expect($withTwo)->toBeGreaterThan(0)
-        ->and($queries())->toBe($withTwo);
+        ->and($queries())->toBe($withTwo)
+        ->and([IssueChange::query()->count(), IssueStatusChange::query()->count()])->toBe([40, 40]);
 });
