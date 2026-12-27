@@ -121,17 +121,14 @@ new class extends Component
                 text: __(':issue moved to :status.', ['issue' => $issue->identifier(), 'status' => $status->label()]),
             );
         } catch (ValidationException $e) {
-            // The counts are refreshed whether or not it moved.
-            $this->dispatch('triage-changed');
-
             if (! isset($e->errors()['status'])) {
+                // The counts are refreshed whether or not it moved.
+                $this->dispatch('triage-changed');
+
                 throw $e;
             }
 
             Flux::toast(variant: 'warning', text: $e->errors()['status'][0]);
-            $this->closeDuplicate();
-
-            return;
         }
 
         $this->dispatch('triage-changed');
@@ -240,7 +237,7 @@ new class extends Component
 
                 <flux:table.rows>
                     @foreach ($this->issues as $issue)
-                        <flux:table.row :key="$issue->id" wire:key="issue-{{ $issue->id }}">
+                        <flux:table.row :key="$issue->id">
                             <flux:table.cell class="tabular-nums">{{ $issue->identifier() }}</flux:table.cell>
                             <flux:table.cell variant="strong" class="min-w-64 whitespace-normal! wrap-anywhere">
                                 <flux:link :href="route('issues.show', $issue->identifier())" variant="ghost" wire:navigate>{{ $issue->title }}</flux:link>

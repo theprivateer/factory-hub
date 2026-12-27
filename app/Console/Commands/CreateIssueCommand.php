@@ -102,7 +102,7 @@ class CreateIssueCommand extends Command
 
         foreach ((array) $this->option('label') as $name) {
             $name = trim((string) $name);
-            $label = Label::query()->whereRaw('lower(name) = ?', [mb_strtolower($name)])->first();
+            $label = Label::findByName($name);
 
             if ($label === null) {
                 $this->components->error("There's no label called {$name}.");

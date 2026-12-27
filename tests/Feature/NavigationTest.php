@@ -18,7 +18,16 @@ use Livewire\Livewire;
  */
 function sidebarLinks(User $user, string $path): array
 {
-    $html = test()->actingAs($user)->get($path)->assertOk()->getContent();
+    return sidebarLinksIn(test()->actingAs($user)->get($path)->assertOk()->getContent());
+}
+
+/**
+ * The same links, read from HTML that holds them.
+ *
+ * @return list<array{path: string, text: string, count: string|null, current: bool}>
+ */
+function sidebarLinksIn(string $html): array
+{
     $links = HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelectorAll('a[data-flux-sidebar-item]');
 
     return array_map(fn (Element $link): array => [
@@ -216,21 +225,18 @@ test('the sidebar counts again after a move, and keeps the current page marked',
     $this->actingAs(User::factory()->create());
 
     $sidebar = Livewire::test('sidebar-nav', ['current' => 'projects.triage', 'projectId' => $hub->id]);
-    $links = function () use ($sidebar): array {
-        $page = HTMLDocument::createFromString($sidebar->html(), LIBXML_NOERROR);
-
-        return array_map(fn (Element $link): array => [
-            (string) parse_url($link->getAttribute('href'), PHP_URL_PATH),
-            ($badge = $link->querySelector('[data-flux-navlist-badge]')) ? trim($badge->textContent) : null,
-            $link->hasAttribute('data-current'),
-        ], iterator_to_array($page->querySelectorAll('a[data-flux-sidebar-item]'), false));
-    };
-    expect($links())->toContain(['/triage', '2', false], ['/projects/HUB/triage', '2', true]);
+    expect(sidebarLinksIn($sidebar->html()))->toContain(
+        ['path' => '/triage', 'text' => 'Triage', 'count' => '2', 'current' => false],
+        ['path' => '/projects/HUB/triage', 'text' => 'Triage', 'count' => '2', 'current' => true],
+    );
 
     $issue->forceFill(['status' => IssueStatus::Backlog])->save();
     $sidebar->dispatch('triage-changed');
 
-    expect($links())->toContain(['/triage', '1', false], ['/projects/HUB/triage', '1', true]);
+    expect(sidebarLinksIn($sidebar->html()))->toContain(
+        ['path' => '/triage', 'text' => 'Triage', 'count' => '1', 'current' => false],
+        ['path' => '/projects/HUB/triage', 'text' => 'Triage', 'count' => '1', 'current' => true],
+    );
 });
 
 test('the layout shows who is signed in', function () {

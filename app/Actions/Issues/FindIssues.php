@@ -3,7 +3,6 @@
 namespace App\Actions\Issues;
 
 use App\Models\Issue;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 
 /**
@@ -26,18 +25,17 @@ class FindIssues
 
         $exact = Issue::findByIdentifier($search);
 
-        if ($exact !== null && $except !== null && $exact->is($except)) {
+        if ($except?->is($exact)) {
             $exact = null;
         }
 
         $matches = Issue::query()
             ->whereLike('title', "%{$search}%")
-            ->when($except !== null, fn (Builder $query) => $query->whereKeyNot($except?->id))
-            ->when($exact !== null, fn (Builder $query) => $query->whereKeyNot($exact?->id))
+            ->whereKeyNot(array_filter([$except?->id, $exact?->id]))
             ->with('project')
             ->orderByDesc('created_at')
             ->orderByDesc('id')
-            ->limit($exact === null ? $limit : $limit - 1)
+            ->limit($limit)
             ->get();
 
         if ($exact !== null) {
