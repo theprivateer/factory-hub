@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Contracts\Actor;
+use App\Enums\IssueLinkType;
 use App\Enums\IssuePriority;
 use App\Enums\IssueStatus;
 use App\Enums\StatusType;
@@ -48,6 +49,8 @@ use Illuminate\Support\Str;
  * @property-read Collection<int, Issue> $children
  * @property-read Collection<int, Label> $labels
  * @property-read Collection<int, IssueStatusChange> $statusChanges
+ * @property-read Collection<int, IssueLink> $outgoingLinks
+ * @property-read Collection<int, IssueLink> $incomingLinks
  */
 #[Fillable(['title', 'description', 'status', 'priority', 'reporter_id', 'initiative_id', 'parent_id'])]
 class Issue extends Model
@@ -59,6 +62,11 @@ class Issue extends Model
      * The longest branch name Linear makes, in characters, counting `feature/` and the identifier.
      */
     public const int BRANCH_NAME_MAX = 60;
+
+    /**
+     * The biggest number the `number` column holds: Postgres's `integer` limit.
+     */
+    public const int NUMBER_MAX = 2_147_483_647;
 
     /**
      * A new issue starts in Triage, with no priority.
@@ -241,6 +249,85 @@ class Issue extends Model
     public function labels(): BelongsToMany
     {
         return $this->belongsToMany(Label::class)->withTimestamps(updatedAt: false);
+    }
+
+    /**
+     * The links stored from this issue: its related ones with a higher id, what it blocks and what it duplicates,
+     * oldest first.
+     *
+     * @return HasMany<IssueLink, $this>
+     */
+    public function outgoingLinks(): HasMany
+    {
+        return $this->hasMany(IssueLink::class, 'issue_id')->orderBy('id');
+    }
+
+    /**
+     * The links stored to this issue: its related ones with a lower id, what blocks it and what duplicates it, oldest
+     * first.
+     *
+     * @return HasMany<IssueLink, $this>
+     */
+    public function incomingLinks(): HasMany
+    {
+        return $this->hasMany(IssueLink::class, 'related_issue_id')->orderBy('id');
+    }
+
+    /**
+     * Remove the link to the issue this one is a duplicate of, if it has one, touching that issue. The status is left
+     * to the caller, which holds this issue's lock.
+     */
+    public function removeOriginalLink(): void
+    {
+        $link = $this->outgoingLinks()->where('type', IssueLinkType::DuplicateOf)->first();
+
+        if ($link === null) {
+            return;
+        }
+
+        $link->delete();
+        $link->relatedIssue->touch();
+    }
+
+    /**
+     * The issues this one has a kind of link to, named from this issue's end (BlockedBy gives what blocks it), oldest
+     * link first. It reads `outgoingLinks` and `incomingLinks`, so a screen can eager load them.
+     *
+     * @return Collection<int, Issue>
+     */
+    public function issuesLinkedAs(IssueLinkType $type): Collection
+    {
+        $links = collect([
+            ...($type->isStored() ? $this->outgoingLinks->where('type', $type)->all() : []),
+            ...($type->inverse()->isStored() ? $this->incomingLinks->where('type', $type->inverse())->all() : []),
+        ]);
+
+        return new Collection($links->sortBy('id')->map(
+            fn (IssueLink $link): Issue => $link->issue_id === $this->id ? $link->relatedIssue : $link->issue,
+        )->values()->all());
+    }
+
+    /**
+     * Find an issue by its identifier, such as `HUB-5`, in any case. Null when it isn't `KEY-<number>` or there's no
+     * such issue, including a number too big for the column, which Postgres would refuse to compare.
+     */
+    public static function findByIdentifier(string $identifier): ?self
+    {
+        if (preg_match('/^([a-z][a-z0-9]*)-([0-9]+)\z/i', $identifier, $matches) !== 1) {
+            return null;
+        }
+
+        // A string of digits past PHP's own limit casts to PHP_INT_MAX, so it's caught here too.
+        $number = (int) $matches[2];
+
+        if ($number > self::NUMBER_MAX) {
+            return null;
+        }
+
+        return static::query()
+            ->where('number', $number)
+            ->whereRelation('project', 'key', Project::normaliseKey($matches[1]))
+            ->first();
     }
 
     /**

@@ -357,6 +357,29 @@ describe('status', function () {
     });
 });
 
+describe('finding by identifier', function () {
+    test('an issue is found by its identifier, in any case', function (string $identifier) {
+        $issue = makeIssue($this->project, $this->person);
+        makeIssue(Project::factory()->create(['key' => 'CTLN']), $this->person);
+
+        expect(Issue::findByIdentifier($identifier)?->id)->toBe($issue->id);
+    })->with(['HUB-1', 'hub-1', 'HUB-001', 'HUB-000000000001']);
+
+    test('anything else finds nothing', function (string $identifier) {
+        makeIssue($this->project, $this->person);
+
+        expect(Issue::findByIdentifier($identifier))->toBeNull();
+    })->with(['HUB-99', 'XYZ-1', 'HUB', 'HUB-x', 'HUB-2147483647', 'HUB-99999999999']);
+
+    // Postgres throws on comparing its integer column with a bigger number; SQLite doesn't, so look for the query.
+    test('a number too big for the column is never looked up', function (string $identifier) {
+        DB::enableQueryLog();
+
+        expect(Issue::findByIdentifier($identifier))->toBeNull()
+            ->and(DB::getQueryLog())->toBe([]);
+    })->with(['HUB-2147483648', 'HUB-99999999999', 'HUB-99999999999999999999']);
+});
+
 describe('parents', function () {
     test('a sub-issue has its parent, and the parent lists it', function () {
         $parent = makeIssue($this->project, $this->person, 'Parent');
