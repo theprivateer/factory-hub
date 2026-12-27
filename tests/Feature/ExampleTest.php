@@ -1,7 +1,18 @@
 <?php
 
-test('returns a successful response', function () {
-    $response = $this->get('/');
+use App\Models\User;
 
-    $response->assertOk();
+test('a guest at the home page is sent to sign in', function () {
+    $this->get('/')->assertRedirect('/login');
+});
+
+test('a signed-in person sees who they are and can sign out', function () {
+    $user = User::factory()->create(['name' => 'Ada Admin']);
+
+    $this->actingAs($user)
+        ->get('/')
+        ->assertOk()
+        ->assertSee('Signed in as Ada Admin')
+        ->assertSee('action="'.route('logout').'"', escape: false)
+        ->assertSee('Sign out');
 });
