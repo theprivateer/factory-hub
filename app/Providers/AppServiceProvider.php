@@ -2,15 +2,19 @@
 
 namespace App\Providers;
 
+use App\Models\Program;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterval;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use Laravel\Passport\Passport;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -29,6 +33,29 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->configureDefaults();
         $this->configureRateLimiting();
+        $this->configureMorphMap();
+        $this->configurePassport();
+    }
+
+    /**
+     * Store an actor's type (App\Contracts\Actor) as `user` or `program` rather than its class name, so records keep
+     * their actor if a model moves. Not enforced: Livewire would throw when it serialises a model that isn't mapped.
+     */
+    protected function configureMorphMap(): void
+    {
+        Relation::morphMap([
+            'user' => User::class,
+            'program' => Program::class,
+        ]);
+    }
+
+    /**
+     * Personal access tokens, programs' and people's, last a year. Programs sign in through the `token-auth` middleware
+     * group (bootstrap/app.php); scopes and the OAuth screens come with the MCP server.
+     */
+    protected function configurePassport(): void
+    {
+        Passport::personalAccessTokensExpireIn(CarbonInterval::year());
     }
 
     /**

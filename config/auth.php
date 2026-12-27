@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Program;
 use App\Models\User;
 
 return [
@@ -42,6 +43,16 @@ return [
             'driver' => 'session',
             'provider' => 'users',
         ],
+
+        'api' => [
+            'driver' => 'passport',
+            'provider' => 'users',
+        ],
+
+        'program' => [
+            'driver' => 'passport',
+            'provider' => 'programs',
+        ],
     ],
 
     /*
@@ -65,6 +76,11 @@ return [
         'users' => [
             'driver' => 'eloquent',
             'model' => env('AUTH_MODEL', User::class),
+        ],
+
+        'programs' => [
+            'driver' => 'eloquent',
+            'model' => Program::class,
         ],
 
         // 'users' => [

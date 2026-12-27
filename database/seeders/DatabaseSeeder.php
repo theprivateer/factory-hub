@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Enums\Role;
+use App\Models\Program;
 use App\Models\Project;
 use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
@@ -25,6 +26,18 @@ class DatabaseSeeder extends Seeder
         $this->seedProjects();
 
         $this->call(LabelSeeder::class);
+
+        $this->seedPrograms();
+    }
+
+    /**
+     * Seed the programs that connect to Hub, found by their name. They get no tokens: make those with program:token.
+     */
+    protected function seedPrograms(): void
+    {
+        foreach (['Factory', 'Capture processor', 'Caitlin'] as $name) {
+            Program::query()->firstOrCreate(['name' => $name]);
+        }
     }
 
     /**
