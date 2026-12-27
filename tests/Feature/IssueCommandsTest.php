@@ -3,6 +3,8 @@
 use App\Actions\Issues\CreateIssue;
 use App\Actions\Issues\LinkIssues;
 use App\Enums\IssueLinkType;
+use App\Enums\IssuePriority;
+use App\Enums\IssueStatus;
 use App\Models\Issue;
 use App\Models\IssueLink;
 use App\Models\Label;
@@ -55,6 +57,49 @@ describe('issue:create', function () {
             ->and($issue->labels()->orderBy('name')->pluck('name')->all())->toBe(['Bug', 'Small job']);
     });
 
+    test('saves a status and priority, given in any case', function (string $status, string $priority) {
+        $this->artisan('issue:create', [
+            'project' => 'HUB', 'title' => 'Fix the widget', 'reporter' => 'person@example.com',
+            '--status' => $status, '--priority' => $priority,
+        ])->assertSuccessful();
+
+        $issue = Issue::query()->sole();
+        expect($issue->status)->toBe(IssueStatus::InProgress)
+            ->and($issue->priority)->toBe(IssuePriority::Urgent);
+    })->with([['in_progress', 'urgent'], ['IN_PROGRESS', 'Urgent']]);
+
+    test('an issue made outside Triage has one status change, by the actor, and its times', function (string $option, IssueStatus $status, bool $isStarted, bool $isCompleted) {
+        $this->artisan('issue:create', [
+            'project' => 'HUB', 'title' => 'Fix the widget', 'reporter' => 'person@example.com',
+            '--program' => 'Factory', '--status' => $option,
+        ])->assertSuccessful();
+
+        $issue = Issue::query()->sole();
+        $change = $issue->statusChanges()->sole();
+
+        expect($change->from_status)->toBeNull()
+            ->and($change->to_status)->toBe($status)
+            ->and($change->actor->is($this->program))->toBeTrue()
+            ->and($issue->started_at !== null)->toBe($isStarted)
+            ->and($issue->completed_at !== null)->toBe($isCompleted);
+    })->with([
+        'In Progress' => ['in_progress', IssueStatus::InProgress, true, false],
+        'Done' => ['done', IssueStatus::Done, false, true],
+    ]);
+
+    test('--count passes the status and priority on to each process', function () {
+        Process::fake(['*issue:create*' => Process::result('Created HUB-1: feature/hub-1-fix-the-widget')]);
+
+        $this->artisan('issue:create', [
+            'project' => 'HUB', 'title' => 'Fix the widget', 'reporter' => 'person@example.com',
+            '--status' => 'todo', '--priority' => 'none', '--count' => '2',
+        ])->assertSuccessful();
+
+        Process::assertRanTimes(fn (PendingProcess $process): bool => is_array($process->command)
+            && array_intersect(['--status=todo', '--priority=none'], $process->command) === ['--status=todo', '--priority=none'],
+            times: 2);
+    });
+
     test('--count passes the description and labels on to each process', function () {
         Label::factory()->create(['name' => 'Bug']);
         Label::factory()->create(['name' => 'Small job']);
@@ -85,6 +130,11 @@ describe('issue:create', function () {
         'an unknown reporter' => [['reporter' => 'nobody@example.com'], "There's no person with the email address nobody@example.com."],
         'an unknown program' => [['--program' => 'Nobody'], "There's no program called Nobody. Create one with program:create first."],
         'an empty title' => [['title' => '   '], 'The title field is required.'],
+        'an unknown status' => [['--status' => 'started'], "There's no status called started."],
+        'an unknown status with --count' => [['--status' => 'started', '--count' => '3'], "There's no status called started."],
+        'an unknown priority' => [['--priority' => '1'], "There's no priority called 1."],
+        'an unknown priority with --count' => [['--priority' => 'top', '--count' => '3'], "There's no priority called top."],
+        'the Duplicate status' => [['--status' => 'duplicate'], "Say which issue it's a duplicate of."],
         'an unknown label' => [['--label' => ['Nothing']], "There's no label called Nothing."],
         'an unknown label with --count' => [['--label' => ['Nothing'], '--count' => '3'], "There's no label called Nothing."],
         'a count of 0' => [['--count' => '0'], '--count must be from 1 to 50.'],

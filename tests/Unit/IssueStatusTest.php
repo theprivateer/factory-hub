@@ -20,6 +20,10 @@ test('each status has its value, label and type', function (string $value, Issue
         ->and($status->type())->toBe($type);
 })->with($statuses);
 
+test('only Done, Canceled and Duplicate are closed', function (IssueStatus $status) {
+    expect($status->isClosed())->toBe(in_array($status, [IssueStatus::Done, IssueStatus::Canceled, IssueStatus::Duplicate], true));
+})->with(IssueStatus::cases());
+
 test('the table covers every status, in order', function () use ($statuses) {
     expect(array_column($statuses, 1))->toBe(IssueStatus::cases());
 });

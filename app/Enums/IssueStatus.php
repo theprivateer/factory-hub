@@ -34,6 +34,17 @@ enum IssueStatus: string
     }
 
     /**
+     * Whether work on the issue is over, so lists leave it out unless it's asked for.
+     */
+    public function isClosed(): bool
+    {
+        return match ($this) {
+            self::Done, self::Canceled, self::Duplicate => true,
+            self::Triage, self::Backlog, self::Todo, self::InProgress, self::InReview => false,
+        };
+    }
+
+    /**
      * The type programs rely on.
      */
     public function type(): StatusType

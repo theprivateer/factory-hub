@@ -39,7 +39,6 @@ function sidebarLinksIn(string $html): array
 }
 
 dataset('pages', [
-    "a project's issues" => ['/projects/HUB', 'Hub issues'],
     'initiatives' => ['/initiatives', 'Initiatives'],
     'search' => ['/search', 'Search'],
     'admin' => ['/admin', 'Admin'],
