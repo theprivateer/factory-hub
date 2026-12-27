@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Enums\Role;
+use App\Models\Project;
 use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
@@ -20,6 +21,27 @@ class DatabaseSeeder extends Seeder
         $this->seedConfiguredAdmin();
 
         $this->seedAdmin('Test User', 'test@example.com');
+
+        $this->seedProjects();
+    }
+
+    /**
+     * Seed the projects Phil works in, found by their key.
+     */
+    protected function seedProjects(): void
+    {
+        $projects = [
+            'CTLN' => 'Caitlin',
+            'SEC' => 'Second Brain',
+            'FAC' => 'Software Factory',
+            'WEB' => 'Website',
+            'SUB' => 'Subworthy',
+            'HUB' => 'Hub',
+        ];
+
+        foreach ($projects as $key => $name) {
+            Project::query()->updateOrCreate(['key' => $key], ['name' => $name]);
+        }
     }
 
     /**
