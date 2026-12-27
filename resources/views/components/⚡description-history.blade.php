@@ -50,7 +50,7 @@ new class extends Component
     }
 
     /**
-     * After an edit is saved on this page, show what it changed.
+     * Once the page shows a newer version, saved here or by someone else, list it and show what it changed.
      */
     #[On('description-saved')]
     public function compareNewest(): void

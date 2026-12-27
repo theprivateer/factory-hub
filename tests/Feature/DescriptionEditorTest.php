@@ -144,6 +144,7 @@ describe('an out-of-date edit', function () {
         $page->call('save');
         expect(keptTexts($this->issue))->toHaveCount(2);
 
+        $this->travel(2)->seconds();
         $page->call('saveOver', 2)->assertSet('closed', true)->assertDispatched('description-saved');
         expectToast($page, 'Description saved.');
         expect(keptTexts($this->issue))->toBe([
@@ -158,18 +159,61 @@ describe('an out-of-date edit', function () {
         ($this->editElsewhere)('Second.');
         $page->call('save');
         ($this->editElsewhere)('Third.');
+        $this->travel(2)->seconds();
 
         $page->call('saveOver', 2)->assertSet('newer', 3)->assertSet('text', 'Mine.')->assertSee('Save mine over version 3')
             ->assertJs("document.getElementById('description-changed')?.focus()");
         expect(keptTexts($this->issue))->toHaveCount(3)
             ->and(shownTexts($page, '.added > div'))->toBe(['Third.']);
 
+        $this->travel(2)->seconds();
         $page->call('saveOver', 2)->assertSet('closed', false);
         expect(keptTexts($this->issue))->toHaveCount(3);
 
         $page->call('saveOver', 3)->assertSet('closed', true);
         expect($this->issue->fresh()->description)->toBe('Mine.');
     });
+
+    test('the second press of a double click cannot save over a version that has only just been shown', function () {
+        $this->freezeTime();
+        $page = descriptionEditor($this->issue)->set('text', 'Mine.');
+        ($this->editElsewhere)('Second.');
+        $page->call('save')->call('saveOver', 2)->assertSet('closed', false);
+        expect(keptTexts($this->issue))->toHaveCount(2);
+
+        // The first press is refused, and the button then names version 3 by the time of the second.
+        $this->travel(1)->minutes();
+        ($this->editElsewhere)('Third.');
+        $page->call('saveOver', 2)->assertSet('newer', 3)->call('saveOver', 3)->assertSet('closed', false);
+        $this->travel(999)->milliseconds();
+        $page->call('saveOver', 3)->assertSet('closed', false)->assertSet('text', 'Mine.');
+        expect(keptTexts($this->issue))->toHaveCount(3);
+
+        $this->travel(1)->milliseconds();
+        $page->call('saveOver', 3)->assertSet('closed', true);
+        expect(keptTexts($this->issue))->toHaveCount(4);
+    });
+
+    test('closing tells the history when someone else has saved, and only then', function (Closure $close) {
+        $close(descriptionEditor($this->issue)->set('text', 'Mine.'))
+            ->assertSet('closed', true)->assertNotDispatched('description-saved');
+
+        $page = descriptionEditor($this->issue)->set('text', 'Mine.');
+        ($this->editElsewhere)('Theirs.');
+        $close($page)->assertSet('closed', true)->assertDispatched('description-saved')->assertDispatched('description-closed');
+
+        expect(keptTexts($this->issue))->toHaveCount(2);
+    })->with([
+        'cancelled' => [fn (Testable $page) => $page->call('discard')],
+        'discarded after a refused save' => [function (Testable $page) {
+            // With nobody else's version, this would save instead.
+            if ($page->get('issue')->currentDescriptionVersion() > 1) {
+                $page->call('save')->assertSet('newer', 2);
+            }
+
+            return $page->call('discard');
+        }],
+    ]);
 
     test('with nothing to choose between, it closes and shows the newest', function (string $text) {
         $page = descriptionEditor($this->issue)->set('text', $text);
@@ -188,13 +232,57 @@ describe('an out-of-date edit', function () {
         $page = descriptionEditor($this->issue)->set('text', 'Mine.');
         $page->call('saveOver', $version)->assertOk();
         ($this->editElsewhere)('Theirs.');
-        $page->call('save')->call('saveOver', $version)->assertOk()->assertSet('closed', false);
+        $page->call('save');
+        $this->travel(2)->seconds();
+        $page->call('saveOver', $version)->assertOk()->assertSet('closed', false);
 
         expect(keptTexts($this->issue))->toHaveCount(2);
     })->with([
         'nothing' => [null], 'the version opened' => [1], 'one that does not exist' => [3], 'text' => ['2'],
         'a fraction' => [2.5], 'true' => [true], 'an array' => [[2]], 'nested arrays' => [[[['version' => 2]]]],
     ]);
+});
+
+/**
+ * What the browser goes by when Back brings the editor again, with the text the server last had.
+ */
+describe('restored by Back', function () {
+    beforeEach(function () {
+        $this->changed = fn (Testable $page): string => issueDocument($page)->querySelector('[x-data^="markdownEditor"]')->getAttribute('data-changed');
+    });
+
+    test('the box says whether its text differs from what was opened', function () {
+        $page = descriptionEditor($this->issue);
+        expect(($this->changed)($page))->toBe('false')
+            ->and(($this->changed)($page->call('preview')))->toBe('false')
+            ->and(($this->changed)($page->set('text', "\r\nThe gate sticks.\r\n\r\nOil it. ")->call('preview')))->toBe('false')
+            ->and(($this->changed)($page->set('text', 'Mine.')->call('preview')))->toBe('true')
+            ->and(($this->changed)($page->call('write')))->toBe('true')
+            ->and(($this->changed)($page->set('text', '')->call('preview')))->toBe('true')
+            ->and(($this->changed)($page->set('text', "The gate sticks.\n\nOil it.")->call('write')))->toBe('false');
+    });
+
+    test('after a refused save its text still counts as changed, and Save keeps to the version it was opened with', function () {
+        $page = descriptionEditor($this->issue)->set('text', 'Mine.');
+        ($this->editElsewhere)('Theirs.');
+
+        expect(($this->changed)($page->call('save')))->toBe('true');
+        $page->assertSet('version', 1)->assertSet('newer', 2);
+    });
+
+    test('an issue without a description starts unchanged', function () {
+        $page = descriptionEditor(Issue::factory()->create(['description' => null]));
+
+        expect(($this->changed)($page))->toBe('false')
+            ->and(($this->changed)($page->set('text', 'New.')->call('preview')))->toBe('true');
+    });
+
+    test('an editor that was done with the text tells the page again', function () {
+        $page = descriptionEditor($this->issue)->set('text', 'Mine.')->call('save')->assertSet('closed', true);
+
+        $page->call('discard')->assertDispatched('description-closed');
+        expect(keptTexts($this->issue))->toHaveCount(2);
+    });
 });
 
 describe('forged requests', function () {
@@ -204,7 +292,9 @@ describe('forged requests', function () {
         $page->update(updates: $updates)->assertOk();
         $page->call('preview')->assertOk()->call('save')->assertOk()->assertSet('closed', false);
         ($this->editElsewhere)('Theirs.');
-        $page->call('save')->assertOk()->call('saveOver', 2)->assertOk();
+        $page->call('save')->assertOk();
+        $this->travel(2)->seconds();
+        $page->call('saveOver', 2)->assertOk();
 
         expect(keptTexts($this->issue))->toBe(["The gate sticks.\n\nOil it.", 'Theirs.']);
     })->with([

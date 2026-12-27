@@ -17,6 +17,11 @@ use Livewire\Component;
  */
 new class extends Component
 {
+    /**
+     * How long after a newer version is shown a press to save over it is taken as the second of a double click.
+     */
+    public const int DOUBLE_CLICK_MS = 1000;
+
     #[Locked]
     public Issue $issue;
 
@@ -27,10 +32,22 @@ new class extends Component
     public int $version = 0;
 
     /**
+     * A hash of the text as it was opened, to tell whether it has changed without sending it twice.
+     */
+    #[Locked]
+    public string $openedHash = '';
+
+    /**
      * The newer version shown, once a save has been refused.
      */
     #[Locked]
     public ?int $newer = null;
+
+    /**
+     * When that version was first shown, in milliseconds.
+     */
+    #[Locked]
+    public ?int $newerShownAt = null;
 
     #[Locked]
     public bool $previewing = false;
@@ -58,6 +75,15 @@ new class extends Component
 
         $this->version = $latest->version ?? 0;
         $this->text = ($latest === null ? $this->issue->refresh()->description : $latest->body) ?? '';
+        $this->openedHash = $this->textHash();
+    }
+
+    /**
+     * The text's hash, the same for texts that would be saved as the same version.
+     */
+    private function textHash(): string
+    {
+        return md5(Issue::normaliseDescription($this->text) ?? '');
     }
 
     /**
@@ -97,19 +123,27 @@ new class extends Component
 
     /**
      * Save over the newer version shown, given by its number. If there's a newer one still, that's shown instead.
+     *
+     * The button then names that one, so the second press of a double click could save over a version nobody has read.
+     * A press that soon after it's shown is ignored.
      */
     public function saveOver(mixed $version = null): void
     {
-        if ($this->newer !== null && $version === $this->newer) {
+        if ($this->newer === null || $version !== $this->newer) {
+            return;
+        }
+
+        if (now()->getTimestampMs() - $this->newerShownAt >= self::DOUBLE_CLICK_MS) {
             $this->saveOnto($version);
         }
     }
 
+    /**
+     * It works again once closed: Back can bring back an editor the page hadn't yet taken away.
+     */
     public function discard(): void
     {
-        if (! $this->closed) {
-            $this->close();
-        }
+        $this->close();
     }
 
     private function saveOnto(int $version): void
@@ -133,7 +167,6 @@ new class extends Component
         // Text that hasn't changed adds no version.
         if ($this->issue->currentDescriptionVersion() > $version) {
             Flux::toast(variant: 'success', text: __('Description saved.'));
-            $this->dispatch('description-saved');
         }
 
         $this->close();
@@ -149,20 +182,27 @@ new class extends Component
 
         if ($text === $latest->body || $text === $this->issue->descriptionAt($this->version)) {
             Flux::toast(text: __('The description had changed. This is the newest version.'));
-            $this->dispatch('description-saved');
             $this->close();
 
             return;
         }
 
         $this->newer = $latest->version;
+        $this->newerShownAt = now()->getTimestampMs();
         $this->js("document.getElementById('description-changed')?.focus()");
     }
 
+    /**
+     * The page then shows the newest version, so the history is told whenever that isn't the one opened, whoever saved it.
+     */
     private function close(): void
     {
         $this->closed = true;
         $this->dispatch('description-closed');
+
+        if ($this->issue->currentDescriptionVersion() > $this->version) {
+            $this->dispatch('description-saved');
+        }
     }
 
     /**
@@ -187,7 +227,7 @@ new class extends Component
 <div>
     @php($clash = $this->clash())
 
-    <x-markdown-editor id="description-text" :label="__('Description')" :text="Issue::normaliseDescription($text)" :previewing="$previewing">
+    <x-markdown-editor id="description-text" :label="__('Description')" :text="Issue::normaliseDescription($text)" :changed="$this->textHash() !== $openedHash" :previewing="$previewing">
         @if ($clash !== null)
             @php(['newer' => $newest, 'opened' => $opened] = $clash)
 
@@ -207,7 +247,8 @@ new class extends Component
                     <x-text-comparison :old="$opened" :new="$newest->body" />
                 </div>
 
-                <div class="flex flex-wrap gap-2">
+                {{-- The second click of a double click goes no further, however late the server would see it. --}}
+                <div x-on:click.capture="if ($event.detail > 1) $event.stopPropagation()" class="flex flex-wrap gap-2">
                     <flux:button wire:click="saveOver({{ $newest->version }})" size="sm" variant="primary">{{ __('Save mine over version :version', ['version' => $newest->version]) }}</flux:button>
                     <flux:button x-on:click="cancel()" size="sm">{{ __('Discard mine') }}</flux:button>
                 </div>

@@ -112,7 +112,10 @@ test('an issue with one version or none has nothing to compare', function (array
 
 test('an edit saved on the page is listed and compared, when it is open', function () {
     $page = descriptionHistory($this->issue);
+    DB::enableQueryLog();
     $page->dispatch('description-saved')->assertDontSee('Version 4');
+    expect(collect(DB::getQueryLog())->pluck('query')->filter(fn (string $query): bool => str_contains($query, 'description_versions')))->toBeEmpty();
+
     $page->call('toggle')->call('viewVersion', 1);
 
     $this->issue->recordDescription('Five.', $this->person);

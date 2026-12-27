@@ -58,7 +58,7 @@ document.addEventListener('alpine:init', () => {
     // <x-markdown-editor>. It keeps what's typed from being lost: by closing the box, by leaving the page, or by a save
     // that can't be made.
     window.Alpine.data('markdownEditor', ({ model, signInUrl, messages }) => ({
-        original: '',
+        original: '', // The text as it was opened, or null when that isn't known, so that any text counts as unsaved.
         failure: '',
         asking: false,
         running: 0,
@@ -66,9 +66,16 @@ document.addEventListener('alpine:init', () => {
         stops: [],
 
         init() {
-            this.original = normaliseText(this.$wire[model]);
+            // This runs again when Back brings the page from Livewire's cache, with the text the server last had, which
+            // may already have been changed.
+            this.original = this.$root.dataset.changed === 'true' ? null : normaliseText(this.$wire[model]);
             this.guardLeaving();
             this.watchRequests();
+
+            // The page was left before it could take the box away, so ask it to again.
+            if (this.$wire.closed === true) {
+                this.$wire.discard();
+            }
         },
 
         destroy() {
@@ -109,16 +116,20 @@ document.addEventListener('alpine:init', () => {
             // Back and Forward: the browser has changed the address by now. Capturing puts this before Livewire's own
             // listener, which would mark the other page as the current one in its cache even when it's told to stay.
             listen(window, 'popstate', (event) => {
-                if (!event.state?.alpine?.snapshotIdx) {
-                    // Livewire leaves the page as it is, such as for a link to a heading on it.
-                    if (window.location.href.split('#')[0] === place.url.split('#')[0]) {
-                        place = { url: window.location.href, state: window.history.state };
+                // The same page, such as from a link to a heading on it. Nothing is left, so there's nothing to ask. But
+                // Livewire can load the page again here, after a reload for one, which would lose the text.
+                if (window.location.href.split('#')[0] === place.url.split('#')[0]) {
+                    place = { url: window.location.href, state: window.history.state };
+
+                    if (this.unsaved()) {
+                        event.stopImmediatePropagation();
                     }
 
                     return;
                 }
 
-                if (mayLeave()) {
+                // Livewire leaves the page as it is without a snapshotIdx.
+                if (!event.state?.alpine?.snapshotIdx || mayLeave()) {
                     return;
                 }
 

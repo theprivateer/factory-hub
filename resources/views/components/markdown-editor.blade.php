@@ -1,11 +1,14 @@
-@props(['id', 'label', 'text', 'previewing' => false, 'model' => 'text', 'actions' => null])
+@props(['id', 'label', 'text', 'changed', 'previewing' => false, 'model' => 'text', 'actions' => null])
 
 {{-- A box for writing Markdown, with a preview (`markdownEditor` in app.js). It keeps what's typed from being lost: closing
      the box or leaving the page asks first, and a save that can't be made leaves the text there and says why.
 
      The Livewire component it's in has the text in the property `model` names, and the methods write, preview and discard.
      It sets a public `closed` to true once it's done with the text, which stops the asking and the typing. Its save button
-     goes in `actions`, with x-on:click="cancel()" for the cancel button. What's in the slot goes above the box. --}}
+     goes in `actions`, with x-on:click="cancel()" for the cancel button. What's in the slot goes above the box.
+
+     `changed` says whether the text the server has differs from what was opened, for when Back brings the box again. It's
+     an attribute of its own because Alpine would start again, in the middle of an edit, if x-data changed. --}}
 <div
     x-data="markdownEditor(@js([
         'model' => $model,
@@ -17,6 +20,7 @@
             'failed' => __("This wasn't saved. Your text is still here, so try again."),
         ],
     ]))"
+    data-changed="{{ $changed ? 'true' : 'false' }}"
     x-on:keydown.escape="escape($event)"
     {{ $attributes->class('space-y-3') }}
 >
