@@ -10,9 +10,10 @@ test('a signed-in person sees who they are and can sign out', function () {
     $user = User::factory()->create(['name' => 'Ada Admin']);
 
     $this->actingAs($user)
+        ->followingRedirects()
         ->get('/')
         ->assertOk()
-        ->assertSee('Signed in as Ada Admin')
+        ->assertSee('Ada Admin')
         ->assertSee('action="'.route('logout').'"', escape: false)
         ->assertSee('Sign out');
 });

@@ -1,0 +1,404 @@
+<?php
+
+use App\Actions\Markdown\RenderMarkdown;
+use App\Actions\Markdown\SplitCollapsibleSections;
+use App\Models\User;
+use Dom\Element;
+use Dom\HTMLDocument;
+use Illuminate\Support\Facades\Blade;
+
+function renderMarkdown(?string $markdown): string
+{
+    return app(RenderMarkdown::class)->handle($markdown)->toHtml();
+}
+
+/**
+ * The rendered Markdown as a browser would read it.
+ */
+function renderedPage(?string $markdown): HTMLDocument
+{
+    return HTMLDocument::createFromString('<!DOCTYPE html><body>'.renderMarkdown($markdown).'</body>', LIBXML_NOERROR);
+}
+
+/**
+ * The text of every element a selector matches, trimmed.
+ *
+ * @return list<string>
+ */
+function textsOf(HTMLDocument $page, string $selector): array
+{
+    return array_map(fn (Element $element): string => trim($element->textContent), iterator_to_array($page->querySelectorAll($selector), false));
+}
+
+/**
+ * Check there's nothing on the page but the elements and attributes Markdown makes, and that no address could run
+ * anything or load anything from another site.
+ */
+function expectSafe(HTMLDocument $page): void
+{
+    $elements = ['a', 'blockquote', 'br', 'code', 'del', 'details', 'em', 'h1', 'h2', 'h3', 'hr', 'img', 'input', 'li', 'ol', 'p', 'pre', 'strong', 'summary', 'table', 'tbody', 'td', 'th', 'thead', 'tr', 'ul'];
+    $attributes = ['align', 'alt', 'checked', 'class', 'disabled', 'href', 'src', 'start', 'title', 'type'];
+
+    foreach ($page->body->querySelectorAll('*') as $element) {
+        expect($element->localName)->toBeIn($elements);
+
+        foreach ($element->attributes as $attribute) {
+            expect($attribute->name)->toBeIn($attributes);
+        }
+
+        if ($element->hasAttribute('href')) {
+            // Browsers drop control characters and spaces at the start of an address, and tabs and line breaks in it.
+            $address = preg_replace('/[\x00-\x20]+/', '', $element->getAttribute('href'));
+            expect($address)->not->toMatch('/^(javascript|vbscript|data|file):/i');
+        }
+
+        if ($element->hasAttribute('src')) {
+            expect($element->getAttribute('src'))->toMatch('/^\/[^\/\\\\]/');
+        }
+    }
+}
+
+test('GitHub-flavoured Markdown renders as the right elements', function () {
+    $page = renderedPage(<<<'MARKDOWN'
+        | Left | Middle | Right |
+        |:-----|:------:|------:|
+        | one | two | three |
+
+        - [x] Done
+        - [ ] Not done
+
+        ```php
+        echo '<b>';
+        ```
+
+        1. First
+
+        [A link](https://example.com/page) and ~~gone~~
+        MARKDOWN);
+
+    expect(textsOf($page, 'th'))->toBe(['Left', 'Middle', 'Right'])
+        ->and(textsOf($page, 'td[align="center"]'))->toBe(['two'])
+        ->and(textsOf($page, 'td[align="right"]'))->toBe(['three'])
+        ->and(textsOf($page, 'ul > li:has(> input[type="checkbox"][checked][disabled])'))->toBe(['Done'])
+        ->and(textsOf($page, 'ul > li:has(> input[type="checkbox"]:not([checked])[disabled])'))->toBe(['Not done'])
+        ->and(textsOf($page, 'pre > code.language-php'))->toBe(["echo '<b>';"])
+        ->and(textsOf($page, 'ol > li'))->toBe(['First'])
+        ->and(textsOf($page, 'a[href="https://example.com/page"]'))->toBe(['A link'])
+        ->and(textsOf($page, 'del'))->toBe(['gone']);
+});
+
+dataset('unsafe text', [
+    'a script' => ['<script>alert(1)</script>', 'alert(1)'],
+    'a script in a sentence' => ['Hello <script>alert(1)</script> there', 'alert(1)'],
+    'an unclosed script' => ['<script src="https://example.com/a.js">', 'example.com/a.js'],
+    'an image with onerror' => ['Hello <img src=x onerror=alert(1)> there', 'onerror=alert(1)'],
+    'an image with onerror on its own line' => ['<img src=x onerror=alert(1)>', 'onerror=alert(1)'],
+    'an svg with onload' => ['<svg onload=alert(1)>', 'onload=alert(1)'],
+    'an iframe' => ['<iframe src="https://example.com"></iframe>', 'iframe'],
+    'a style' => ['<style>body { background: url(https://example.com/a.png) }</style>', 'background'],
+    'a form' => ['<form action="https://example.com"><input name="email"><button>Go</button></form>', 'Go'],
+    'an HTML block' => ["<div class=\"fixed\" onclick=\"alert(1)\">\n\nInside\n\n</div>", 'Inside'],
+    'a comment that never ends' => ['<!-- hidden', 'hidden'],
+    'details that open by themselves' => ['<details open ontoggle="alert(1)"><summary>Title</summary>Text</details>', 'ontoggle'],
+    'tags that close the section' => ['</details></div></main><script>alert(1)</script>', 'alert(1)'],
+    'a link with onclick' => ['<a href="https://example.com" onclick="alert(1)">Click</a>', 'Click'],
+    'a javascript link' => ['[Click](javascript:alert(1))', 'Click'],
+    'a javascript link in mixed case' => ['[Click](JaVaScRiPt:alert(1))', 'Click'],
+    'a javascript link with an entity' => ['[Click](&#106;avascript:alert(1))', 'Click'],
+    'a javascript link with an entity for the colon' => ['[Click](javascript&colon;alert(1))', 'Click'],
+    'a javascript link split by a tab' => ['[Click](java&Tab;script:alert(1))', 'Click'],
+    'a javascript link split by a line break' => ['[Click](java&NewLine;script:alert(1))', 'Click'],
+    'a javascript link after a control character' => ['[Click](&#1;javascript:alert(1))', 'Click'],
+    'a javascript link after a space' => ['[Click](<&#32;javascript:alert(1)>)', 'Click'],
+    'a javascript link by reference' => ["[Click][1]\n\n[1]: javascript:alert(1)", 'Click'],
+    'a javascript autolink' => ['<javascript:alert(1)>', 'javascript:alert(1)'],
+    'a vbscript link' => ['[Click](vbscript:msgbox(1))', 'Click'],
+    'a file link' => ['[Click](file:///etc/passwd)', 'Click'],
+    'a data link' => ['[Click](data:text/html,<script>alert(1)</script>)', 'Click'],
+    'a data link in base64' => ['[Click](data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==)', 'Click'],
+    'a javascript image' => ['![Picture](javascript:alert(1))', 'Picture'],
+    'an svg data image' => ['![Picture](data:image/svg+xml,%3Csvg%20onload=alert(1)%3E)', 'Picture'],
+    'an address with a quote in it' => ['[Click](https://example.com/"onmouseover="alert(1))', 'Click'],
+    'a link title with a quote in it' => ['[Click](https://example.com "a\" onmouseover=\"alert(1)")', 'Click'],
+    'an image description with a quote and a tag in it' => ['![a" onerror="alert(1) <img src=x>](https://example.com/a.png)', 'onerror="alert(1)'],
+    'an image title with a quote and a tag in it' => ['![Picture](/a.png "a\" onerror=\"alert(1)\"><script>")', ''],
+    'a code language with a quote in it' => ["```\"onclick=\"alert(1)\"><script>\ncode\n```", 'code'],
+    'HTML in code' => ['`<script>alert(1)</script>`', '<script>alert(1)</script>'],
+    'HTML in a table' => ["| a |\n|---|\n| <script>alert(1)</script> |", 'alert(1)'],
+]);
+
+test('unsafe text runs nothing, and its words still show', function (string $markdown, string $words) {
+    $page = renderedPage($markdown);
+
+    expectSafe($page);
+    expect($page->querySelectorAll('details'))->toHaveCount(0)
+        ->and($page->body->textContent)->toContain($words);
+})->with('unsafe text');
+
+test('unsafe text in a collapsible section runs nothing, and its words still show', function (string $markdown, string $words) {
+    $page = renderedPage("+++ Outer\n\n>>> Inner\n\n{$markdown}\n\n>>>\n\n+++\n\nAfter");
+
+    expectSafe($page);
+    expect($page->querySelectorAll('details'))->toHaveCount(2)
+        ->and($page->querySelectorAll('details[open]'))->toHaveCount(0)
+        ->and($page->querySelector('details details')->textContent)->toContain($words)
+        ->and(textsOf($page, 'body > p'))->toBe(['After']);
+})->with('unsafe text');
+
+test("a section's title is escaped plain text", function (string $marker) {
+    $title = '</summary></details><script>alert("1")</script> \'quoted\' **bold** &amp; [x](javascript:alert(1))';
+
+    $page = renderedPage("{$marker} {$title}\n\nText\n\n{$marker}");
+
+    expectSafe($page);
+    expect(textsOf($page, 'details > summary'))->toBe([$title])
+        ->and($page->querySelector('summary')->childElementCount)->toBe(0)
+        ->and(textsOf($page, 'details > p'))->toBe(['Text']);
+})->with(['>>>', '+++']);
+
+test("Hub's own images show", function (string $address) {
+    config(['app.url' => 'https://hub.example.com']);
+
+    $image = renderedPage("![A picture]({$address})")->querySelector('img');
+
+    expect($image->getAttribute('src'))->toBe($address)
+        ->and($image->getAttribute('alt'))->toBe('A picture');
+})->with(['/files/a.png', 'https://hub.example.com/files/a.png']);
+
+test("another site's image is a link to it", function (string $address) {
+    config(['app.url' => 'https://hub.example.com']);
+
+    $page = renderedPage("Before ![A picture]({$address}) after");
+
+    expect($page->querySelectorAll('img'))->toHaveCount(0)
+        ->and(textsOf($page, 'a'))->toBe(['A picture'])
+        ->and($page->querySelector('a')->getAttribute('href'))->toBe($address)
+        ->and(textsOf($page, 'p'))->toBe(['Before A picture after']);
+})->with([
+    'https://example.com/a.png',
+    'http://example.com/a.png?b=1&c=2',
+    '//example.com/a.png',
+    'https://hub.example.com.example.com/a.png',
+    'https://hub.example.com@example.com/a.png',
+    'http://hub.example.com/a.png',
+    'a.png',
+]);
+
+test('an address a browser would read as another site is not shown as an image', function (string $address) {
+    $page = renderedPage("![A picture]({$address})");
+
+    foreach ($page->querySelectorAll('img') as $image) {
+        // A backslash, tab or line break has to be encoded, or the browser would go to the other site.
+        expect($image->getAttribute('src'))->toMatch('/^\/%(5C|09|0A)/i');
+    }
+    expect($page->body->textContent.$page->querySelector('img')?->getAttribute('alt'))->toContain('A picture');
+})->with([
+    'a backslash' => '/\\example.com/a.png',
+    'an escaped backslash' => '/&#92;example.com/a.png',
+    'a tab' => '/&Tab;/example.com/a.png',
+    'a line break' => '/&NewLine;/example.com/a.png',
+    'an entity for the slash' => '/&sol;example.com/a.png',
+]);
+
+test('no other site counts as Hub when APP_URL is blank', function () {
+    config(['app.url' => '']);
+
+    expect(renderedPage('![A picture](//example.com/a.png)')->querySelectorAll('img'))->toHaveCount(0);
+});
+
+test('an image with no description is called Image', function () {
+    $page = renderedPage('![](https://example.com/a.png)');
+
+    expect(textsOf($page, 'a[href="https://example.com/a.png"]'))->toBe(['Image']);
+});
+
+test('an image with an unsafe address is its description alone', function () {
+    expect(renderMarkdown('![A picture](javascript:alert(1))'))->toBe("<p>A picture</p>\n");
+});
+
+test("another site's image in a link is the link's text", function () {
+    $page = renderedPage('[![Build status](https://example.com/badge.png)](https://example.com/builds) ![Second](https://example.com/b.png)');
+
+    expect(textsOf($page, 'a'))->toBe(['Build status', 'Second'])
+        ->and($page->querySelector('a')->getAttribute('href'))->toBe('https://example.com/builds')
+        ->and($page->querySelectorAll('img'))->toHaveCount(0);
+});
+
+test('an image tag in code stays as code', function () {
+    expect(textsOf(renderedPage('`<img src="https://example.com/a.png" alt="A">`'), 'code'))
+        ->toBe(['<img src="https://example.com/a.png" alt="A">']);
+});
+
+test('a collapsible section renders closed, with its title and its Markdown inside', function (string $open, string $close, string $title, string $newline) {
+    $page = renderedPage(implode($newline, ['Before', '', $open, '', '* An **item**', '', $close, '', 'After']));
+
+    expect($page->querySelectorAll('details'))->toHaveCount(1)
+        ->and($page->querySelector('details')->hasAttribute('open'))->toBeFalse()
+        ->and(textsOf($page, 'details > summary:first-child'))->toBe([$title])
+        ->and(textsOf($page, 'details > ul > li'))->toBe(['An item'])
+        ->and(textsOf($page, 'details strong'))->toBe(['item'])
+        ->and(textsOf($page, 'body > p'))->toBe(['Before', 'After'])
+        ->and($page->body->textContent)->not->toContain('>>>')->not->toContain('+++');
+})->with([
+    '>>>' => ['>>> Agent notes', '>>>', 'Agent notes'],
+    '+++' => ['+++ Agent notes (from a capture)', '+++', 'Agent notes (from a capture)'],
+    'spaces after the markers' => ['>>> Agent notes  ', '>>>  ', 'Agent notes'],
+])->with([
+    '\n' => ["\n"],
+    '\r\n' => ["\r\n"],
+    '\r' => ["\r"],
+]);
+
+test('a section works at the start and the end of the text, two in a row, and without blank lines', function (string $markdown) {
+    $page = renderedPage($markdown);
+
+    expect(textsOf($page, 'body > details > summary'))->toBe(['One', 'Two'])
+        ->and(textsOf($page, 'details > p'))->toBe(['First', 'Second'])
+        ->and($page->body->childElementCount)->toBe(2);
+})->with([
+    '>>> with blank lines' => ">>> One\n\nFirst\n\n>>>\n\n>>> Two\n\nSecond\n\n>>>",
+    '>>> without' => ">>> One\nFirst\n>>>\n>>> Two\nSecond\n>>>",
+    '+++ with blank lines' => "+++ One\n\nFirst\n\n+++\n\n+++ Two\n\nSecond\n\n+++\n",
+    '+++ without' => "+++ One\nFirst\n+++\n+++ Two\nSecond\n+++",
+    'one of each' => ">>> One\nFirst\n>>>\n+++ Two\nSecond\n+++",
+]);
+
+test('an empty +++ section shows its title', function () {
+    expect(textsOf(renderedPage("+++ Nothing here\n+++"), 'details'))->toBe(['Nothing here']);
+});
+
+test('quotes stay quotes', function (string $markdown, array $words) {
+    $page = renderedPage($markdown);
+
+    expect($page->querySelectorAll('details'))->toHaveCount(0)
+        ->and($page->querySelectorAll('blockquote blockquote blockquote'))->toHaveCount(1);
+
+    foreach ($words as $word) {
+        expect(textsOf($page, 'blockquote')[0])->toContain($word);
+    }
+})->with([
+    'one line' => ['>>> a', ['a']],
+    'lines in a row' => [">>> a\n>>> b", ['a', 'b']],
+    'lines in a row, with a blank one between them' => [">>> a\n>>>\n>>> b", ['a', 'b']],
+    'quotes that go deeper' => ["> a\n>> b\n>>> c", ['a', 'b', 'c']],
+    'a line under a deeper one' => [">>> a\n> b", ['a', 'b']],
+]);
+
+test('markers in code stay as code', function (string $markdown, string $code) {
+    $page = renderedPage($markdown);
+
+    expect($page->querySelectorAll('details'))->toHaveCount(0)
+        ->and(textsOf($page, 'pre > code'))->toBe([$code]);
+})->with([
+    'backticks' => ["```\n>>> A\n\ntext\n\n>>>\n```", ">>> A\n\ntext\n\n>>>"],
+    'tildes' => ["~~~\n+++ A\n+++\n~~~", "+++ A\n+++"],
+    'an info string' => ["```diff title\n+++ A\n+++\n```", "+++ A\n+++"],
+    'an indented fence' => ["   ```\n+++ A\n+++\n   ```", "+++ A\n+++"],
+    'a longer fence, with a shorter one in it' => ["````\n```\n+++ A\n```\n+++\n````", "```\n+++ A\n```\n+++"],
+    'tildes, with backticks in them' => ["~~~\n```\n+++ A\n+++\n~~~", "```\n+++ A\n+++"],
+    'a closing fence with text after it' => ["```\n+++ A\n``` no\n+++\n```", "+++ A\n``` no\n+++"],
+    'an unclosed fence' => ["```\n+++ A\n+++", "+++ A\n+++"],
+    'indented code' => ["    +++ A\n    +++", "+++ A\n+++"],
+]);
+
+test('backticks with a backtick after them do not start a fence', function () {
+    $page = renderedPage("``` not ` a fence\n\n+++ A\n\ntext\n\n+++");
+
+    expect(textsOf($page, 'details > summary'))->toBe(['A']);
+});
+
+test('a section that has markers in code closes at the right place', function (string $marker) {
+    $page = renderedPage("{$marker} A\n\n```\n{$marker}\n{$marker} B\n```\n\nStill inside\n\n{$marker}\n\nAfter");
+
+    expect(textsOf($page, 'details > summary'))->toBe(['A'])
+        ->and(textsOf($page, 'details > pre > code'))->toBe(["{$marker}\n{$marker} B"])
+        ->and(textsOf($page, 'details > p'))->toBe(['Still inside'])
+        ->and(textsOf($page, 'body > p'))->toBe(['After']);
+})->with(['>>>', '+++']);
+
+test('sections nest', function (string $outer, string $inner) {
+    $page = renderedPage("{$outer} Outer\n\nOne\n\n{$inner} Inner\n\nTwo\n\n{$inner}\n\nThree\n\n{$outer}\n\nFour");
+
+    expect(textsOf($page, 'body > details > summary'))->toBe(['Outer'])
+        ->and(textsOf($page, 'body > details > p'))->toBe(['One', 'Three'])
+        ->and(textsOf($page, 'body > details > details > summary'))->toBe(['Inner'])
+        ->and(textsOf($page, 'body > details > details > p'))->toBe(['Two'])
+        ->and(textsOf($page, 'body > p'))->toBe(['Four']);
+})->with([
+    '+++ in >>>' => ['>>>', '+++'],
+    '>>> in +++' => ['+++', '>>>'],
+    '>>> in itself' => ['>>>', '>>>'],
+    '+++ in itself' => ['+++', '+++'],
+]);
+
+test('only proper pairs become sections, and no words are lost', function (string $markdown, array $sections, array $words) {
+    $page = renderedPage($markdown);
+
+    expect(textsOf($page, 'details > summary'))->toBe($sections);
+
+    foreach ($words as $word) {
+        expect($page->body->textContent)->toContain($word);
+    }
+})->with([
+    'an unclosed >>>' => [">>> Alpha\n\nBravo", [], ['Alpha', 'Bravo']],
+    'an unclosed +++' => ["+++ Alpha\n\nBravo", [], ['+++ Alpha', 'Bravo']],
+    'a stray >>>' => ["Alpha\n\n>>>\n\nBravo", [], ['Alpha', 'Bravo']],
+    'a stray +++' => ["Alpha\n\n+++\n\nBravo", [], ['Alpha', '+++', 'Bravo']],
+    'closed by the other marker' => [">>> Alpha\n\nBravo\n\n+++\n\nCharlie", [], ['Alpha', 'Bravo', '+++', 'Charlie']],
+    'crossed' => [">>> Alpha\n\n+++ Bravo\n\nCharlie\n\n>>>\n\nDelta\n\n+++", ['Alpha'], ['+++ Bravo', 'Charlie', 'Delta']],
+    'an unclosed one in a closed one' => ["+++ Alpha\n\n>>> Bravo\n\nCharlie\n\n+++\n\nDelta", ['Alpha'], ['Bravo', 'Charlie', 'Delta']],
+    'a closed one after an unclosed one' => ["+++ Alpha\n\n>>> Bravo\n\nCharlie\n\n>>>\n\nDelta", ['Bravo'], ['+++ Alpha', 'Charlie', 'Delta']],
+    'no space before the title' => ["+++Alpha\n\nBravo\n\n+++", [], ['+++Alpha', 'Bravo']],
+    'four characters' => ["++++ Alpha\n\nBravo\n\n++++", [], ['++++ Alpha', 'Bravo']],
+    'indented markers' => [" +++ Alpha\n\nBravo\n\n +++", [], ['+++ Alpha', 'Bravo']],
+]);
+
+test('text after an unclosed marker is outside its quote', function () {
+    $page = renderedPage(">>> Alpha\n\nBravo");
+
+    expect(textsOf($page, 'body > blockquote'))->toBe(['Alpha'])
+        ->and(textsOf($page, 'body > p'))->toBe(['Bravo']);
+});
+
+test('sections nest to 10 levels, and anything deeper keeps its words', function () {
+    $titles = array_map(fn (int $level): string => "Level {$level}", range(1, 11));
+    $markdown = '+++ '.implode("\n\n+++ ", $titles)."\n\nDeepest".str_repeat("\n\n+++", 11);
+
+    $page = renderedPage($markdown);
+
+    expect(textsOf($page, 'summary'))->toBe(array_slice($titles, 0, SplitCollapsibleSections::MAX_DEPTH))
+        ->and($page->body->textContent)->toContain('+++ Level 11')->toContain('Deepest');
+});
+
+test('hostile text renders without an error', function (string $markdown) {
+    expect(renderMarkdown($markdown))->toBeString()->not->toBeEmpty();
+})->with([
+    '5,000 levels of quote' => [str_repeat('>', 5_000).' a'],
+    'a very long run of asterisks' => [str_repeat('*', 50_000).'a'],
+    'asterisks that could each open or close' => [str_repeat('a**b*', 20_000)],
+    'thousands of open brackets' => [str_repeat('[', 20_000)],
+    'thousands of sections never closed' => [str_repeat("+++ A\n\n", 20_000)],
+    'thousands of strays under an open section' => [str_repeat("+++ A\n\n", 10_000).str_repeat(">>>\n\n", 10_000)],
+    'thousands of sections in a row' => [str_repeat("+++ A\ntext\n+++\n", 5_000)],
+    'thousands of nested sections' => [str_repeat("+++ A\n", 10_000).str_repeat("+++\n", 10_000)],
+]);
+
+test('nothing gives nothing', function (?string $markdown) {
+    expect(renderMarkdown($markdown))->toBe('');
+})->with([null, '', "  \n\t\n"]);
+
+test('the component wraps rendered Markdown in .markdown and keeps extra classes', function () {
+    $html = Blade::render('<x-markdown :content="$content" class="mt-8" id="description" />', ['content' => "**Bold**\n\n<script>alert(1)</script>"]);
+
+    $page = HTMLDocument::createFromString('<!DOCTYPE html><body>'.$html.'</body>', LIBXML_NOERROR);
+    expect(textsOf($page, 'div#description.markdown.mt-8 > p > strong'))->toBe(['Bold'])
+        ->and($page->querySelectorAll('script'))->toHaveCount(0);
+});
+
+test('the sample page shows both kinds of section', function () {
+    $response = $this->actingAs(User::factory()->create())->get('/markdown-sample');
+
+    $response->assertOk();
+    $page = HTMLDocument::createFromString($response->getContent(), LIBXML_NOERROR);
+    expect(textsOf($page, '.markdown > details > summary'))->toBe(['Agent notes', 'Agent notes (from a capture)']);
+});

@@ -3,7 +3,8 @@
 namespace App\Enums;
 
 /**
- * What a person is in Hub. Roles are names only for now: they gate nothing.
+ * What a person is in Hub. The `admin` gate (AppServiceProvider) is true only for an admin, and it opens the Admin page;
+ * everything else is the same for both.
  */
 enum Role: string
 {
