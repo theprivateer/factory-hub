@@ -1,5 +1,6 @@
 <?php
 
+use App\Actions\Issues\CreateIssue;
 use App\Actions\Projects\CreateProject;
 use App\Actions\Projects\UpdateProject;
 use App\Enums\IssueStatus;
@@ -79,6 +80,20 @@ test('changing the key of a project with issues directly on the model throws', f
 
     expect(fn () => $project->save())->toThrow(LogicException::class);
     expect($project->fresh()->key)->toBe('OLD');
+});
+
+test("a project loaded before its first issue was made still can't change its key", function () {
+    $project = Project::factory()->create(['key' => 'OLD']);
+    $stale = Project::query()->find($project->id);
+
+    $person = User::factory()->create(['email' => 'person@example.com']);
+
+    app(CreateIssue::class)->handle($person, $project, $person, 'The first issue');
+
+    expect($stale->hasIssues())->toBeFalse()
+        ->and(refusal(fn () => app(UpdateProject::class)->handle($stale, 'Renamed', 'NEW')))
+        ->toBe(['key' => ["A project's key can't change once it has issues."]])
+        ->and($project->fresh()->key)->toBe('OLD');
 });
 
 test('updating a project to its own unchanged key passes the unique rule', function () {

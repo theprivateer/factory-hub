@@ -1,0 +1,255 @@
+<?php
+
+namespace App\Models;
+
+use App\Contracts\Actor;
+use App\Enums\IssuePriority;
+use App\Enums\IssueStatus;
+use App\Enums\StatusType;
+use App\Models\Concerns\HasActor;
+use Carbon\CarbonImmutable;
+use Database\Factories\IssueFactory;
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Str;
+
+/**
+ * An issue: numbered in its project (HUB-5), with a reporter (the person it came from; there's no assignee), a status,
+ * a priority, labels, and optionally an initiative and a parent. Its actor is whoever made it, a person or a program.
+ *
+ * `project_id` and `number` are set only by CreateIssue, from Project::allocateIssueNumber(). Status changes go
+ * through recordStatus(), which keeps each one with its actor and sets `started_at` and `completed_at`.
+ *
+ * @property int $id
+ * @property int $project_id
+ * @property int $number
+ * @property string $title
+ * @property string|null $description
+ * @property IssueStatus $status
+ * @property IssuePriority $priority
+ * @property int $reporter_id
+ * @property int|null $initiative_id
+ * @property int|null $parent_id
+ * @property string $actor_type
+ * @property int $actor_id
+ * @property CarbonImmutable|null $started_at
+ * @property CarbonImmutable|null $completed_at
+ * @property CarbonImmutable|null $created_at
+ * @property CarbonImmutable|null $updated_at
+ * @property-read Project $project
+ * @property-read User $reporter
+ * @property-read Initiative|null $initiative
+ * @property-read Issue|null $parent
+ * @property-read Collection<int, Issue> $children
+ * @property-read Collection<int, Label> $labels
+ * @property-read Collection<int, IssueStatusChange> $statusChanges
+ */
+#[Fillable(['title', 'description', 'status', 'priority', 'reporter_id', 'initiative_id', 'parent_id'])]
+class Issue extends Model
+{
+    /** @use HasFactory<IssueFactory> */
+    use HasActor, HasFactory;
+
+    /**
+     * The longest branch name Linear makes, in characters, counting `feature/` and the identifier.
+     */
+    public const int BRANCH_NAME_MAX = 60;
+
+    /**
+     * A new issue starts in Triage, with no priority.
+     *
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'status' => 'triage',
+        'priority' => 0,
+    ];
+
+    /**
+     * Get the attributes that should be cast.
+     *
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'number' => 'integer',
+            'status' => IssueStatus::class,
+            'priority' => IssuePriority::class,
+            'started_at' => 'datetime',
+            'completed_at' => 'datetime',
+        ];
+    }
+
+    /**
+     * The branch name Linear gives an issue: `feature/<key>-<number>-<slug>`, at most 60 characters in all.
+     *
+     * The slug is the title in plain ASCII and lower case, with everything but letters, digits, spaces, dashes and
+     * underscores deleted (not turned into dashes), and each run of spaces and dashes made one dash. A title with
+     * nothing left becomes `issue`. A name that's too long is cut at the last dash that keeps it within the limit, or,
+     * when not even the first word fits, at the limit.
+     */
+    public static function branchNameFor(string $key, int $number, string $title): string
+    {
+        $slug = Str::lower(Str::ascii($title));
+        $slug = (string) preg_replace('/[^a-z0-9 _-]/', '', $slug);
+        $slug = trim((string) preg_replace('/[ -]+/', '-', $slug), '-');
+
+        if ($slug === '') {
+            $slug = 'issue';
+        }
+
+        $prefix = 'feature/'.Str::lower($key).'-'.$number.'-';
+        $name = $prefix.$slug;
+
+        if (strlen($name) <= self::BRANCH_NAME_MAX) {
+            return $name;
+        }
+
+        $lastDash = strrpos(substr($name, 0, self::BRANCH_NAME_MAX + 1), '-');
+
+        if ($lastDash !== false && $lastDash >= strlen($prefix)) {
+            return substr($name, 0, $lastDash);
+        }
+
+        return substr($name, 0, self::BRANCH_NAME_MAX);
+    }
+
+    /**
+     * The issue's identifier, such as `HUB-5`.
+     */
+    public function identifier(): string
+    {
+        return $this->project->key.'-'.$this->number;
+    }
+
+    /**
+     * The issue's branch name, from its current title. It isn't stored, so it follows the title when it's renamed, as
+     * Linear's does; the factory finds an issue from the `feature/<key>-<number>-` part.
+     */
+    public function branchName(): string
+    {
+        return self::branchNameFor($this->project->key, $this->number, $this->title);
+    }
+
+    /**
+     * Move the issue to a status, keep the change with its actor, and save the issue. A new issue's first status is
+     * recorded as a change from nothing. Reaching a started status for the first time sets `started_at`, which then
+     * stays; Done sets `completed_at`, and moving out of it clears it.
+     *
+     * Call it inside a transaction, with the issue row locked if it already exists.
+     */
+    public function recordStatus(IssueStatus $status, Actor $actor): void
+    {
+        $from = $this->exists ? $this->status : null;
+        $now = now();
+
+        $this->status = $status;
+
+        if ($status->type() === StatusType::Started && $this->started_at === null) {
+            $this->started_at = $now;
+        }
+
+        $this->completed_at = $status === IssueStatus::Done ? ($this->completed_at ?? $now) : null;
+
+        $this->save();
+
+        $change = new IssueStatusChange([
+            'from_status' => $from,
+            'to_status' => $status,
+        ]);
+        $change->setActor($actor);
+        $change->setAttribute('created_at', $now);
+
+        $this->statusChanges()->save($change);
+    }
+
+    /**
+     * Who's working on it: whoever last moved it to In Progress, or null if nobody has.
+     */
+    public function lastMovedToInProgressBy(): ?Actor
+    {
+        $actor = $this->statusChanges()
+            ->where('to_status', IssueStatus::InProgress)
+            ->reorder('id', 'desc')
+            ->first()
+            ?->actor;
+
+        return $actor instanceof Actor ? $actor : null;
+    }
+
+    /**
+     * The project the issue is numbered in.
+     *
+     * @return BelongsTo<Project, $this>
+     */
+    public function project(): BelongsTo
+    {
+        return $this->belongsTo(Project::class);
+    }
+
+    /**
+     * The person the issue came from.
+     *
+     * @return BelongsTo<User, $this>
+     */
+    public function reporter(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'reporter_id');
+    }
+
+    /**
+     * The initiative the issue belongs to, if any.
+     *
+     * @return BelongsTo<Initiative, $this>
+     */
+    public function initiative(): BelongsTo
+    {
+        return $this->belongsTo(Initiative::class);
+    }
+
+    /**
+     * The issue this one is a sub-issue of, if any.
+     *
+     * @return BelongsTo<Issue, $this>
+     */
+    public function parent(): BelongsTo
+    {
+        return $this->belongsTo(Issue::class, 'parent_id');
+    }
+
+    /**
+     * The issue's sub-issues.
+     *
+     * @return HasMany<Issue, $this>
+     */
+    public function children(): HasMany
+    {
+        return $this->hasMany(Issue::class, 'parent_id');
+    }
+
+    /**
+     * The issue's labels.
+     *
+     * @return BelongsToMany<Label, $this>
+     */
+    public function labels(): BelongsToMany
+    {
+        return $this->belongsToMany(Label::class)->withTimestamps(updatedAt: false);
+    }
+
+    /**
+     * The issue's status changes, oldest first.
+     *
+     * @return HasMany<IssueStatusChange, $this>
+     */
+    public function statusChanges(): HasMany
+    {
+        return $this->hasMany(IssueStatusChange::class)->orderBy('id');
+    }
+}
