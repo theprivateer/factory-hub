@@ -14,6 +14,7 @@ use App\Enums\IssueField;
 use App\Enums\IssueLinkType;
 use App\Enums\IssuePriority;
 use App\Enums\IssueStatus;
+use App\Models\DescriptionVersion;
 use App\Models\Initiative;
 use App\Models\Issue;
 use App\Models\IssueChange;
@@ -29,10 +30,12 @@ use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
 use Livewire\Component;
 
 /**
- * One issue: everything about it, with its title and fields changed in place. Its comments are a component of their own.
+ * One issue: everything about it, with its title and fields changed in place. Its comments, the box its description is
+ * edited in and the description's history are components of their own.
  *
  * What the browser sends is untrusted. The methods take anything, and use only a value that's one of those the page
  * offers.
@@ -49,6 +52,9 @@ new class extends Component
 
     #[Locked]
     public bool $editingTitle = false;
+
+    #[Locked]
+    public bool $editingDescription = false;
 
     #[Locked]
     public bool $showingChanges = false;
@@ -166,6 +172,22 @@ new class extends Component
         $this->reset('editingTitle', 'title');
         $this->resetValidation();
         $this->focus('edit-title');
+    }
+
+    public function editDescription(): void
+    {
+        $this->editingDescription = true;
+        $this->focus('description-text');
+    }
+
+    /**
+     * The editor has saved the description or given up on it, so it goes and the page shows the text as it is now.
+     */
+    #[On('description-closed')]
+    public function closeDescription(): void
+    {
+        $this->editingDescription = false;
+        $this->focus('edit-description');
     }
 
     /**
@@ -418,8 +440,12 @@ new class extends Component
     /**
      * What happened in a change, after the name of whoever made it.
      */
-    protected function describe(IssueStatusChange|IssueChange $change): string
+    protected function describe(IssueStatusChange|IssueChange|DescriptionVersion $change): string
     {
+        if ($change instanceof DescriptionVersion) {
+            return __('edited the description (version :version)', ['version' => $change->version]);
+        }
+
         if ($change instanceof IssueStatusChange) {
             return $change->from_status === null
                 ? __('created it in :status', ['status' => $change->to_status->label()])
@@ -486,12 +512,22 @@ new class extends Component
             @endif
         </div>
 
-        @if ($issue->description === null)
-            <flux:text>{{ __('No description.') }}</flux:text>
+        @if ($editingDescription)
+            <livewire:description-editor :issue="$issue" key="description-editor" />
         @else
-            {{-- Left alone by updates, which would close a section someone has opened, until the text itself changes. --}}
-            <div wire:ignore wire:key="description-{{ md5($issue->description) }}">
-                <x-markdown :content="$issue->description" />
+            <div wire:key="description" class="space-y-2">
+                <flux:button wire:click="editDescription" id="edit-description" size="sm" variant="ghost" inset="left" icon="pencil-square">
+                    {{ $issue->description === null ? __('Add a description') : __('Edit description') }}
+                </flux:button>
+
+                @if ($issue->description === null)
+                    <flux:text>{{ __('No description.') }}</flux:text>
+                @else
+                    {{-- Left alone by updates, which would close a section someone has opened, until the text itself changes. --}}
+                    <div wire:ignore wire:key="description-{{ md5($issue->description) }}">
+                        <x-markdown :content="$issue->description" />
+                    </div>
+                @endif
             </div>
         @endif
 
@@ -512,6 +548,8 @@ new class extends Component
         {{-- GitHub's pull requests, with their state, go here once they're kept. --}}
 
         <livewire:issue-comments :issue="$issue" key="comments" />
+
+        <livewire:description-history :issue="$issue" key="description-history" />
 
         <section class="space-y-3">
             <flux:heading level="2" size="lg">
@@ -534,7 +572,7 @@ new class extends Component
                 @else
                     <ul class="space-y-2 text-sm text-zinc-600 dark:text-zinc-300">
                         @foreach ($changes as $change)
-                            <li wire:key="{{ $change instanceof IssueStatusChange ? 'move' : 'change' }}-{{ $change->id }}" class="wrap-anywhere">
+                            <li wire:key="{{ class_basename($change) }}-{{ $change->id }}" class="wrap-anywhere">
                                 <x-actor-name :actor="$change->actor" />
                                 {{ $this->describe($change) }}
                                 <span aria-hidden="true">·</span>

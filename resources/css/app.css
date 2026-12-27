@@ -45,3 +45,19 @@
     .markdown details[open] { @apply pb-4; }
     .markdown summary { @apply cursor-pointer rounded font-medium text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 dark:text-white; }
 }
+
+/* Two texts compared (see CompareTexts and <x-text-comparison>). A line is a bare <div>, since there can be thousands. */
+@layer components {
+    .comparison { @apply overflow-hidden rounded-lg border border-zinc-200 py-1 font-mono text-xs leading-5 wrap-anywhere text-zinc-700 dark:border-zinc-700 dark:text-zinc-300; }
+    .comparison div > div { @apply relative min-h-5 ps-7 pe-3 whitespace-pre-wrap; }
+    .comparison .removed { @apply bg-red-50 text-red-950 dark:bg-red-950/50 dark:text-red-100; }
+    .comparison .added { @apply bg-green-50 text-green-950 dark:bg-green-950/50 dark:text-green-100; }
+    /* The signs aren't text, so they aren't copied with it. The empty alternative keeps screen readers from saying them. */
+    .comparison :is(.removed, .added) > div::before { @apply absolute start-2.5 font-semibold; }
+    .comparison .removed > div::before { content: '−'; content: '−' / ''; }
+    .comparison .added > div::before { content: '+'; content: '+' / ''; }
+    .comparison del { @apply rounded-xs bg-red-200 line-through dark:bg-red-800; }
+    .comparison ins { @apply rounded-xs bg-green-200 underline dark:bg-green-800; }
+    .comparison .aside { @apply font-sans italic select-none; }
+    .comparison summary { @apply cursor-pointer bg-zinc-50 px-2.5 py-1 font-sans text-zinc-600 select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-500 dark:bg-zinc-900 dark:text-zinc-300; }
+}

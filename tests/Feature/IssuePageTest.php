@@ -19,8 +19,6 @@ use App\Models\LabelGroup;
 use App\Models\Program;
 use App\Models\Project;
 use App\Models\User;
-use Dom\Element;
-use Dom\HTMLDocument;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -39,27 +37,6 @@ beforeEach(function () {
 function issuePage(string $identifier = 'HUB-1'): Testable
 {
     return Livewire::test('pages::issue', ['identifier' => $identifier]);
-}
-
-/**
- * A page as a browser would read it.
- */
-function issueDocument(Testable|string $page): HTMLDocument
-{
-    return HTMLDocument::createFromString('<!DOCTYPE html>'.($page instanceof Testable ? $page->html() : $page), LIBXML_NOERROR);
-}
-
-/**
- * The text of each element a selector matches, with its white space tidied.
- *
- * @return list<string>
- */
-function shownTexts(Testable|string $page, string $selector): array
-{
-    return array_map(
-        fn (Element $element): string => trim(preg_replace('/\s+/', ' ', $element->textContent)),
-        iterator_to_array(issueDocument($page)->querySelectorAll($selector), false),
-    );
 }
 
 test('the page shows the issue and everything about it, with each choice of the moment ticked', function () {
@@ -207,6 +184,52 @@ describe('title', function () {
             ->assertHasErrors('title')->assertSet('editingTitle', true);
 
         expect($this->issue->fresh()->title)->toBe('Mend <b>the</b> gate');
+    });
+});
+
+describe('editing the description', function () {
+    test('the editor takes its place while editing, and the focus goes in and out of the box', function () {
+        $page = issuePage();
+        expect(shownTexts($page, '#edit-description'))->toBe(['Edit description']);
+
+        $page->call('editDescription')->assertJs("document.getElementById('description-text')?.focus()");
+        expect(issueDocument($page)->querySelector('#description-text'))->not->toBeNull()
+            ->and(issueDocument($page)->querySelector('#edit-description'))->toBeNull();
+
+        app(ChangeIssueDescription::class)->handle($this->person, $this->issue, 0, 'It is **loose**.');
+        $page->dispatch('description-closed')->assertJs("document.getElementById('edit-description')?.focus()");
+        expect(issueDocument($page)->querySelector('#description-text'))->toBeNull()
+            ->and(shownTexts($page, '.markdown strong'))->toBe(['loose']);
+    });
+
+    test('an issue with no description can be given one', function () {
+        $issue = Issue::factory()->inProject($this->hub)->create(['description' => null]);
+
+        expect(shownTexts(issuePage($issue->identifier()), '#edit-description'))->toBe(['Add a description']);
+    });
+
+    test('changing a field leaves the editor there as it was', function () {
+        $page = issuePage()->call('editDescription');
+        $editor = fn (): string => issueDocument($page)->querySelector('[wire\:key="description-editor"], [wire\:name="description-editor"]')->getAttribute('wire:id');
+        $before = $editor();
+
+        $page->call('setPriority', 1)->assertSet('editingDescription', true);
+
+        expect($editor())->toBe($before)
+            ->and($this->issue->fresh()->priority)->toBe(IssuePriority::Urgent);
+    });
+
+    test('an edit is listed among the changes', function () {
+        $program = Program::factory()->create(['name' => 'Robin Robot']);
+        $issue = app(CreateIssue::class)->handle($this->person, $this->hub, $this->person, 'Oil the hinge', 'Secret text.');
+        app(ChangeIssueDescription::class)->handle($program, $issue, 1, 'Other text.');
+
+        $page = issuePage($issue->identifier())->call('toggleChanges');
+
+        expect(implode(' | ', shownTexts($page, 'section li')))
+            ->toContain('Robin Robot Program edited the description (version 2)')
+            ->not->toContain('version 1')
+            ->not->toContain('Secret text.');
     });
 });
 
@@ -561,6 +584,7 @@ test('the number of queries does not grow with the comments, links, sub-issues, 
             foreach ([User::factory()->create(), Program::factory()->create()] as $actor) {
                 app(ChangeIssueTitle::class)->handle($actor, $this->issue, "Title {$number} of {$count} by {$actor->name}");
                 $this->issue->recordStatus(IssueStatus::Todo, $actor);
+                $this->issue->recordDescription("Text {$number} of {$count} by {$actor->name}", $actor);
             }
         }
     };

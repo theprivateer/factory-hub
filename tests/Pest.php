@@ -65,6 +65,27 @@ function listedTitles(Testable|string $page): array
 }
 
 /**
+ * A page as a browser would read it.
+ */
+function issueDocument(Testable|string $page): HTMLDocument
+{
+    return HTMLDocument::createFromString('<!DOCTYPE html>'.($page instanceof Testable ? $page->html() : $page), LIBXML_NOERROR);
+}
+
+/**
+ * The text of each element a selector matches, with its white space tidied.
+ *
+ * @return list<string>
+ */
+function shownTexts(Testable|string $page, string $selector): array
+{
+    return array_map(
+        fn (Element $element): string => trim(preg_replace('/\s+/', ' ', $element->textContent)),
+        iterator_to_array(issueDocument($page)->querySelectorAll($selector), false),
+    );
+}
+
+/**
  * Expect a component to have asked for a toast with this text.
  */
 function expectToast(Testable $page, string $text): void

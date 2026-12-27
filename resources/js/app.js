@@ -33,7 +33,189 @@ async function copyText(text) {
     }
 }
 
+/**
+ * Text as Issue::normaliseDescription() compares it: `\n` line endings, no null bytes, and the ends trimmed of what
+ * PHP's trim() takes off. JavaScript's own trim() takes off more.
+ */
+function normaliseText(text) {
+    const tidied = String(text ?? '').replace(/\r\n?/g, '\n').replaceAll('\0', '');
+    const isSpace = (at) => ' \t\n\v'.includes(tidied[at]);
+    let start = 0;
+    let end = tidied.length;
+
+    while (start < end && isSpace(start)) {
+        start++;
+    }
+
+    while (end > start && isSpace(end - 1)) {
+        end--;
+    }
+
+    return tidied.slice(start, end);
+}
+
 document.addEventListener('alpine:init', () => {
+    // <x-markdown-editor>. It keeps what's typed from being lost: by closing the box, by leaving the page, or by a save
+    // that can't be made.
+    window.Alpine.data('markdownEditor', ({ model, signInUrl, messages }) => ({
+        original: '',
+        failure: '',
+        asking: false,
+        running: 0,
+        askedFrom: null,
+        stops: [],
+
+        init() {
+            this.original = normaliseText(this.$wire[model]);
+            this.guardLeaving();
+            this.watchRequests();
+        },
+
+        destroy() {
+            this.stops.forEach((stop) => stop());
+        },
+
+        unsaved() {
+            return this.$wire.closed !== true && normaliseText(this.$wire[model]) !== this.original;
+        },
+
+        // While the text is being sent, and once the server is done with it, typing would be lost.
+        readOnly() {
+            return this.running > 0 || this.$wire.closed === true;
+        },
+
+        guardLeaving() {
+            const listen = (target, name, listener, options) => {
+                target.addEventListener(name, listener, options);
+                this.stops.push(() => target.removeEventListener(name, listener, options));
+            };
+            const mayLeave = () => !this.unsaved() || window.confirm(messages.leave);
+            let place = { url: window.location.href, state: window.history.state };
+
+            listen(window, 'beforeunload', (event) => {
+                if (this.unsaved()) {
+                    event.preventDefault();
+                    event.returnValue = '';
+                }
+            });
+
+            // Links. Back and Forward send this too, but only after the listener below has asked.
+            listen(document, 'livewire:navigate', (event) => {
+                if (!event.detail.history && !mayLeave()) {
+                    event.preventDefault();
+                }
+            });
+
+            // Back and Forward: the browser has changed the address by now. Capturing puts this before Livewire's own
+            // listener, which would mark the other page as the current one in its cache even when it's told to stay.
+            listen(window, 'popstate', (event) => {
+                if (!event.state?.alpine?.snapshotIdx) {
+                    // Livewire leaves the page as it is, such as for a link to a heading on it.
+                    if (window.location.href.split('#')[0] === place.url.split('#')[0]) {
+                        place = { url: window.location.href, state: window.history.state };
+                    }
+
+                    return;
+                }
+
+                if (mayLeave()) {
+                    return;
+                }
+
+                event.stopImmediatePropagation();
+                window.history.pushState(place.state, '', place.url);
+                this.focusFirst(this.$refs.box, this.$refs.write);
+            }, { capture: true });
+        },
+
+        watchRequests() {
+            this.stops.push(
+                this.$wire.intercept(({ action, onFinish }) => {
+                    if (['write', 'preview'].includes(action.name)) {
+                        return;
+                    }
+
+                    this.running++;
+                    onFinish(() => this.running--);
+                }),
+                this.$wire.interceptRequest(({ request, onSend, onError, onFailure, onRedirect }) => {
+                    onSend(() => {
+                        this.failure = '';
+                    });
+
+                    onError(({ response, preventDefault }) => {
+                        preventDefault();
+                        this.failure = response.status === 419 ? messages.expired : messages.failed;
+                    });
+
+                    onFailure(() => {
+                        this.failure = messages.failed;
+                    });
+
+                    onRedirect(({ url, preventDefault }) => {
+                        if (new URL(url).pathname !== new URL(signInUrl).pathname) {
+                            return;
+                        }
+
+                        preventDefault();
+                        // Livewire would otherwise wait for this request for good, and never send another.
+                        request.cancel();
+                        this.failure = messages.signedOut;
+                    });
+                }),
+            );
+        },
+
+        escape(event) {
+            // Escape also closes the list of characters an input method offers.
+            if (event.isComposing) {
+                return;
+            }
+
+            event.preventDefault();
+
+            if (this.asking) {
+                this.keep();
+            } else {
+                this.cancel();
+            }
+        },
+
+        cancel() {
+            if (this.readOnly()) {
+                return;
+            }
+
+            if (!this.unsaved()) {
+                this.$wire.discard();
+
+                return;
+            }
+
+            this.askedFrom = document.activeElement;
+            this.asking = true;
+            this.$nextTick(() => this.$refs.keep.focus());
+        },
+
+        keep() {
+            this.asking = false;
+            this.$nextTick(() => this.focusFirst(this.askedFrom, this.$refs.box, this.$refs.write));
+        },
+
+        // The second click of a double click on Cancel can land here once the question has moved the page.
+        discard(clicks) {
+            if (clicks > 1 || this.readOnly()) {
+                return;
+            }
+
+            this.$wire.discard();
+        },
+
+        focusFirst(...elements) {
+            elements.find((element) => element && this.$root.contains(element) && element.getClientRects().length > 0)?.focus();
+        },
+    }));
+
     // <x-copy-button>
     window.Alpine.data('copyButton', (messages) => ({
         copied: false,

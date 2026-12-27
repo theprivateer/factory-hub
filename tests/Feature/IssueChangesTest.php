@@ -1,6 +1,7 @@
 <?php
 
 use App\Actions\Issues\AddIssueLabels;
+use App\Actions\Issues\ChangeIssueDescription;
 use App\Actions\Issues\ChangeIssueInitiative;
 use App\Actions\Issues\ChangeIssuePriority;
 use App\Actions\Issues\ChangeIssueReporter;
@@ -17,6 +18,7 @@ use App\Enums\IssueField;
 use App\Enums\IssueLinkType;
 use App\Enums\IssuePriority;
 use App\Enums\IssueStatus;
+use App\Models\DescriptionVersion;
 use App\Models\Initiative;
 use App\Models\Issue;
 use App\Models\IssueChange;
@@ -328,6 +330,42 @@ describe('listing', function () {
             ->and($changes->map(fn (IssueStatusChange|IssueChange $change): bool => $change->actor->is($program))->all())
             ->toBe([false, false, true, false, true])
             ->and($hasMore)->toBeFalse();
+    });
+
+    test('edits of the description are listed in their place without their text, but not the one the issue came with', function () {
+        $program = Program::factory()->create();
+        $issue = app(CreateIssue::class)->handle($this->person, $this->project, $this->person, 'Mend the gate', 'One.');
+        $this->travel(1)->minutes();
+        app(ChangeIssueDescription::class)->handle($program, $issue, 1, 'Two.');
+        $this->travel(1)->minutes();
+        app(ChangeIssuePriority::class)->handle($this->person, $issue, IssuePriority::High);
+        app(ChangeIssueDescription::class)->handle($this->person, $issue, 2, 'Three.');
+
+        $changes = app(ListIssueChanges::class)->handle($issue)['changes'];
+
+        expect($changes->map(fn (IssueStatusChange|IssueChange|DescriptionVersion $change): string => class_basename($change))->all())
+            ->toBe(['IssueChange', 'DescriptionVersion', 'DescriptionVersion', 'IssueStatusChange'])
+            ->and($changes->whereInstanceOf(DescriptionVersion::class)->pluck('version')->all())->toBe([3, 2])
+            ->and($changes[1]->actor->is($this->person))->toBeTrue()
+            ->and($changes[2]->actor->is($program))->toBeTrue()
+            ->and($changes[1]->getAttributes())->not->toHaveKey('body');
+    });
+
+    test('edits of the description count towards the newest 100', function () {
+        $issue = Issue::factory()->inProject($this->project)->create();
+        DescriptionVersion::query()->insert(array_map(fn (int $version): array => [
+            'issue_id' => $issue->id,
+            'version' => $version,
+            'actor_type' => 'user',
+            'actor_id' => $this->person->id,
+            'created_at' => now(),
+        ], range(1, 102)));
+
+        ['changes' => $changes, 'hasMore' => $hasMore] = app(ListIssueChanges::class)->handle($issue);
+
+        expect($hasMore)->toBeTrue()
+            ->and($changes)->toHaveCount(100)
+            ->and($changes->last()->version)->toBe(3);
     });
 
     test('the newest 100 are listed, and it says when there are more', function () {
