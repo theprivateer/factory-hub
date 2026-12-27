@@ -4,12 +4,14 @@ namespace App\Console\Commands;
 
 use App\Actions\Issues\CreateIssue;
 use App\Contracts\Actor;
+use App\Models\Label;
 use App\Models\Program;
 use App\Models\Project;
 use App\Models\User;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Process\Pool;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Validation\ValidationException;
@@ -27,6 +29,8 @@ use Illuminate\Validation\ValidationException;
     {project : The project\'s key, such as HUB}
     {title : The issue\'s title}
     {reporter : The reporter\'s email address}
+    {--description= : The description, in Markdown}
+    {--label=* : A label to add, by name in any case; give it once for each label}
     {--program= : The program making it, such as "Factory"; without it, the reporter makes it}
     {--count=1 : How many to make at the same moment, each in a process of its own (1 to 50)}
     {--at= : Used by --count: a Unix time to wait for before making it}')]
@@ -93,6 +97,22 @@ class CreateIssueCommand extends Command
             }
         }
 
+        /** @var Collection<int, Label> $labels */
+        $labels = new Collection;
+
+        foreach ((array) $this->option('label') as $name) {
+            $name = trim((string) $name);
+            $label = Label::query()->whereRaw('lower(name) = ?', [mb_strtolower($name)])->first();
+
+            if ($label === null) {
+                $this->components->error("There's no label called {$name}.");
+
+                return self::FAILURE;
+            }
+
+            $labels->push($label);
+        }
+
         if ($count > 1) {
             return $this->createAtTheSameMoment($project, $count);
         }
@@ -101,16 +121,27 @@ class CreateIssueCommand extends Command
             $this->waitUntil((float) $at);
         }
 
-        return $this->createOne($create, $actor, $project, $reporter);
+        return $this->createOne($create, $actor, $project, $reporter, $labels);
     }
 
     /**
      * Make one issue and print its identifier and branch name.
+     *
+     * @param  Collection<int, Label>  $labels
      */
-    private function createOne(CreateIssue $create, Actor $actor, Project $project, User $reporter): int
+    private function createOne(CreateIssue $create, Actor $actor, Project $project, User $reporter, Collection $labels): int
     {
+        $description = $this->option('description');
+
         try {
-            $issue = $create->handle($actor, $project, $reporter, (string) $this->argument('title'));
+            $issue = $create->handle(
+                $actor,
+                $project,
+                $reporter,
+                (string) $this->argument('title'),
+                description: $description === null ? null : (string) $description,
+                labels: $labels,
+            );
         } catch (ValidationException $e) {
             $this->components->error($e->validator->errors()->first());
 
@@ -138,6 +169,14 @@ class CreateIssueCommand extends Command
 
         if ($this->option('program') !== null) {
             $command[] = '--program='.$this->option('program');
+        }
+
+        if ($this->option('description') !== null) {
+            $command[] = '--description='.$this->option('description');
+        }
+
+        foreach ((array) $this->option('label') as $label) {
+            $command[] = '--label='.$label;
         }
 
         $command[] = '--at='.sprintf('%.6F', microtime(true) + self::LEAD_SECONDS);

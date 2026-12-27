@@ -11,9 +11,17 @@ use League\CommonMark\GithubFlavoredMarkdownConverter;
  * It's GitHub-flavoured, with Linear's collapsible sections (SplitCollapsibleSections) as closed `<details>`. The text
  * is untrusted: raw HTML is shown as text, links that could run something lose their address, and an image from another
  * site becomes a link, because loading it would tell that site the text was read.
+ *
+ * Text longer than MAX_BYTES isn't formatted: it's shown as written, escaped, with a line saying why.
  */
 class RenderMarkdown
 {
+    /**
+     * The longest text that's formatted, in bytes. Very dense Markdown can use up a request's memory inside the parser,
+     * whose own limits don't stop it: about 110 KB of `[` on one line is too much for 128 MB.
+     */
+    public const int MAX_BYTES = 50 * 1024;
+
     /**
      * The limits keep hostile text from using up the server's memory or time.
      */
@@ -24,13 +32,35 @@ class RenderMarkdown
         'max_delimiters_per_line' => 1000,
     ];
 
-    public function __construct(private SplitCollapsibleSections $splitCollapsibleSections) {}
+    /**
+     * `$maxBytes` is for tests of the parser's own limits, which need longer text to reach it.
+     */
+    public function __construct(
+        private SplitCollapsibleSections $splitCollapsibleSections,
+        private int $maxBytes = self::MAX_BYTES,
+    ) {}
 
     public function handle(?string $markdown): HtmlString
     {
-        $pieces = $this->splitCollapsibleSections->handle($markdown ?? '');
+        $markdown ??= '';
+
+        if (strlen($markdown) > $this->maxBytes) {
+            return $this->asWritten($markdown);
+        }
+
+        $pieces = $this->splitCollapsibleSections->handle($markdown);
 
         return new HtmlString($this->render($pieces, new GithubFlavoredMarkdownConverter(self::OPTIONS)));
+    }
+
+    /**
+     * The whole text, escaped, with its line breaks kept (by `.markdown .as-written`).
+     */
+    private function asWritten(string $markdown): HtmlString
+    {
+        $why = e(__("This text is too long to format, so it's shown as it was written."));
+
+        return new HtmlString("<p><em>{$why}</em></p>\n<div class=\"as-written\">".e($markdown)."</div>\n");
     }
 
     /**

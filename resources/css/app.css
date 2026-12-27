@@ -13,6 +13,8 @@
 /* Rendered Markdown, the same wherever it's shown (see RenderMarkdown and <x-markdown>). */
 @layer components {
     .markdown { @apply leading-relaxed wrap-break-word text-zinc-800 dark:text-zinc-200; }
+    /* Text too long to format. */
+    .markdown .as-written { @apply whitespace-pre-wrap; }
     .markdown > * + * { @apply mt-4; }
     .markdown :is(blockquote, details) > * + * { @apply mt-3; }
     .markdown li > p + * { @apply mt-2; }

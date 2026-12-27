@@ -9,6 +9,7 @@ use Dom\HTMLDocument;
 use Illuminate\Routing\Route as RegisteredRoute;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
+use Livewire\Livewire;
 
 /**
  * The sidebar's links on a page, in order: where each goes, its text, its count and whether it's marked current.
@@ -29,9 +30,7 @@ function sidebarLinks(User $user, string $path): array
 }
 
 dataset('pages', [
-    'triage' => ['/triage', 'Triage'],
     "a project's issues" => ['/projects/HUB', 'Hub issues'],
-    "a project's triage" => ['/projects/HUB/triage', 'Hub triage'],
     'initiatives' => ['/initiatives', 'Initiatives'],
     'search' => ['/search', 'Search'],
     'admin' => ['/admin', 'Admin'],
@@ -50,6 +49,7 @@ test('a guest is sent to sign in from every page', function (string $path) {
     '/search',
     '/admin',
     '/markdown-sample',
+    '/issues/HUB-1',
     'a project that does not exist' => '/projects/NOPE',
     'the triage of a project that does not exist' => '/projects/NOPE/triage',
 ]);
@@ -207,6 +207,30 @@ test("a project's name is escaped", function () {
         ->assertOk()
         ->assertSee('<script>alert(1)</script>')
         ->assertDontSee('<script>alert(1)</script>', escape: false);
+});
+
+test('the sidebar counts again after a move, and keeps the current page marked', function () {
+    $hub = Project::factory()->create(['name' => 'Hub', 'key' => 'HUB']);
+    $issue = Issue::factory()->inProject($hub)->create();
+    Issue::factory()->inProject($hub)->create();
+    $this->actingAs(User::factory()->create());
+
+    $sidebar = Livewire::test('sidebar-nav', ['current' => 'projects.triage', 'projectId' => $hub->id]);
+    $links = function () use ($sidebar): array {
+        $page = HTMLDocument::createFromString($sidebar->html(), LIBXML_NOERROR);
+
+        return array_map(fn (Element $link): array => [
+            (string) parse_url($link->getAttribute('href'), PHP_URL_PATH),
+            ($badge = $link->querySelector('[data-flux-navlist-badge]')) ? trim($badge->textContent) : null,
+            $link->hasAttribute('data-current'),
+        ], iterator_to_array($page->querySelectorAll('a[data-flux-sidebar-item]'), false));
+    };
+    expect($links())->toContain(['/triage', '2', false], ['/projects/HUB/triage', '2', true]);
+
+    $issue->forceFill(['status' => IssueStatus::Backlog])->save();
+    $sidebar->dispatch('triage-changed');
+
+    expect($links())->toContain(['/triage', '1', false], ['/projects/HUB/triage', '1', true]);
 });
 
 test('the layout shows who is signed in', function () {
