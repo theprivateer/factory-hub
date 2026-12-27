@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Str;
 
 /**
@@ -25,6 +26,9 @@ use Illuminate\Support\Str;
  *
  * `project_id` and `number` are set only by CreateIssue, from Project::allocateIssueNumber(). Status changes go
  * through recordStatus(), which keeps each one with its actor and sets `started_at` and `completed_at`.
+ *
+ * The description is changed only by ChangeIssueDescription (PatchIssueDescription uses it), which keeps every version
+ * through recordDescription(). It isn't fillable, and setting it and saving would skip the history, so don't.
  *
  * @property int $id
  * @property int $project_id
@@ -50,10 +54,12 @@ use Illuminate\Support\Str;
  * @property-read Collection<int, Comment> $comments
  * @property-read Collection<int, Label> $labels
  * @property-read Collection<int, IssueStatusChange> $statusChanges
+ * @property-read Collection<int, DescriptionVersion> $descriptionVersions
+ * @property-read DescriptionVersion|null $latestDescriptionVersion
  * @property-read Collection<int, IssueLink> $outgoingLinks
  * @property-read Collection<int, IssueLink> $incomingLinks
  */
-#[Fillable(['title', 'description', 'status', 'priority', 'reporter_id', 'initiative_id', 'parent_id'])]
+#[Fillable(['title', 'status', 'priority', 'reporter_id', 'initiative_id', 'parent_id'])]
 class Issue extends Model
 {
     /** @use HasFactory<IssueFactory> */
@@ -130,6 +136,25 @@ class Issue extends Model
     }
 
     /**
+     * A description as it's stored and compared: `\n` line endings, the ends trimmed, and null when blank. Spaces
+     * inside the text are left, since two at the end of a line are a line break in Markdown.
+     */
+    public static function normaliseDescription(?string $description): ?string
+    {
+        $description = trim(self::normaliseLineEndings($description ?? ''));
+
+        return $description === '' ? null : $description;
+    }
+
+    /**
+     * Text with `\r\n` and `\r` made `\n`.
+     */
+    public static function normaliseLineEndings(string $text): string
+    {
+        return str_replace(["\r\n", "\r"], "\n", $text);
+    }
+
+    /**
      * The issue's identifier, such as `HUB-5`.
      */
     public function identifier(): string
@@ -176,6 +201,37 @@ class Issue extends Model
         $change->setAttribute('created_at', $now);
 
         $this->statusChanges()->save($change);
+    }
+
+    /**
+     * Save the description and keep it as the next version, with its actor and the issue's `updated_at` as its time.
+     * The caller cleans the text up with normaliseDescription() and leaves out one that hasn't changed.
+     *
+     * Call it inside a transaction, with the issue row locked if it already exists.
+     */
+    public function recordDescription(?string $description, Actor $actor): void
+    {
+        $this->description = $description;
+        $this->save();
+
+        $version = new DescriptionVersion([
+            'version' => $this->currentDescriptionVersion() + 1,
+            'body' => $description,
+        ]);
+        $version->setActor($actor);
+        $version->setAttribute('created_at', $this->updated_at);
+
+        $this->descriptionVersions()->save($version);
+    }
+
+    /**
+     * The current version number of the description: the highest there is, or 0 with none. It queries each time, so
+     * it's right under the lock. It's for code holding the lock, not for editors: they take the number with the text
+     * from `latestDescriptionVersion`.
+     */
+    public function currentDescriptionVersion(): int
+    {
+        return (int) $this->descriptionVersions()->max('version');
     }
 
     /**
@@ -250,6 +306,28 @@ class Issue extends Model
     public function comments(): HasMany
     {
         return $this->hasMany(Comment::class)->orderBy('created_at')->orderBy('id');
+    }
+
+    /**
+     * Every version of the issue's description, oldest first.
+     *
+     * @return HasMany<DescriptionVersion, $this>
+     */
+    public function descriptionVersions(): HasMany
+    {
+        return $this->hasMany(DescriptionVersion::class)->orderBy('version');
+    }
+
+    /**
+     * The current version of the description. An editor takes both the text and the version number from this one row
+     * when it opens the description, and gives the number to ChangeIssueDescription with the edit. Null for an issue
+     * with no versions, which is at version 0.
+     *
+     * @return HasOne<DescriptionVersion, $this>
+     */
+    public function latestDescriptionVersion(): HasOne
+    {
+        return $this->hasOne(DescriptionVersion::class)->latestOfMany('version');
     }
 
     /**
