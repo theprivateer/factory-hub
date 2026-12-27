@@ -64,6 +64,11 @@ class Issue extends Model
     public const int BRANCH_NAME_MAX = 60;
 
     /**
+     * The biggest number the `number` column holds: Postgres's `integer` limit.
+     */
+    public const int NUMBER_MAX = 2_147_483_647;
+
+    /**
      * A new issue starts in Triage, with no priority.
      *
      * @var array<string, mixed>
@@ -304,7 +309,7 @@ class Issue extends Model
 
     /**
      * Find an issue by its identifier, such as `HUB-5`, in any case. Null when it isn't `KEY-<number>` or there's no
-     * such issue.
+     * such issue, including a number too big for the column, which Postgres would refuse to compare.
      */
     public static function findByIdentifier(string $identifier): ?self
     {
@@ -312,8 +317,15 @@ class Issue extends Model
             return null;
         }
 
+        // A string of digits past PHP's own limit casts to PHP_INT_MAX, so it's caught here too.
+        $number = (int) $matches[2];
+
+        if ($number > self::NUMBER_MAX) {
+            return null;
+        }
+
         return static::query()
-            ->where('number', (int) $matches[2])
+            ->where('number', $number)
             ->whereRelation('project', 'key', Project::normaliseKey($matches[1]))
             ->first();
     }
