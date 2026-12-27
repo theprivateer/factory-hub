@@ -15,11 +15,13 @@
       ],
       "qa": {
         "port": 8127,
+        "sign_in": "link",
         "password": "password",
         "people": "test@example.com, from database/seeders/DatabaseSeeder.php (until HUB-1 seeds Phil as the admin)",
         "database": {
           "connection": "pgsql",
-          "seed": "DatabaseSeeder"
+          "seed": "DatabaseSeeder",
+          "commands": ["issue:create", "issue:list", "linear:check-branch-names"]
         }
       }
     }
