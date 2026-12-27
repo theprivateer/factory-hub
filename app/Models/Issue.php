@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Contracts\Actor;
+use App\Enums\IssueField;
 use App\Enums\IssueLinkType;
 use App\Enums\IssuePriority;
 use App\Enums\IssueStatus;
@@ -30,6 +31,9 @@ use Illuminate\Support\Str;
  * The description is changed only by ChangeIssueDescription (PatchIssueDescription uses it), which keeps every version
  * through recordDescription(). It isn't fillable, and setting it and saving would skip the history, so don't.
  *
+ * The title, priority, reporter, initiative and labels are changed by an action each, which keeps the change with its
+ * actor through recordChange().
+ *
  * @property int $id
  * @property int $project_id
  * @property int $number
@@ -54,6 +58,7 @@ use Illuminate\Support\Str;
  * @property-read Collection<int, Comment> $comments
  * @property-read Collection<int, Label> $labels
  * @property-read Collection<int, IssueStatusChange> $statusChanges
+ * @property-read Collection<int, IssueChange> $fieldChanges
  * @property-read Collection<int, DescriptionVersion> $descriptionVersions
  * @property-read DescriptionVersion|null $latestDescriptionVersion
  * @property-read Collection<int, IssueLink> $outgoingLinks
@@ -222,6 +227,25 @@ class Issue extends Model
         $version->setAttribute('created_at', $this->updated_at);
 
         $this->descriptionVersions()->save($version);
+    }
+
+    /**
+     * Keep a change to a field with its actor, and the issue's `updated_at` as its time. The values are as people read
+     * them. The caller saves the change itself first, and leaves out one that changes nothing.
+     *
+     * Call it inside a transaction, with the issue row locked.
+     */
+    public function recordChange(IssueField $field, ?string $old, ?string $new, Actor $actor): void
+    {
+        $change = new IssueChange([
+            'field' => $field,
+            'old_value' => $old,
+            'new_value' => $new,
+        ]);
+        $change->setActor($actor);
+        $change->setAttribute('created_at', $this->updated_at);
+
+        $this->fieldChanges()->save($change);
     }
 
     /**
@@ -427,5 +451,15 @@ class Issue extends Model
     public function statusChanges(): HasMany
     {
         return $this->hasMany(IssueStatusChange::class)->orderBy('id');
+    }
+
+    /**
+     * The changes to the issue's other fields, oldest first. It isn't called `changes`, which Eloquent already uses.
+     *
+     * @return HasMany<IssueChange, $this>
+     */
+    public function fieldChanges(): HasMany
+    {
+        return $this->hasMany(IssueChange::class)->orderBy('id');
     }
 }

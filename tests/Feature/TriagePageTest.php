@@ -1,7 +1,6 @@
 <?php
 
 use App\Actions\Issues\LinkIssues;
-use App\Actions\Markdown\RenderMarkdown;
 use App\Enums\IssueLinkType;
 use App\Enums\IssueStatus;
 use App\Models\Issue;
@@ -12,7 +11,6 @@ use App\Models\User;
 use Dom\Element;
 use Dom\HTMLDocument;
 use Illuminate\Support\Facades\DB;
-use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
 beforeEach(function () {
@@ -21,14 +19,6 @@ beforeEach(function () {
     $this->person = User::factory()->create(['name' => 'Ada Member']);
     $this->actingAs($this->person);
 });
-
-/**
- * The text of the toast a component asked for, if any.
- */
-function expectToast(Testable $page, string $text): void
-{
-    $page->assertDispatched('toast-show', fn (string $name, array $params): bool => $params['slots']['text'] === $text);
-}
 
 test('every triage issue in every project is listed, newest first, a tie broken by id', function () {
     foreach ([$this->hub, $this->shed, Project::factory()->create()] as $project) {
@@ -347,33 +337,3 @@ test('the pages run the same number of queries however many issues there are', f
     expect($withTwo)->toBeGreaterThan(0)
         ->and($withForty)->toBe($withTwo);
 })->with(['/triage', '/projects/HUB/triage']);
-
-test('an issue page shows the title and the rendered description', function () {
-    Issue::factory()->inProject($this->hub)->create(['title' => 'Mend <b>the</b> gate', 'description' => 'It **sticks**.']);
-
-    $response = $this->get('/issues/hub-1')->assertOk()->assertSee('Mend <b>the</b> gate')->assertSee("The rest of this page isn't built yet.");
-
-    $page = HTMLDocument::createFromString($response->getContent(), LIBXML_NOERROR);
-    expect($page->title)->toBe('HUB-1 Mend <b>the</b> gate - '.config('app.name'))
-        ->and(trim($page->querySelector('.markdown strong')->textContent))->toBe('sticks');
-});
-
-test('an issue page with no description says so', function () {
-    Issue::factory()->inProject($this->hub)->create(['description' => null]);
-
-    $this->get('/issues/HUB-1')->assertOk()->assertSee('No description.');
-});
-
-test('an issue page shows a description too long to format as it was written', function () {
-    $description = str_repeat('[', RenderMarkdown::MAX_BYTES).'<script>alert(1)</script> the end';
-    Issue::factory()->inProject($this->hub)->create(['description' => $description]);
-
-    $response = $this->get('/issues/HUB-1')->assertOk()->assertSee('This text is too long to format');
-
-    $page = HTMLDocument::createFromString($response->getContent(), LIBXML_NOERROR);
-    expect($page->querySelector('.markdown .as-written')->textContent)->toBe($description);
-});
-
-test('an issue that does not exist is a 404', function (string $identifier) {
-    $this->get("/issues/{$identifier}")->assertNotFound();
-})->with(['HUB-99', 'NOPE-1', 'nonsense', 'HUB-99999999999999999999']);

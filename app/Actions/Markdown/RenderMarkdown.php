@@ -23,6 +23,12 @@ class RenderMarkdown
     public const int MAX_BYTES = 50 * 1024;
 
     /**
+     * The memory a text took is freed straight after it's formatted when it's longer than this. PHP frees what shorter
+     * ones leave in its own time.
+     */
+    private const int COLLECT_ABOVE_BYTES = 10 * 1024;
+
+    /**
      * The limits keep hostile text from using up the server's memory or time.
      */
     private const array OPTIONS = [
@@ -40,27 +46,38 @@ class RenderMarkdown
         private int $maxBytes = self::MAX_BYTES,
     ) {}
 
-    public function handle(?string $markdown): HtmlString
+    /**
+     * `$asWritten` leaves the text unformatted whatever its length, for a page that has formatted as much as it can.
+     */
+    public function handle(?string $markdown, bool $asWritten = false): HtmlString
     {
         $markdown ??= '';
 
         if (strlen($markdown) > $this->maxBytes) {
-            return $this->asWritten($markdown);
+            return $this->asWritten($markdown, __("This text is too long to format, so it's shown as it was written."));
+        }
+
+        if ($asWritten && trim($markdown) !== '') {
+            return $this->asWritten($markdown, __("There's too much text on this page to format it all, so this is shown as it was written."));
         }
 
         $pieces = $this->splitCollapsibleSections->handle($markdown);
+        $html = $this->render($pieces, new GithubFlavoredMarkdownConverter(self::OPTIONS));
 
-        return new HtmlString($this->render($pieces, new GithubFlavoredMarkdownConverter(self::OPTIONS)));
+        // What the parser made refers to itself, so it would stay in memory while the page's next long text is formatted.
+        if (strlen($markdown) > self::COLLECT_ABOVE_BYTES) {
+            gc_collect_cycles();
+        }
+
+        return new HtmlString($html);
     }
 
     /**
      * The whole text, escaped, with its line breaks kept (by `.markdown .as-written`).
      */
-    private function asWritten(string $markdown): HtmlString
+    private function asWritten(string $markdown, string $why): HtmlString
     {
-        $why = e(__("This text is too long to format, so it's shown as it was written."));
-
-        return new HtmlString("<p><em>{$why}</em></p>\n<div class=\"as-written\">".e($markdown)."</div>\n");
+        return new HtmlString('<p><em>'.e($why)."</em></p>\n<div class=\"as-written\">".e($markdown)."</div>\n");
     }
 
     /**

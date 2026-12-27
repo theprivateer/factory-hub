@@ -56,7 +56,6 @@ test('a guest is sent to sign in from every page', function (string $path) {
     '/initiatives',
     '/search',
     '/admin',
-    '/markdown-sample',
     '/issues/HUB-1',
     'a project that does not exist' => '/projects/NOPE',
     'the triage of a project that does not exist' => '/projects/NOPE/triage',
