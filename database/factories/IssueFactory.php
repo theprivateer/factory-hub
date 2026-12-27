@@ -13,6 +13,9 @@ use Illuminate\Database\Eloquent\Factories\Factory;
 /**
  * Issues take their numbers from the project's counter, as CreateIssue's do, so the two never clash.
  *
+ * It makes no status changes and no description versions (so their current version number is 0). Use CreateIssue where
+ * the history matters.
+ *
  * @extends Factory<Issue>
  */
 class IssueFactory extends Factory

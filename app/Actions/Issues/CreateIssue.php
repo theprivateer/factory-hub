@@ -48,7 +48,7 @@ class CreateIssue
         ?Collection $labels = null,
     ): Issue {
         $title = trim($title);
-        $description = filled($description) ? trim($description) : null;
+        $description = Issue::normaliseDescription($description);
         $labels ??= new Collection;
 
         $validator = Validator::make(
@@ -80,7 +80,6 @@ class CreateIssue
         return DB::transaction(function () use ($actor, $project, $reporter, $title, $description, $status, $priority, $initiative, $parent, $labels): Issue {
             $issue = new Issue([
                 'title' => $title,
-                'description' => $description,
                 'priority' => $priority,
                 'reporter_id' => $reporter->id,
                 'initiative_id' => $initiative?->id,
@@ -90,7 +89,9 @@ class CreateIssue
             $issue->project()->associate($project);
             $issue->number = $project->allocateIssueNumber();
             $issue->setActor($actor);
+            $issue->description = $description;
             $issue->recordStatus($status, $actor);
+            $issue->recordDescription($description, $actor);
 
             if ($labels->isNotEmpty()) {
                 $issue->labels()->attach(array_values(array_unique($labels->modelKeys())));
