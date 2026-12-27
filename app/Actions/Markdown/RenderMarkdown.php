@@ -3,7 +3,7 @@
 namespace App\Actions\Markdown;
 
 use Illuminate\Support\HtmlString;
-use Illuminate\Support\Str;
+use League\CommonMark\GithubFlavoredMarkdownConverter;
 
 /**
  * Renders Markdown as HTML that's safe to put on a page. Show it with `<x-markdown>`, which styles it.
@@ -28,20 +28,25 @@ class RenderMarkdown
 
     public function handle(?string $markdown): HtmlString
     {
-        return new HtmlString($this->render($this->splitCollapsibleSections->handle($markdown ?? '')));
+        $pieces = $this->splitCollapsibleSections->handle($markdown ?? '');
+
+        return new HtmlString($this->render($pieces, new GithubFlavoredMarkdownConverter(self::OPTIONS)));
     }
 
     /**
+     * Every piece goes through the one converter, which starts afresh for each. `Str::markdown()` makes the same converter
+     * on every call, and since its parts refer to each other, thousands of them would wait in memory for PHP's collector.
+     *
      * @param  list<mixed>  $pieces  what SplitCollapsibleSections gives
      */
-    private function render(array $pieces): string
+    private function render(array $pieces, GithubFlavoredMarkdownConverter $converter): string
     {
         $html = '';
 
         foreach ($pieces as $piece) {
             $html .= is_array($piece)
-                ? '<details><summary>'.e($piece['title'])."</summary>\n".$this->render($piece['content'])."</details>\n"
-                : $this->replaceOtherSitesImages((string) Str::markdown($piece, self::OPTIONS));
+                ? '<details><summary>'.e($piece['title'])."</summary>\n".$this->render($piece['content'], $converter)."</details>\n"
+                : $this->replaceOtherSitesImages((string) $converter->convert($piece));
         }
 
         return $html;

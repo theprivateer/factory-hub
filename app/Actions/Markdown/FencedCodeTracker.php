@@ -14,9 +14,10 @@ namespace App\Actions\Markdown;
  *   for fences of their own. Only the outermost item matters, since a line in a nested item is in that one too.
  * - A line that carries on a paragraph in an item stays in it without being indented.
  *
- * Limits: HTML blocks and tables count as paragraphs. A quote whose text carries on without its `>` counts as a paragraph
- * after the quote, and a fence never closed in a nested item counts as open until the outermost one ends. At worst, a
- * fence after one of these is misread, and a section below it shows as ordinary text, or markers in code as a section.
+ * Limits: HTML blocks and tables count as paragraphs, and so does indented code in a list item. A quote whose text carries
+ * on without its `>` counts as a paragraph after the quote, and a fence never closed in a nested item counts as open until
+ * the outermost one ends. At worst, a fence after one of these is misread, and a section below it shows as ordinary text,
+ * or markers in code as a section.
  */
 class FencedCodeTracker
 {

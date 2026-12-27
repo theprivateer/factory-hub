@@ -6,6 +6,7 @@ use App\Models\User;
 use Dom\Element;
 use Dom\HTMLDocument;
 use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Str;
 
 function renderMarkdown(?string $markdown): string
@@ -452,8 +453,15 @@ test('sections nest to 10 levels, and anything deeper keeps its words', function
         ->and($page->body->textContent)->toContain('+++ Level 11')->toContain('Deepest');
 });
 
-test('hostile text renders without an error', function (string $markdown) {
-    expect(renderMarkdown($markdown))->toBeString()->not->toBeEmpty();
+/**
+ * Each text gets a process of its own, with the memory a web request has. In the suite's process, the limit would also
+ * have to hold everything the tests before it loaded.
+ */
+test('hostile text renders without an error, in the memory a web request has', function (string $markdown) {
+    $result = Process::input($markdown)->run([PHP_BINARY, '-d', 'memory_limit=128M', base_path('tests/Fixtures/render-markdown.php')]);
+
+    expect($result->successful())->toBeTrue(Str::limit($result->output().$result->errorOutput(), 1_000))
+        ->and($result->output())->not->toBeEmpty();
 })->with([
     '5,000 levels of quote' => [str_repeat('>', 5_000).' a'],
     'a very long run of asterisks' => [str_repeat('*', 50_000).'a'],
@@ -467,6 +475,34 @@ test('hostile text renders without an error', function (string $markdown) {
     'a very long indent in a list item' => ["- a\n".str_repeat(' ', 50_000).'```'],
     'thousands of nested sections' => [str_repeat("+++ A\n", 10_000).str_repeat("+++\n", 10_000)],
 ]);
+
+test('sections leave little in memory for the garbage collector', function () {
+    $markdown = str_repeat("+++ A\ntext\n+++\n", 200);
+    renderMarkdown($markdown);
+    gc_collect_cycles();
+    gc_disable();
+
+    try {
+        $before = memory_get_usage();
+        renderMarkdown($markdown);
+        $left = memory_get_usage() - $before;
+    } finally {
+        gc_enable();
+    }
+
+    // A converter for each section would leave about 12 MB.
+    expect($left)->toBeLessThan(3 * 1024 * 1024);
+});
+
+test('a link address given in one section is not used in the next, or in the next text', function () {
+    $renderMarkdown = app(RenderMarkdown::class);
+
+    $html = $renderMarkdown->handle("+++ One\n[Click][1]\n\n[1]: https://example.com/page\n+++\n+++ Two\n[Click][1]\n+++")->toHtml();
+
+    expect(substr_count($html, '<a href="https://example.com/page">Click</a>'))->toBe(1)
+        ->and($html)->toContain("<summary>Two</summary>\n<p>[Click][1]</p>")
+        ->and($renderMarkdown->handle('[Click][1]')->toHtml())->toBe("<p>[Click][1]</p>\n");
+});
 
 test('nothing gives nothing', function (?string $markdown) {
     expect(renderMarkdown($markdown))->toBe('');
