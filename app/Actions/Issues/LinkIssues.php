@@ -34,11 +34,7 @@ class LinkIssues
             throw ValidationException::withMessages(['link' => "An issue can't be linked to itself."]);
         }
 
-        [$fromId, $toId] = [$issue->id, $other->id];
-
-        if (! $type->isStored() || ($type === IssueLinkType::Related && $fromId > $toId)) {
-            [$fromId, $toId, $type] = [$toId, $fromId, $type->inverse()];
-        }
+        [$fromId, $toId, $type] = $type->asStored($issue->id, $other->id);
 
         $link = DB::transaction(function () use ($actor, $type, $fromId, $toId): IssueLink {
             $locked = Issue::query()->whereKey([$fromId, $toId])->orderBy('id')->lockForUpdate()->get()->keyBy('id');
@@ -58,7 +54,7 @@ class LinkIssues
             }
 
             if ($type === IssueLinkType::DuplicateOf) {
-                $this->removeOriginal($from);
+                $from->removeOriginalLink();
             }
 
             $link = new IssueLink(['issue_id' => $from->id, 'related_issue_id' => $to->id, 'type' => $type]);
@@ -114,20 +110,5 @@ class LinkIssues
                 ->values()
                 ->all();
         }
-    }
-
-    /**
-     * Remove the original an issue is a duplicate of, if it has one, touching that issue.
-     */
-    private function removeOriginal(Issue $duplicate): void
-    {
-        $link = $duplicate->outgoingLinks()->where('type', IssueLinkType::DuplicateOf)->first();
-
-        if ($link === null) {
-            return;
-        }
-
-        $link->delete();
-        $link->relatedIssue->touch();
     }
 }

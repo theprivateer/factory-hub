@@ -4,7 +4,7 @@ namespace App\Enums;
 
 /**
  * The ways one issue links to another, named from the first issue's end, in the order they're shown: `A blocks B` is
- * `B blocked by A`. Only Related, Blocks and DuplicateOf are stored; the actions turn the other two round.
+ * `B blocked by A`. Only Related, Blocks and DuplicateOf are stored; `asStored()` turns the other two round.
  */
 enum IssueLinkType: string
 {
@@ -51,5 +51,20 @@ enum IssueLinkType: string
             self::Related, self::Blocks, self::DuplicateOf => true,
             self::BlockedBy, self::DuplicatedBy => false,
         };
+    }
+
+    /**
+     * How a link of this type between two issues is kept: its ends and type, turned round when the type isn't stored.
+     * A related link goes from the lower issue id.
+     *
+     * @return array{int, int, self}
+     */
+    public function asStored(int $fromId, int $toId): array
+    {
+        if (! $this->isStored() || ($this === self::Related && $fromId > $toId)) {
+            return [$toId, $fromId, $this->inverse()];
+        }
+
+        return [$fromId, $toId, $this];
     }
 }

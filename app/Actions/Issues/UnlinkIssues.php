@@ -23,11 +23,7 @@ class UnlinkIssues
      */
     public function handle(Actor $actor, Issue $issue, IssueLinkType $type, Issue $other): bool
     {
-        [$fromId, $toId] = [$issue->id, $other->id];
-
-        if (! $type->isStored() || ($type === IssueLinkType::Related && $fromId > $toId)) {
-            [$fromId, $toId, $type] = [$toId, $fromId, $type->inverse()];
-        }
+        [$fromId, $toId, $type] = $type->asStored($issue->id, $other->id);
 
         $removed = DB::transaction(function () use ($actor, $type, $fromId, $toId): bool {
             $locked = Issue::query()->whereKey([$fromId, $toId])->orderBy('id')->lockForUpdate()->get()->keyBy('id');
@@ -42,7 +38,7 @@ class UnlinkIssues
 
             $link->delete();
 
-            $from = $link->issue()->firstOrFail();
+            $from = $locked[$fromId];
 
             if ($type === IssueLinkType::DuplicateOf && $from->status === IssueStatus::Duplicate) {
                 $from->recordStatus($this->statusBeforeDuplicate($from), $actor);

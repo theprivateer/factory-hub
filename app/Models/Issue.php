@@ -269,6 +269,22 @@ class Issue extends Model
     }
 
     /**
+     * Remove the link to the issue this one is a duplicate of, if it has one, touching that issue. The status is left
+     * to the caller, which holds this issue's lock.
+     */
+    public function removeOriginalLink(): void
+    {
+        $link = $this->outgoingLinks()->where('type', IssueLinkType::DuplicateOf)->first();
+
+        if ($link === null) {
+            return;
+        }
+
+        $link->delete();
+        $link->relatedIssue->touch();
+    }
+
+    /**
      * The issues this one has a kind of link to, named from this issue's end (BlockedBy gives what blocks it), oldest
      * link first. It reads `outgoingLinks` and `incomingLinks`, so a screen can eager load them.
      *

@@ -3,7 +3,6 @@
 namespace App\Actions\Issues;
 
 use App\Contracts\Actor;
-use App\Enums\IssueLinkType;
 use App\Enums\IssueStatus;
 use App\Models\Issue;
 use Illuminate\Support\Facades\DB;
@@ -35,27 +34,12 @@ class ChangeIssueStatus
             }
 
             if ($locked->status === IssueStatus::Duplicate) {
-                $this->removeOriginal($locked);
+                $locked->removeOriginalLink();
             }
 
             $locked->recordStatus($status, $actor);
         }, attempts: 3);
 
         return $issue->refresh();
-    }
-
-    /**
-     * Remove the link to the issue this one was a duplicate of, touching that issue.
-     */
-    private function removeOriginal(Issue $duplicate): void
-    {
-        $link = $duplicate->outgoingLinks()->where('type', IssueLinkType::DuplicateOf)->first();
-
-        if ($link === null) {
-            return;
-        }
-
-        $link->delete();
-        $link->relatedIssue->touch();
     }
 }
