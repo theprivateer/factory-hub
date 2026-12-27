@@ -47,6 +47,7 @@ use Illuminate\Support\Str;
  * @property-read Initiative|null $initiative
  * @property-read Issue|null $parent
  * @property-read Collection<int, Issue> $children
+ * @property-read Collection<int, Comment> $comments
  * @property-read Collection<int, Label> $labels
  * @property-read Collection<int, IssueStatusChange> $statusChanges
  * @property-read Collection<int, IssueLink> $outgoingLinks
@@ -239,6 +240,16 @@ class Issue extends Model
     public function children(): HasMany
     {
         return $this->hasMany(Issue::class, 'parent_id');
+    }
+
+    /**
+     * The issue's comments, oldest first; those written in the same second are in the order they were added.
+     *
+     * @return HasMany<Comment, $this>
+     */
+    public function comments(): HasMany
+    {
+        return $this->hasMany(Comment::class)->orderBy('created_at')->orderBy('id');
     }
 
     /**
