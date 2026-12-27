@@ -2,7 +2,6 @@
 
 use App\Actions\Markdown\RenderMarkdown;
 use App\Actions\Markdown\SplitCollapsibleSections;
-use App\Models\User;
 use Dom\Element;
 use Dom\HTMLDocument;
 use Illuminate\Support\Facades\Blade;
@@ -568,10 +567,36 @@ test('the component wraps rendered Markdown in .markdown and keeps extra classes
         ->and($page->querySelectorAll('script'))->toHaveCount(0);
 });
 
-test('the sample page shows both kinds of section', function () {
-    $response = $this->actingAs(User::factory()->create())->get('/markdown-sample');
+test('the component can show a text as it was written, saying why', function () {
+    $html = Blade::render('<x-markdown :content="$content" as-written />', ['content' => '**Bold** <script>alert(1)</script>']);
 
-    $response->assertOk();
-    $page = HTMLDocument::createFromString($response->getContent(), LIBXML_NOERROR);
-    expect(textsOf($page, '.markdown > details > summary'))->toBe(['Agent notes', 'Agent notes (from a capture)']);
+    $page = HTMLDocument::createFromString('<!DOCTYPE html><body>'.$html.'</body>', LIBXML_NOERROR);
+    expect(textsOf($page, '.markdown > .as-written'))->toBe(['**Bold** <script>alert(1)</script>'])
+        ->and(textsOf($page, '.markdown > p'))->toBe(["There's too much text on this page to format it all, so this is shown as it was written."])
+        ->and($page->querySelectorAll('script, strong'))->toHaveCount(0);
+});
+
+test('nothing shown as written still gives nothing', function () {
+    expect(app(RenderMarkdown::class)->handle(" \n", asWritten: true)->toHtml())->toBe('');
+});
+
+test('many of the densest texts, one after another, fit in the memory a web request has', function (int $bytes, int $times) {
+    expect(renderedInAWebRequestsMemory(str_repeat('[', $bytes), ["--times={$times}"]))->not->toBeEmpty()
+        ->not->toContain('too long to format');
+})->with([
+    'as long as is formatted' => [RenderMarkdown::MAX_BYTES, 50],
+    'just too short to be freed at once' => [10 * 1024, 50],
+]);
+
+test('a full page of the longest comments that are formatted fits in the memory a web request has', function () {
+    $result = Process::run([PHP_BINARY, '-d', 'memory_limit=128M', base_path('tests/Fixtures/render-comments.php')]);
+
+    expect($result->successful())->toBeTrue(Str::limit($result->output().$result->errorOutput(), 1_000))
+        ->and($result->output())->toBe('10 formatted, 40 as written');
+});
+
+test('the sample shows both kinds of section', function () {
+    $page = renderedPage(file_get_contents(base_path('tests/Fixtures/sample.md')));
+
+    expect(textsOf($page, 'body > details > summary'))->toBe(['Agent notes', 'Agent notes (from a capture)']);
 });

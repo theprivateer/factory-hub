@@ -282,58 +282,7 @@ new class extends Component
     <flux:modal name="duplicate" class="w-full max-w-lg">
         <form wire:submit="markDuplicate" class="space-y-6">
             @if ($this->duplicate)
-                <div class="space-y-2">
-                    <flux:heading size="lg">{{ __('Mark :issue as a duplicate', ['issue' => $this->duplicate->identifier()]) }}</flux:heading>
-                    <flux:text class="wrap-anywhere">{{ $this->duplicate->title }}</flux:text>
-                </div>
-
-                <flux:input
-                    wire:model.live.debounce.300ms="search"
-                    :label="__('Original issue')"
-                    :placeholder="__('Search by id or title')"
-                    icon="magnifying-glass"
-                    autocomplete="off"
-                />
-
-                <div wire:loading.class="opacity-60" wire:target="search">
-                    @if ($this->matches->isNotEmpty())
-                        {{-- Keyed by the results, so new ones get a new group: Flux makes a radio reachable by Tab
-                             only when its group starts, so one that lost that radio couldn't be tabbed into. A starting
-                             group picks its first radio even with a later one chosen, and tabbing to the first would
-                             choose it instead, so the chosen one takes that place, without taking the focus. --}}
-                        <flux:radio.group
-                            wire:key="matches-{{ implode('-', $this->matches->modelKeys()) }}"
-                            wire:model="originalId"
-                            x-init="$nextTick(() => $el.querySelector('[aria-checked=true]')?._focusable.focus(false))"
-                            aria-label="{{ __('Matching issues') }}"
-                        >
-                            @foreach ($this->matches as $match)
-                                <flux:radio
-                                    wire:key="match-{{ $match->id }}"
-                                    value="{{ $match->id }}"
-                                    :label="$match->identifier().' '.$match->title"
-                                    :description="$match->status->label()"
-                                    class="wrap-anywhere"
-                                />
-                            @endforeach
-                        </flux:radio.group>
-                    @elseif (trim($search) !== '')
-                        <flux:text>{{ __('No issues match.') }}</flux:text>
-                    @endif
-                </div>
-
-                <flux:error name="originalId" />
-                <flux:error name="link" />
-
-                <div class="flex justify-end gap-2">
-                    <flux:modal.close>
-                        <flux:button variant="ghost">{{ __('Cancel') }}</flux:button>
-                    </flux:modal.close>
-
-                    {{-- Not a submit button: wire:submit disables those while it runs, which drops the focus out of
-                         the box. Enter in the search field still submits the form. --}}
-                    <flux:button wire:click="markDuplicate" variant="primary">{{ __('Mark as duplicate') }}</flux:button>
-                </div>
+                <x-duplicate-fields :issue="$this->duplicate" :matches="$this->matches" :search="$search" />
             @endif
         </form>
     </flux:modal>

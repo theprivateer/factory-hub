@@ -3,8 +3,6 @@
 use App\Http\Controllers\Auth\SignInController;
 use App\Http\Controllers\Auth\SignInLinkController;
 use App\Http\Controllers\Auth\SignOutController;
-use App\Models\Issue;
-use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Route;
 
@@ -24,19 +22,12 @@ Route::middleware('auth')->group(function () {
     Route::livewire('/projects/{project:key}', 'pages::project-issues')->name('projects.show');
     Route::livewire('/projects/{project:key}/triage', 'pages::triage')->name('projects.triage');
 
-    // Only the title and description until HUB-12 builds the rest.
-    Route::get('/issues/{identifier}', fn (string $identifier): View => view('issues.show', [
-        'issue' => Issue::findByIdentifier($identifier) ?? abort(404),
-    ]))->name('issues.show');
+    Route::livewire('/issues/{identifier}', 'pages::issue')->name('issues.show');
 
     // Pages that aren't built yet. Each one's own issue replaces what's behind its route name.
     Route::view('/initiatives', 'not-built', ['heading' => 'Initiatives'])->name('initiatives');
     Route::view('/search', 'not-built', ['heading' => 'Search'])->name('search');
     Route::view('/admin', 'not-built', ['heading' => 'Admin'])->middleware('can:admin')->name('admin');
-
-    if (app()->environment(['local', 'testing'])) {
-        Route::view('/markdown-sample', 'markdown-sample')->name('markdown-sample');
-    }
 
     Route::post('/logout', SignOutController::class)->name('logout');
 });

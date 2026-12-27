@@ -223,7 +223,7 @@ describe('labels', function () {
     test('a second label from a pick-one group is refused when adding', function () {
         $issue = makeIssue($this->project, $this->person, 'X', ['labels' => new Collection([$this->bug])]);
 
-        expect(refusal(fn () => app(AddIssueLabels::class)->handle($issue, new Collection([$this->feature]))))
+        expect(refusal(fn () => app(AddIssueLabels::class)->handle($this->person, $issue, new Collection([$this->feature]))))
             ->toHaveKey('labels')
             ->and($issue->labels()->pluck('name')->all())->toBe(['Bug']);
     });
@@ -231,7 +231,7 @@ describe('labels', function () {
     test('any number from a pick-any group can be added', function () {
         $issue = makeIssue($this->project, $this->person);
 
-        app(AddIssueLabels::class)->handle($issue, new Collection([$this->web, $this->ios]));
+        app(AddIssueLabels::class)->handle($this->person, $issue, new Collection([$this->web, $this->ios]));
 
         expect($issue->labels()->count())->toBe(2);
     });
@@ -240,15 +240,15 @@ describe('labels', function () {
         $retired = Label::factory()->retired()->create();
         $issue = makeIssue($this->project, $this->person);
 
-        expect(refusal(fn () => app(AddIssueLabels::class)->handle($issue, new Collection([$retired]))))->toHaveKey('labels')
+        expect(refusal(fn () => app(AddIssueLabels::class)->handle($this->person, $issue, new Collection([$retired]))))->toHaveKey('labels')
             ->and(refusal(fn () => makeIssue($this->project, $this->person, 'Y', ['labels' => new Collection([$retired])])))->toHaveKey('labels');
     });
 
     test('a Type label is swapped by removing it, then adding the other', function () {
         $issue = makeIssue($this->project, $this->person, 'X', ['labels' => new Collection([$this->bug])]);
 
-        app(RemoveIssueLabels::class)->handle($issue, new Collection([$this->bug]));
-        app(AddIssueLabels::class)->handle($issue, new Collection([$this->feature]));
+        app(RemoveIssueLabels::class)->handle($this->person, $issue, new Collection([$this->bug]));
+        app(AddIssueLabels::class)->handle($this->person, $issue, new Collection([$this->feature]));
 
         expect($issue->labels()->pluck('name')->all())->toBe(['Feature']);
     });
@@ -258,12 +258,12 @@ describe('labels', function () {
         $made = $issue->fresh()->updated_at;
 
         $this->travel(1)->minute();
-        app(AddIssueLabels::class)->handle($issue, new Collection([$this->bug]));
+        app(AddIssueLabels::class)->handle($this->person, $issue, new Collection([$this->bug]));
 
         expect($issue->labels()->count())->toBe(1)
             ->and($issue->fresh()->updated_at->equalTo($made))->toBeTrue();
 
-        app(AddIssueLabels::class)->handle($issue, new Collection([$this->web]));
+        app(AddIssueLabels::class)->handle($this->person, $issue, new Collection([$this->web]));
 
         expect($issue->labels()->count())->toBe(2)
             ->and($issue->fresh()->updated_at->greaterThan($made))->toBeTrue();

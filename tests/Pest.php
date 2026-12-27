@@ -65,6 +65,14 @@ function listedTitles(Testable|string $page): array
 }
 
 /**
+ * Expect a component to have asked for a toast with this text.
+ */
+function expectToast(Testable $page, string $text): void
+{
+    $page->assertDispatched('toast-show', fn (string $name, array $params): bool => $params['slots']['text'] === $text);
+}
+
+/**
  * The error messages, by field, that an action refuses with.
  *
  * @return array<string, list<string>>
