@@ -33,14 +33,18 @@
                 @endcan
             </flux:sidebar.nav>
 
+            {{-- No gap below it, so the list scrolls away right under the line. --}}
+            <flux:separator class="-mb-4" />
+
             {{-- Each page starts with this list at the top, so scroll down to the current item when it's below the fold. --}}
             <flux:sidebar.nav
-                class="min-h-0 flex-1 gap-3 overflow-y-auto"
+                class="min-h-0 flex-1 gap-3 overflow-y-auto pt-3"
                 aria-label="{{ __('Projects') }}"
                 x-init="$el.scrollTop = Math.max(0, ($el.querySelector('[data-current]')?.getBoundingClientRect().bottom ?? 0) - $el.getBoundingClientRect().bottom)"
             >
                 @foreach ($projects as $project)
-                    <flux:sidebar.group :heading="$project->name">
+                    {{-- Flux's own heading colour is too faint to read in light mode. The heading is the group's first child. --}}
+                    <flux:sidebar.group :heading="$project->name" class="*:first:text-zinc-700 dark:*:first:text-zinc-400">
                         <flux:sidebar.item icon="queue-list" :href="route('projects.show', $project)" :current="request()->routeIs('projects.show') && $isCurrentProject($project)" wire:navigate>{{ __('Issues') }}</flux:sidebar.item>
                         <flux:sidebar.item icon="inbox" :href="route('projects.triage', $project)" :current="request()->routeIs('projects.triage') && $isCurrentProject($project)" :badge="$project->triage_count ?: null" wire:navigate>{{ __('Triage') }}</flux:sidebar.item>
                     </flux:sidebar.group>

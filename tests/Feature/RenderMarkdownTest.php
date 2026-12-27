@@ -6,6 +6,7 @@ use App\Models\User;
 use Dom\Element;
 use Dom\HTMLDocument;
 use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\Str;
 
 function renderMarkdown(?string $markdown): string
 {
@@ -307,6 +308,87 @@ test('backticks with a backtick after them do not start a fence', function () {
     expect(textsOf($page, 'details > summary'))->toBe(['A']);
 });
 
+/**
+ * Whether the parser alone, with no collapsible sections, puts some words in a code block.
+ */
+function parserReadsAsCode(string $markdown, string $words): bool
+{
+    $page = HTMLDocument::createFromString('<!DOCTYPE html><body>'.Str::markdown($markdown, ['html_input' => 'escape']).'</body>', LIBXML_NOERROR);
+
+    return str_contains(implode("\n", textsOf($page, 'pre > code')), $words);
+}
+
+test('a section after a fence in a list item is a section, unless the parser reads it as code', function (string $before, bool $isCode) {
+    $markdown = "{$before}\n\n>>> Agent notes\n\nText\n\n>>>";
+
+    $page = renderedPage($markdown);
+
+    expect(parserReadsAsCode($markdown, '>>> Agent notes'))->toBe($isCode)
+        ->and(textsOf($page, 'details > summary'))->toBe($isCode ? [] : ['Agent notes'])
+        ->and(textsOf($page, 'details > p'))->toBe($isCode ? [] : ['Text']);
+
+    preg_match_all('/\w+/', $before, $words);
+    foreach (array_diff($words[0], ['bash', '1', '2', '3', '10']) as $word) {
+        expect($page->body->textContent)->toContain($word);
+    }
+})->with([
+    'a number' => ["1. ```bash\n   npm run build\n   ```", false],
+    'a number with a bracket' => ["1) ```bash\n   npm run build\n   ```", false],
+    'a dash' => ["- ```\n  npm run build\n  ```", false],
+    'an asterisk' => ["* ```\n  npm run build\n  ```", false],
+    'a plus' => ["+ ```\n  npm run build\n  ```", false],
+    'tildes' => ["- ~~~\n  npm run build\n  ~~~", false],
+    'a tab after the marker' => ["-\t```\n\tnpm run build\n\t```", false],
+    'spaces before the marker' => [" - ```\n   npm run build\n   ```", false],
+    'markers nested on one line' => ["- 1. ```\n     npm run build\n     ```", false],
+    'a nested list' => ["- One\n  - ```\n    npm run build\n    ```", false],
+    'several items' => ["1. ```bash\n   one\n   ```\n2. ```bash\n   two\n   ```\n3. Three", false],
+    'a line between items that carries on the text above' => ["1. One\ncarries on\n2. ```bash\n   two\n   ```", false],
+    'a fence on a later line' => ["- One\n\n  ```\n  npm run build\n  ```", false],
+    'a fence on a later line, indented more than 3 spaces' => ["10. One\n\n    ```\n    npm run build\n    ```", false],
+    'a blank line in the code' => ["- ```\n  one\n\n  two\n  ```", false],
+    'a fence never closed, ended by the item' => ["1. ```bash\n   npm run build", false],
+    'a later fence never closed, ended by the item' => ["- One\n\n  ```\n  npm run build", false],
+    'a fence never closed, then text' => ["- ```\n  npm run build\n\nAfter", false],
+    'no fence' => ["- One\n- Two\n  more", false],
+    'no fence, then a fence of its own' => ["- One\n\n```\nnpm run build\n```", false],
+    'a rule made of dashes, then an indented fence' => ["- - -\n  ```\n  npm run build", true],
+    'a closing fence that is not indented starts another' => ["- ```\n  npm run build\n```", true],
+    'a closing fence indented less than the content starts another' => ["10. ```\n    npm run build\n   ```", true],
+    'an empty item ends at a blank line' => ["-\n\n  ```\n  npm run build", true],
+    'a number that cannot interrupt a paragraph' => ["One\n2. ```bash\n   npm run build\n   ```", true],
+    'a number under a heading' => ["## One\n2. ```bash\n   npm run build\n   ```", false],
+    'the item ended by text before the fence' => ["- One\n\nTwo\n\n  ```\n  npm run build", true],
+]);
+
+test('a fence in a list item works in a section, and does not reach past its end', function () {
+    $page = renderedPage("+++ One\n1. ```bash\n   npm run build\n   ```\n+++\n+++ Two\n- ```\n  open\n+++\n  ```\n  After\n  ```\n\n+++ Three\n+++");
+
+    expect(textsOf($page, 'body > details > summary'))->toBe(['One', 'Two', 'Three'])
+        ->and(textsOf($page, 'details li > pre > code'))->toBe(['npm run build', 'open'])
+        ->and(textsOf($page, 'body > pre > code'))->toBe(['After']);
+});
+
+test('markers are code exactly where the parser reads them as code, for every short mix of lists and fences', function () {
+    $lines = ['', 'text', '## Heading', '- text', '-', '- ```', '1. ```', '2. ```', '10. ```', '- - ```', '- - -', '```', '  ```', '   ```', '    ```', '  text'];
+    $wrong = [];
+
+    foreach ($lines as $first) {
+        foreach ($lines as $second) {
+            foreach ($lines as $third) {
+                $markdown = "{$first}\n{$second}\n{$third}\n\n+++ Title\n\n+++";
+                $sections = array_filter(app(SplitCollapsibleSections::class)->handle($markdown), is_array(...));
+
+                if (($sections === []) !== str_contains(Str::markdown($markdown), "+++ Title\n\n+++\n</code>")) {
+                    $wrong[] = $markdown;
+                }
+            }
+        }
+    }
+
+    expect($wrong)->toBe([]);
+});
+
 test('a section that has markers in code closes at the right place', function (string $marker) {
     $page = renderedPage("{$marker} A\n\n```\n{$marker}\n{$marker} B\n```\n\nStill inside\n\n{$marker}\n\nAfter");
 
@@ -380,6 +462,9 @@ test('hostile text renders without an error', function (string $markdown) {
     'thousands of sections never closed' => [str_repeat("+++ A\n\n", 20_000)],
     'thousands of strays under an open section' => [str_repeat("+++ A\n\n", 10_000).str_repeat(">>>\n\n", 10_000)],
     'thousands of sections in a row' => [str_repeat("+++ A\ntext\n+++\n", 5_000)],
+    'thousands of list markers on one line' => [str_repeat('- ', 50_000).'```'],
+    'thousands of fences in list items, never closed' => [str_repeat("- ```\n", 5_000)],
+    'a very long indent in a list item' => ["- a\n".str_repeat(' ', 50_000).'```'],
     'thousands of nested sections' => [str_repeat("+++ A\n", 10_000).str_repeat("+++\n", 10_000)],
 ]);
 

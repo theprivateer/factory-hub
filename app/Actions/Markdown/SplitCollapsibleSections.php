@@ -8,7 +8,9 @@ use App\Models\Issue;
  * Splits Markdown into ordinary text and Linear's collapsible sections: `>>> Title` to `>>>`, and `+++ Title` to `+++`.
  *
  * 1. Line endings are made `\n` first. A marker counts only at the very start of a line.
- * 2. Lines in a fenced code block are skipped, by CommonMark's rules for where a fence starts and ends.
+ * 2. Lines in a fenced code block are skipped, by CommonMark's rules for where a fence starts and ends. A fence in a list
+ *    item ends with the item, so a marker, which has no indent, is never in one. FencedCodeTracker has the rules, and
+ *    their limits.
  * 3. A line of only `>>>` or `+++` closes the nearest open section with the same marker. Sections opened after that one
  *    and still open are unclosed.
  * 4. `+++ Title` always opens a section.
@@ -50,19 +52,11 @@ class SplitCollapsibleSections
         $pairs = [];
         $open = [];
         $openByMarker = ['>>>' => 0, '+++' => 0];
-        $fence = null;
+        $fencedCode = new FencedCodeTracker;
         $afterMarker = true;
 
         foreach ($lines as $number => $line) {
-            if ($fence !== null) {
-                $fence = $this->closesFence($line, $fence) ? null : $fence;
-
-                continue;
-            }
-
-            $fence = $this->openingFence($line);
-
-            if ($fence !== null) {
+            if ($fencedCode->isCode($line)) {
                 $afterMarker = false;
 
                 continue;
@@ -90,6 +84,10 @@ class SplitCollapsibleSections
                 }
             }
 
+            if ($isMarker) {
+                $fencedCode->startAfresh();
+            }
+
             $afterMarker = $isMarker || trim($line) === '';
         }
 
@@ -107,26 +105,6 @@ class SplitCollapsibleSections
         }
 
         return $marker === '+++' || ($canStart && ! str_starts_with($next, '>'));
-    }
-
-    /**
-     * The run of backticks or tildes that opens a fenced code block, or null when the line doesn't open one.
-     */
-    private function openingFence(string $line): ?string
-    {
-        if (preg_match('/^ {0,3}(`{3,}|~{3,})(.*)$/s', $line, $matches) !== 1) {
-            return null;
-        }
-
-        return $matches[1][0] === '`' && str_contains($matches[2], '`') ? null : $matches[1];
-    }
-
-    private function closesFence(string $line, string $fence): bool
-    {
-        $indent = strspn($line, ' ');
-        $length = strspn($line, $fence[0], $indent);
-
-        return $indent <= 3 && $length >= strlen($fence) && trim(substr($line, $indent + $length)) === '';
     }
 
     /**
