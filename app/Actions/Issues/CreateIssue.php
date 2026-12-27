@@ -23,6 +23,8 @@ use Illuminate\Validation\ValidationException;
  * It checks everything first, then numbers, saves and labels the issue in one transaction, holding the project row's
  * lock until the issue is saved, so two issues made at the same moment never share a number and a refused issue
  * takes none.
+ *
+ * A new issue can't start in Duplicate, since it has no original yet: make it, then link it with LinkIssues.
  */
 class CreateIssue
 {
@@ -57,7 +59,11 @@ class CreateIssue
             ],
         );
 
-        $validator->after(function ($validator) use ($project, $initiative, $parent): void {
+        $validator->after(function ($validator) use ($project, $status, $initiative, $parent): void {
+            if ($status === IssueStatus::Duplicate) {
+                $validator->errors()->add('status', "Say which issue it's a duplicate of.");
+            }
+
             if ($initiative !== null && $initiative->project_id !== $project->id) {
                 $validator->errors()->add('initiative', "{$initiative->name} is in another project.");
             }

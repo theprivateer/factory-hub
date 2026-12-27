@@ -357,6 +357,21 @@ describe('status', function () {
     });
 });
 
+describe('finding by identifier', function () {
+    test('an issue is found by its identifier, in any case', function (string $identifier) {
+        $issue = makeIssue($this->project, $this->person);
+        makeIssue(Project::factory()->create(['key' => 'CTLN']), $this->person);
+
+        expect(Issue::findByIdentifier($identifier)?->id)->toBe($issue->id);
+    })->with(['HUB-1', 'hub-1']);
+
+    test('anything else finds nothing', function (string $identifier) {
+        makeIssue($this->project, $this->person);
+
+        expect(Issue::findByIdentifier($identifier))->toBeNull();
+    })->with(['HUB-99', 'XYZ-1', 'HUB', 'HUB-x']);
+});
+
 describe('parents', function () {
     test('a sub-issue has its parent, and the parent lists it', function () {
         $parent = makeIssue($this->project, $this->person, 'Parent');

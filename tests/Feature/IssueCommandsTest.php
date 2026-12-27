@@ -1,7 +1,10 @@
 <?php
 
 use App\Actions\Issues\CreateIssue;
+use App\Actions\Issues\LinkIssues;
+use App\Enums\IssueLinkType;
 use App\Models\Issue;
+use App\Models\IssueLink;
 use App\Models\Program;
 use App\Models\Project;
 use App\Models\User;
@@ -148,6 +151,116 @@ describe('issue:list', function () {
     test('fails for an unknown project', function () {
         $this->artisan('issue:list', ['project' => 'XYZ'])
             ->expectsOutputToContain("There's no project with the key XYZ.")
+            ->assertFailed();
+    });
+});
+
+describe('issue:link', function () {
+    beforeEach(function () {
+        app(CreateIssue::class)->handle($this->person, $this->project, $this->person, 'First issue');
+        app(CreateIssue::class)->handle($this->person, $this->project, $this->person, 'Second issue');
+    });
+
+    test('adds and removes a link, saying when there was nothing to do', function () {
+        $arguments = ['issue' => 'hub-1', 'type' => 'blocks', 'other' => 'HUB-2', '--person' => 'PERSON@example.com'];
+
+        $this->artisan('issue:link', $arguments)
+            ->expectsOutput('Linked HUB-1 to HUB-2: Blocks.')
+            ->assertSuccessful();
+        $this->artisan('issue:link', $arguments)
+            ->expectsOutput('HUB-1 and HUB-2 already have that link: Blocks.')
+            ->assertSuccessful();
+
+        expect(IssueLink::query()->sole()->actor->is($this->person))->toBeTrue();
+
+        $this->artisan('issue:link', [...$arguments, '--remove' => true])
+            ->expectsOutput('Removed the link from HUB-1 to HUB-2: Blocks.')
+            ->assertSuccessful();
+        $this->artisan('issue:link', [...$arguments, '--remove' => true])
+            ->expectsOutput("HUB-1 and HUB-2 don't have that link: Blocks.")
+            ->assertSuccessful();
+
+        expect(IssueLink::query()->count())->toBe(0);
+    });
+
+    test('a program can make a link', function () {
+        $this->artisan('issue:link', ['issue' => 'HUB-1', 'type' => 'related', 'other' => 'HUB-2', '--program' => 'Factory'])
+            ->expectsOutput('Linked HUB-1 to HUB-2: Related.')
+            ->assertSuccessful();
+
+        expect(IssueLink::query()->sole()->actor->is($this->program))->toBeTrue();
+    });
+
+    test('fails with the reason and stores nothing', function (array $arguments, string $message) {
+        $this->artisan('issue:link', [
+            'issue' => 'HUB-1', 'type' => 'blocks', 'other' => 'HUB-2', ...$arguments,
+        ])
+            ->expectsOutputToContain($message)
+            ->assertFailed();
+
+        expect(IssueLink::query()->count())->toBe(0);
+    })->with([
+        'an unknown issue' => [['issue' => 'HUB-99', '--person' => 'person@example.com'], "There's no issue HUB-99."],
+        'an unknown other issue' => [['other' => 'nonsense', '--person' => 'person@example.com'], "There's no issue nonsense."],
+        'an unknown type' => [['type' => 'follows', '--person' => 'person@example.com'], "There's no link type called follows."],
+        'an unknown person' => [['--person' => 'nobody@example.com'], "There's no person with the email address nobody@example.com."],
+        'an unknown program' => [['--program' => 'Nobody'], "There's no program called Nobody."],
+        'neither a person nor a program' => [[], 'Give exactly one of --person or --program.'],
+        'both a person and a program' => [['--person' => 'person@example.com', '--program' => 'Factory'], 'Give exactly one of --person or --program.'],
+        'a link to itself' => [['other' => 'HUB-1', '--person' => 'person@example.com'], "An issue can't be linked to itself."],
+    ]);
+
+    test('fails when the link would make a loop', function () {
+        $this->artisan('issue:link', ['issue' => 'HUB-1', 'type' => 'blocks', 'other' => 'HUB-2', '--program' => 'Factory'])
+            ->assertSuccessful();
+
+        $this->artisan('issue:link', ['issue' => 'HUB-2', 'type' => 'blocks', 'other' => 'HUB-1', '--program' => 'Factory'])
+            ->expectsOutputToContain("HUB-1 already blocks HUB-2, directly or through other issues, so HUB-2 can't block it.")
+            ->assertFailed();
+
+        expect(IssueLink::query()->count())->toBe(1);
+    });
+});
+
+describe('issue:links', function () {
+    beforeEach(function () {
+        app(CreateIssue::class)->handle($this->person, $this->project, $this->person, 'First issue');
+        app(CreateIssue::class)->handle($this->person, $this->project, $this->person, 'Second issue');
+        app(CreateIssue::class)->handle($this->person, $this->project, $this->person, 'Third issue');
+    });
+
+    test("shows the status and links from each end, in the types' order", function () {
+        [$first, $second, $third] = Issue::query()->orderBy('number')->get()->all();
+
+        app(LinkIssues::class)->handle($this->person, $first, IssueLinkType::DuplicateOf, $second);
+        app(LinkIssues::class)->handle($this->person, $first, IssueLinkType::Related, $third);
+
+        $this->artisan('issue:links', ['issue' => 'hub-1'])
+            ->expectsOutput('HUB-1 is in Duplicate.')
+            ->expectsTable(['Link', 'Issue', 'Status', 'Title'], [
+                ['Related', 'HUB-3', 'Triage', 'Third issue'],
+                ['Duplicate of', 'HUB-2', 'Triage', 'Second issue'],
+            ])
+            ->assertSuccessful();
+
+        $this->artisan('issue:links', ['issue' => 'HUB-2'])
+            ->expectsOutput('HUB-2 is in Triage.')
+            ->expectsTable(['Link', 'Issue', 'Status', 'Title'], [
+                ['Duplicated by', 'HUB-1', 'Duplicate', 'First issue'],
+            ])
+            ->assertSuccessful();
+    });
+
+    test('says when there are none', function () {
+        $this->artisan('issue:links', ['issue' => 'HUB-1'])
+            ->expectsOutput('HUB-1 is in Triage.')
+            ->expectsOutput('HUB-1 has no links.')
+            ->assertSuccessful();
+    });
+
+    test('fails for an unknown issue', function () {
+        $this->artisan('issue:links', ['issue' => 'HUB-99'])
+            ->expectsOutputToContain("There's no issue HUB-99.")
             ->assertFailed();
     });
 });

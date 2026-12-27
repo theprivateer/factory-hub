@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Contracts\Actor;
+use App\Enums\IssueLinkType;
 use App\Enums\IssuePriority;
 use App\Enums\IssueStatus;
 use App\Enums\StatusType;
@@ -48,6 +49,8 @@ use Illuminate\Support\Str;
  * @property-read Collection<int, Issue> $children
  * @property-read Collection<int, Label> $labels
  * @property-read Collection<int, IssueStatusChange> $statusChanges
+ * @property-read Collection<int, IssueLink> $outgoingLinks
+ * @property-read Collection<int, IssueLink> $incomingLinks
  */
 #[Fillable(['title', 'description', 'status', 'priority', 'reporter_id', 'initiative_id', 'parent_id'])]
 class Issue extends Model
@@ -241,6 +244,62 @@ class Issue extends Model
     public function labels(): BelongsToMany
     {
         return $this->belongsToMany(Label::class)->withTimestamps(updatedAt: false);
+    }
+
+    /**
+     * The links stored from this issue: its related ones with a higher id, what it blocks and what it duplicates,
+     * oldest first.
+     *
+     * @return HasMany<IssueLink, $this>
+     */
+    public function outgoingLinks(): HasMany
+    {
+        return $this->hasMany(IssueLink::class, 'issue_id')->orderBy('id');
+    }
+
+    /**
+     * The links stored to this issue: its related ones with a lower id, what blocks it and what duplicates it, oldest
+     * first.
+     *
+     * @return HasMany<IssueLink, $this>
+     */
+    public function incomingLinks(): HasMany
+    {
+        return $this->hasMany(IssueLink::class, 'related_issue_id')->orderBy('id');
+    }
+
+    /**
+     * The issues this one has a kind of link to, named from this issue's end (BlockedBy gives what blocks it), oldest
+     * link first. It reads `outgoingLinks` and `incomingLinks`, so a screen can eager load them.
+     *
+     * @return Collection<int, Issue>
+     */
+    public function issuesLinkedAs(IssueLinkType $type): Collection
+    {
+        $links = collect([
+            ...($type->isStored() ? $this->outgoingLinks->where('type', $type)->all() : []),
+            ...($type->inverse()->isStored() ? $this->incomingLinks->where('type', $type->inverse())->all() : []),
+        ]);
+
+        return new Collection($links->sortBy('id')->map(
+            fn (IssueLink $link): Issue => $link->issue_id === $this->id ? $link->relatedIssue : $link->issue,
+        )->values()->all());
+    }
+
+    /**
+     * Find an issue by its identifier, such as `HUB-5`, in any case. Null when it isn't `KEY-<number>` or there's no
+     * such issue.
+     */
+    public static function findByIdentifier(string $identifier): ?self
+    {
+        if (preg_match('/^([a-z][a-z0-9]*)-([0-9]+)\z/i', $identifier, $matches) !== 1) {
+            return null;
+        }
+
+        return static::query()
+            ->where('number', (int) $matches[2])
+            ->whereRelation('project', 'key', Project::normaliseKey($matches[1]))
+            ->first();
     }
 
     /**
