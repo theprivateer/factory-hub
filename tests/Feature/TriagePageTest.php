@@ -261,6 +261,15 @@ test('an original that would make a loop shows why in the box, and nothing chang
         ->and($issue->outgoingLinks()->count())->toBe(0);
 });
 
+test('the duplicate box has no submit button, which would lose the focus when disabled during a request', function () {
+    $issue = Issue::factory()->inProject($this->hub)->create();
+
+    $html = Livewire::test('pages::triage')->call('startDuplicate', $issue->id)->html();
+
+    expect($html)->toMatch('/<button type="button"[^>]*wire:click="markDuplicate"/')
+        ->not->toContain('type="submit"');
+});
+
 test('51 issues make two pages, and moving the only one on the second shows the first', function () {
     $last = Issue::factory()->inProject($this->hub)->create(['created_at' => now()->subDay()]);
     Issue::factory()->count(50)->inProject($this->hub)->create();

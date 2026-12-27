@@ -316,7 +316,9 @@ new class extends Component
                         <flux:button variant="ghost">{{ __('Cancel') }}</flux:button>
                     </flux:modal.close>
 
-                    <flux:button type="submit" variant="primary">{{ __('Mark as duplicate') }}</flux:button>
+                    {{-- Not a submit button: wire:submit disables those while it runs, which drops the focus out of
+                         the box. Enter in the search field still submits the form. --}}
+                    <flux:button wire:click="markDuplicate" variant="primary">{{ __('Mark as duplicate') }}</flux:button>
                 </div>
             @endif
         </form>

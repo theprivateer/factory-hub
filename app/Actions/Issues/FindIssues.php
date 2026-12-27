@@ -29,8 +29,12 @@ class FindIssues
             $exact = null;
         }
 
+        // `\` escapes the next character in LIKE on Postgres but not on SQLite, so no escaping of it suits both.
+        // Matching any one character instead does, and can only widen the results.
+        $pattern = '%'.str_replace('\\', '_', $search).'%';
+
         $matches = Issue::query()
-            ->whereLike('title', "%{$search}%")
+            ->whereLike('title', $pattern)
             ->whereKeyNot(array_filter([$except?->id, $exact?->id]))
             ->with('project')
             ->orderByDesc('created_at')

@@ -31,6 +31,14 @@ test('part of a title matches in any case', function () {
     expect(foundTitles('garden G'))->toBe(['Mend the Garden gate']);
 });
 
+// SQLite has no escape character in LIKE and Postgres has `\`, so this only guards the replacement here.
+test('a title containing a backslash is found', function (string $search) {
+    Issue::factory()->inProject($this->hub)->create(['title' => 'Rename App\Models in C:\\']);
+    Issue::factory()->inProject($this->hub)->create(['title' => 'Paint the shed']);
+
+    expect(foundTitles($search))->toBe(['Rename App\Models in C:\\']);
+})->with(['App\Models', 'C:\\']);
+
 test('the excepted issue is left out and the limit holds, the exact one included', function () {
     $first = Issue::factory()->inProject($this->hub)->create(['title' => 'First']);
     Issue::factory()->count(3)->inProject($this->hub)->create(['title' => 'About HUB-1']);
