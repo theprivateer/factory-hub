@@ -9,3 +9,37 @@
 @theme {
     --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
 }
+
+/* Rendered Markdown, the same wherever it's shown (see RenderMarkdown and <x-markdown>). */
+@layer components {
+    .markdown { @apply leading-relaxed wrap-break-word text-zinc-800 dark:text-zinc-200; }
+    .markdown > * + * { @apply mt-4; }
+    .markdown :is(blockquote, details) > * + * { @apply mt-3; }
+    .markdown li > p + * { @apply mt-2; }
+    .markdown h1 { @apply text-2xl font-semibold text-zinc-900 dark:text-white; }
+    .markdown h2 { @apply mt-8 text-lg font-semibold text-zinc-900 dark:text-white; }
+    .markdown :is(h3, h4, h5, h6) { @apply mt-6 font-semibold text-zinc-900 dark:text-white; }
+    .markdown > :first-child { @apply mt-0; }
+    .markdown ul { @apply list-disc ps-6; }
+    .markdown ol { @apply list-decimal ps-6; }
+    .markdown li + li { @apply mt-1; }
+    /* A task has its checkbox where the bullet would be. */
+    .markdown li:has(> input[type='checkbox'], > p > input[type='checkbox']) { @apply list-none; }
+    .markdown li input[type='checkbox'] { @apply -ms-5 me-2 align-middle; }
+    /* An unsafe link has no address, so it looks like the text it is. */
+    .markdown a[href] { @apply underline underline-offset-2; }
+    .markdown strong { @apply font-semibold text-zinc-900 dark:text-white; }
+    .markdown code { @apply rounded bg-zinc-100 px-1 py-0.5 text-sm dark:bg-zinc-700; }
+    .markdown pre { @apply overflow-x-auto rounded-lg border border-transparent bg-zinc-100 p-3 text-sm dark:border-zinc-700 dark:bg-zinc-900; }
+    .markdown pre code { @apply bg-transparent p-0; }
+    .markdown blockquote { @apply border-s-4 border-zinc-200 ps-4 text-zinc-600 dark:border-zinc-700 dark:text-zinc-400; }
+    .markdown table { @apply block w-full overflow-x-auto text-sm; }
+    .markdown :is(th, td) { @apply border-b border-zinc-200 px-2 py-1 dark:border-zinc-700; }
+    /* Only without an alignment of its own, which this would override. */
+    .markdown :is(th, td):not([align]) { @apply text-start; }
+    .markdown hr { @apply border-zinc-200 dark:border-zinc-700; }
+    .markdown img { @apply inline max-w-full; }
+    .markdown details { @apply rounded-lg border border-zinc-200 px-4 py-2 dark:border-zinc-700; }
+    .markdown details[open] { @apply pb-4; }
+    .markdown summary { @apply cursor-pointer rounded font-medium text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 dark:text-white; }
+}

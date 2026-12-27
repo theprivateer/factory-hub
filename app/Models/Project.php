@@ -29,6 +29,7 @@ use LogicException;
  * @property Carbon|null $updated_at
  * @property-read Collection<int, Issue> $issues
  * @property-read Collection<int, Initiative> $initiatives
+ * @property-read int|null $triage_count How many issues are in Triage, only on a project from ListProjectsWithTriageCounts
  */
 #[Fillable(['name', 'key'])]
 class Project extends Model

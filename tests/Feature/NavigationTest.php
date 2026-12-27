@@ -1,0 +1,216 @@
+<?php
+
+use App\Enums\IssueStatus;
+use App\Models\Issue;
+use App\Models\Project;
+use App\Models\User;
+use Dom\Element;
+use Dom\HTMLDocument;
+use Illuminate\Routing\Route as RegisteredRoute;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
+
+/**
+ * The sidebar's links on a page, in order: where each goes, its text, its count and whether it's marked current.
+ *
+ * @return list<array{path: string, text: string, count: string|null, current: bool}>
+ */
+function sidebarLinks(User $user, string $path): array
+{
+    $html = test()->actingAs($user)->get($path)->assertOk()->getContent();
+    $links = HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelectorAll('a[data-flux-sidebar-item]');
+
+    return array_map(fn (Element $link): array => [
+        'path' => (string) parse_url($link->getAttribute('href'), PHP_URL_PATH),
+        'text' => trim($link->querySelector('[data-content]')->textContent),
+        'count' => ($badge = $link->querySelector('[data-flux-navlist-badge]')) ? trim($badge->textContent) : null,
+        'current' => $link->hasAttribute('data-current'),
+    ], iterator_to_array($links, false));
+}
+
+dataset('pages', [
+    'triage' => ['/triage', 'Triage'],
+    "a project's issues" => ['/projects/HUB', 'Hub issues'],
+    "a project's triage" => ['/projects/HUB/triage', 'Hub triage'],
+    'initiatives' => ['/initiatives', 'Initiatives'],
+    'search' => ['/search', 'Search'],
+    'admin' => ['/admin', 'Admin'],
+]);
+
+test('a guest is sent to sign in from every page', function (string $path) {
+    Project::factory()->create(['key' => 'HUB']);
+
+    $this->get($path)->assertRedirect('/login');
+})->with([
+    '/',
+    '/triage',
+    '/projects/HUB',
+    '/projects/HUB/triage',
+    '/initiatives',
+    '/search',
+    '/admin',
+    '/markdown-sample',
+    'a project that does not exist' => '/projects/NOPE',
+    'the triage of a project that does not exist' => '/projects/NOPE/triage',
+]);
+
+test('every page needs a sign-in unless it is listed here', function () {
+    $open = [
+        'login',
+        'login/{token}',
+        'up',
+        // The framework's and packages' own.
+        'oauth/*',
+        'storage/*',
+        'flux/*',
+        'livewire-*',
+    ];
+
+    $unprotected = collect(Route::getRoutes()->getRoutes())
+        ->filter(fn (RegisteredRoute $route): bool => in_array('GET', $route->methods(), true))
+        ->reject(fn (RegisteredRoute $route): bool => in_array('auth', $route->gatherMiddleware(), true))
+        ->map(fn (RegisteredRoute $route): string => $route->uri())
+        ->reject(fn (string $uri): bool => str($uri)->is($open));
+
+    expect($unprotected->values()->all())->toBe([]);
+});
+
+test('each page opens with its heading and says it is not built yet', function (string $path, string $heading) {
+    Project::factory()->create(['name' => 'Hub', 'key' => 'HUB']);
+
+    $response = $this->actingAs(User::factory()->admin()->create())->get($path);
+
+    $response->assertOk()->assertSee("This page isn't built yet.");
+    $page = HTMLDocument::createFromString($response->getContent(), LIBXML_NOERROR);
+    expect(trim($page->querySelector('h1')->textContent))->toBe($heading)
+        ->and($page->title)->toBe($heading.' - '.config('app.name'));
+})->with('pages');
+
+test('the home page goes to triage', function () {
+    $this->actingAs(User::factory()->create())->get('/')->assertRedirect('/triage');
+});
+
+test('a project that does not exist is a 404', function (string $path) {
+    $this->actingAs(User::factory()->create())->get($path)->assertNotFound();
+})->with(['/projects/NOPE', '/projects/NOPE/triage']);
+
+test('the sidebar lists every project by name, with its issues and its triage', function () {
+    Project::factory()->create(['name' => 'Zebra', 'key' => 'AAA']);
+    Project::factory()->create(['name' => 'Apple', 'key' => 'ZZZ']);
+    $user = User::factory()->create();
+
+    $links = sidebarLinks($user, '/triage');
+
+    expect(array_map(fn (array $link): array => [$link['path'], $link['text']], $links))->toBe([
+        ['/triage', 'Triage'],
+        ['/initiatives', 'Initiatives'],
+        ['/search', 'Search'],
+        ['/projects/ZZZ', 'Issues'],
+        ['/projects/ZZZ/triage', 'Triage'],
+        ['/projects/AAA', 'Issues'],
+        ['/projects/AAA/triage', 'Triage'],
+    ]);
+    $this->get('/triage')->assertSeeInOrder(['Apple', 'Zebra']);
+});
+
+test('the sidebar counts only issues in triage, in all and for each project', function () {
+    $user = User::factory()->create();
+    $apple = Project::factory()->create(['name' => 'Apple', 'key' => 'APP']);
+    $mango = Project::factory()->create(['name' => 'Mango', 'key' => 'MAN']);
+    $zebra = Project::factory()->create(['name' => 'Zebra', 'key' => 'ZEB']);
+
+    foreach (IssueStatus::cases() as $status) {
+        Issue::factory()->inProject($apple)->withStatus($status)->create();
+    }
+    Issue::factory()->count(2)->inProject($mango)->create();
+    Issue::factory()->inProject($zebra)->withStatus(IssueStatus::Done)->create();
+
+    $counts = array_column(sidebarLinks($user, '/triage'), 'count', 'path');
+
+    expect($counts)->toBe([
+        '/triage' => '3',
+        '/initiatives' => null,
+        '/search' => null,
+        '/projects/APP' => null,
+        '/projects/APP/triage' => '1',
+        '/projects/MAN' => null,
+        '/projects/MAN/triage' => '2',
+        '/projects/ZEB' => null,
+        '/projects/ZEB/triage' => null,
+    ]);
+});
+
+test('triage shows 0 when nothing is waiting', function () {
+    Project::factory()->create(['key' => 'HUB']);
+
+    $counts = array_column(sidebarLinks(User::factory()->create(), '/triage'), 'count', 'path');
+
+    expect($counts['/triage'])->toBe('0')
+        ->and($counts['/projects/HUB/triage'])->toBeNull();
+});
+
+test('a page runs the same number of queries however many projects there are', function () {
+    $user = User::factory()->create();
+    $queries = function () use ($user): int {
+        DB::flushQueryLog();
+        $this->actingAs($user)->get('/triage')->assertOk();
+
+        return count(DB::getQueryLog());
+    };
+    DB::enableQueryLog();
+
+    Project::factory()->count(2)->has(Issue::factory())->create();
+    $withTwo = $queries();
+    Project::factory()->count(10)->has(Issue::factory())->create();
+    $withTwelve = $queries();
+
+    expect($withTwo)->toBeGreaterThan(0)
+        ->and($withTwelve)->toBe($withTwo);
+});
+
+test('an admin sees Admin and can open it', function () {
+    $links = sidebarLinks(User::factory()->admin()->create(), '/admin');
+
+    expect(array_column($links, 'text', 'path'))->toHaveKey('/admin', 'Admin');
+});
+
+test('a member does not see Admin and gets a 403', function () {
+    $member = User::factory()->member()->create();
+
+    expect(array_column(sidebarLinks($member, '/triage'), 'path'))->not->toContain('/admin');
+    $this->actingAs($member)->get('/admin')->assertForbidden();
+});
+
+test('only the page being shown is marked current', function (string $path) {
+    Project::factory()->create(['name' => 'Hub', 'key' => 'HUB']);
+    Project::factory()->create(['name' => 'Hub two', 'key' => 'HUB2']);
+
+    $links = sidebarLinks(User::factory()->admin()->create(), $path);
+
+    expect(array_column(array_filter($links, fn (array $link): bool => $link['current']), 'path'))->toBe([$path]);
+})->with([
+    '/triage',
+    '/projects/HUB',
+    '/projects/HUB/triage',
+    '/projects/HUB2',
+    '/projects/HUB2/triage',
+    '/initiatives',
+    '/search',
+    '/admin',
+]);
+
+test("a project's name is escaped", function () {
+    Project::factory()->create(['name' => '<script>alert(1)</script>', 'key' => 'HUB']);
+
+    $this->actingAs(User::factory()->create())
+        ->get('/projects/HUB')
+        ->assertOk()
+        ->assertSee('<script>alert(1)</script>')
+        ->assertDontSee('<script>alert(1)</script>', escape: false);
+});
+
+test('the layout shows who is signed in', function () {
+    $user = User::factory()->create(['name' => 'Ada Member', 'email' => 'ada@example.com']);
+
+    $this->actingAs($user)->get('/triage')->assertSee('Ada Member')->assertSee('ada@example.com');
+});
