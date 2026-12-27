@@ -201,15 +201,7 @@ class CreateIssueCommand extends Command
             (string) $this->argument('reporter'),
         ];
 
-        if ($this->option('program') !== null) {
-            $command[] = '--program='.$this->option('program');
-        }
-
-        if ($this->option('description') !== null) {
-            $command[] = '--description='.$this->option('description');
-        }
-
-        foreach (['status', 'priority'] as $option) {
+        foreach (['program', 'description', 'status', 'priority'] as $option) {
             if ($this->option($option) !== null) {
                 $command[] = "--{$option}=".$this->option($option);
             }
