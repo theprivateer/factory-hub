@@ -175,6 +175,19 @@ test("a patch that doesn't fit is refused", function (?string $description, stri
     'text not found' => ['One.', 'Two.', "isn't in the description"],
     'text found twice' => ['One. One.', 'One.', 'appears 2 times'],
     'no description' => [null, 'One.', "isn't in the description"],
+    'dashes that overlap' => ['One --- two.', '--', 'appears 2 times'],
+    'blank lines that overlap' => ["One.\n\n\nTwo.", "\n\n", 'appears 2 times'],
+    'three overlapping matches' => ['aaaa', 'aa', 'appears 3 times'],
+    'multibyte text that overlaps' => ['Wait ——— here.', '——', 'appears 2 times'],
+]);
+
+test('a patch that matches once goes through beside similar text', function (string $description, string $old, string $patched) {
+    $issue = ($this->create)($description);
+
+    expect(($this->patch)($issue, $old, 'New')->description)->toBe($patched);
+})->with([
+    'a longer run of dashes beside a shorter one' => ['A -- B --- C', '---', 'A -- B New C'],
+    'multibyte text beside part of itself' => ['é — éé — é 🎉', 'éé', 'é — New — é 🎉'],
 ]);
 
 test('a patch from an out-of-date copy applies to the current text, keeping the other edit', function () {

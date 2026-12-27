@@ -46,7 +46,7 @@ class PatchIssueDescription
             throw ValidationException::withMessages(['description' => "Give the text to replace: it can't be empty."]);
         }
 
-        $count = substr_count($description, $old);
+        $count = $this->countMatches($description, $old);
 
         if ($count === 0) {
             throw ValidationException::withMessages([
@@ -61,5 +61,21 @@ class PatchIssueDescription
         }
 
         return substr_replace($description, $new, (int) strpos($description, $old), strlen($old));
+    }
+
+    /**
+     * Counts every place the text starts, including places that overlap, such as "--" twice in "---", which
+     * substr_count() would count once. Searching by bytes is safe: in UTF-8 a whole character or more can't match
+     * from the middle of another.
+     */
+    private function countMatches(string $description, string $old): int
+    {
+        $count = 0;
+
+        for ($at = strpos($description, $old); $at !== false; $at = strpos($description, $old, $at + 1)) {
+            $count++;
+        }
+
+        return $count;
     }
 }
