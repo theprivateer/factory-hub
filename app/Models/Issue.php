@@ -356,6 +356,14 @@ class Issue extends Model
     }
 
     /**
+     * The description's text as it was at a version. Null when that version had none, or there's no such version.
+     */
+    public function descriptionAt(int $version): ?string
+    {
+        return $this->descriptionVersions()->where('version', $version)->first()?->body;
+    }
+
+    /**
      * The issue's labels.
      *
      * @return BelongsToMany<Label, $this>

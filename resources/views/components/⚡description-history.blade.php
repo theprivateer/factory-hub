@@ -62,10 +62,10 @@ new class extends Component
         }
 
         unset($this->versions);
-        [$this->to, $this->from] = [...$this->versions->take(2)->pluck('version')->all(), null, null];
+        $newest = $this->versions->take(2)->pluck('version');
 
-        if ($this->from === null) {
-            $this->to = null;
+        if ($newest->count() === 2) {
+            [$this->to, $this->from] = $newest->all();
         }
     }
 
@@ -162,11 +162,6 @@ new class extends Component
     {
         return ($this->versions->last()->version ?? 1) > 1;
     }
-
-    protected function bodyOf(int $version): ?string
-    {
-        return $this->issue->descriptionVersions()->where('version', $version)->first()?->body;
-    }
 };
 ?>
 
@@ -213,7 +208,7 @@ new class extends Component
 
                 {{-- Left alone by updates, which would close a section someone has opened. A version never changes. --}}
                 <div wire:ignore wire:key="version-{{ $viewing }}" class="rounded-lg border border-zinc-200 p-4 dark:border-zinc-700">
-                    @if (($body = $this->bodyOf($viewing)) === null)
+                    @if (($body = $issue->descriptionAt($viewing)) === null)
                         <flux:text>{{ __('No description.') }}</flux:text>
                     @else
                         <x-markdown :content="$body" />
@@ -227,7 +222,7 @@ new class extends Component
                 </flux:heading>
 
                 <div wire:ignore wire:key="compare-{{ min($from, $to) }}-{{ max($from, $to) }}">
-                    <x-text-comparison :old="$this->bodyOf(min($from, $to))" :new="$this->bodyOf(max($from, $to))" />
+                    <x-text-comparison :old="$issue->descriptionAt(min($from, $to))" :new="$issue->descriptionAt(max($from, $to))" />
                 </div>
             </div>
         @endif

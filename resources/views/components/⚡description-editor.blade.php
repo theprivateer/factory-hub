@@ -147,7 +147,7 @@ new class extends Component
         $latest = $this->issue->latestDescriptionVersion()->firstOrFail();
         $text = Issue::normaliseDescription($this->text);
 
-        if ($text === $latest->body || $text === $this->bodyOf($this->version)) {
+        if ($text === $latest->body || $text === $this->issue->descriptionAt($this->version)) {
             Flux::toast(text: __('The description had changed. This is the newest version.'));
             $this->dispatch('description-saved');
             $this->close();
@@ -165,11 +165,6 @@ new class extends Component
         $this->dispatch('description-closed');
     }
 
-    private function bodyOf(int $version): ?string
-    {
-        return $this->issue->descriptionVersions()->where('version', $version)->first()?->body;
-    }
-
     /**
      * What's shown when a save was refused: the newer version, and the text of the one that was opened.
      *
@@ -183,7 +178,7 @@ new class extends Component
 
         return [
             'newer' => $this->issue->descriptionVersions()->with('actor')->where('version', $this->newer)->firstOrFail(),
-            'opened' => $this->bodyOf($this->version),
+            'opened' => $this->issue->descriptionAt($this->version),
         ];
     }
 };

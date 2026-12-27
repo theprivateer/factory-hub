@@ -40,6 +40,11 @@ class CompareTexts
 
     private const string ADD = '+';
 
+    /**
+     * A word, as a pattern.
+     */
+    private const string WORD = '[\p{L}\p{M}\p{N}_]+';
+
     private int $stepsLeft = 0;
 
     /**
@@ -181,7 +186,7 @@ class CompareTexts
         $columns = count($new);
 
         if ($rows === 0 || $columns === 0) {
-            return str_repeat(self::REMOVE, $rows).str_repeat(self::ADD, $columns);
+            return $this->replacing($rows, $columns);
         }
 
         // Comparing numbers is quicker than comparing lines.
@@ -230,7 +235,15 @@ class CompareTexts
             $column += $step === self::REMOVE ? 0 : 1;
         }
 
-        return $steps.str_repeat(self::REMOVE, $rows - $row).str_repeat(self::ADD, $columns - $column);
+        return $steps.$this->replacing($rows - $row, $columns - $column);
+    }
+
+    /**
+     * The steps that remove some old items, then add some new ones.
+     */
+    private function replacing(int $removed, int $added): string
+    {
+        return str_repeat(self::REMOVE, $removed).str_repeat(self::ADD, $added);
     }
 
     /**
@@ -244,8 +257,7 @@ class CompareTexts
         [$start, $end] = $this->matchingEnds($old, $new);
 
         return str_repeat(self::SAME, $start)
-            .str_repeat(self::REMOVE, count($old) - $start - $end)
-            .str_repeat(self::ADD, count($new) - $start - $end)
+            .$this->replacing(count($old) - $start - $end, count($new) - $start - $end)
             .str_repeat(self::SAME, $end);
     }
 
@@ -435,7 +447,7 @@ class CompareTexts
      */
     private function countWords(string $line): array
     {
-        preg_match_all('/[\p{L}\p{M}\p{N}_]+/u', $line, $matches);
+        preg_match_all('/'.self::WORD.'/u', $line, $matches);
 
         if ($matches[0] === []) {
             preg_match_all('/\S/u', $line, $matches);
@@ -507,7 +519,7 @@ class CompareTexts
      */
     private function words(string $line): array
     {
-        preg_match_all('/[\p{L}\p{M}\p{N}_]+|\s+|\X/u', $line, $matches);
+        preg_match_all('/'.self::WORD.'|\s+|\X/u', $line, $matches);
 
         // Text that isn't valid UTF-8 matches nothing.
         return $matches[0] === [] && $line !== '' ? [$line] : $matches[0];
