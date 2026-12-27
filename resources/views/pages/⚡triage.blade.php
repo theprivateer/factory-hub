@@ -98,9 +98,11 @@ new class extends Component
             return;
         }
 
-        $original = ctype_digit($this->originalId) ? Issue::query()->find((int) $this->originalId) : null;
+        // Only one of the results on screen: a choice made while a search was on its way can be hidden by its reply.
+        $original = $this->matches->firstWhere('id', (int) $this->originalId);
 
         if ($original === null) {
+            $this->originalId = '';
             $this->addError('originalId', __("Say which issue it's a duplicate of."));
 
             return;
@@ -144,6 +146,7 @@ new class extends Component
         }
 
         $this->reset('duplicateId', 'search', 'originalId');
+        unset($this->duplicate, $this->matches);
         $this->modal('duplicate')->close();
     }
 

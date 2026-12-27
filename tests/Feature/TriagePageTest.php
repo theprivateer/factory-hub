@@ -177,7 +177,10 @@ test('an issue that has left triage since the list loaded is not moved, and a me
 test('an issue that has left triage is not marked as a duplicate either', function () {
     $issue = Issue::factory()->inProject($this->hub)->create(['title' => 'Gone']);
     $original = Issue::factory()->inProject($this->hub)->withStatus(IssueStatus::Todo)->create();
-    $page = Livewire::test('pages::triage')->call('startDuplicate', $issue->id)->set('originalId', (string) $original->id);
+    $page = Livewire::test('pages::triage')
+        ->call('startDuplicate', $issue->id)
+        ->set('search', $original->identifier())
+        ->set('originalId', (string) $original->id);
     $issue->forceFill(['status' => IssueStatus::InProgress])->save();
 
     $page->call('markDuplicate')
@@ -204,7 +207,8 @@ test('an issue is marked as a duplicate of one found by its id or title', functi
         ->call('markDuplicate')
         ->assertHasNoErrors()
         ->assertDispatched('modal-close')
-        ->assertDispatched('triage-changed');
+        ->assertDispatched('triage-changed')
+        ->assertDontSee('Mark HUB-1 as a duplicate');
 
     expectToast($page, 'HUB-1 moved to Duplicate.');
     $link = $issue->outgoingLinks()->sole();
@@ -271,6 +275,27 @@ test('confirming with no original chosen shows why in the box', function (string
     expect($issue->fresh()->status)->toBe(IssueStatus::Triage);
 })->with(['', 'nonsense', '999999']);
 
+test("an original that isn't in the results on screen isn't linked to", function (string $search) {
+    $original = Issue::factory()->inProject($this->hub)->create(['title' => 'The gate sticks']);
+    Issue::factory()->inProject($this->hub)->create(['title' => 'Paint the shed']);
+    $issue = Issue::factory()->inProject($this->hub)->create(['title' => 'Gate is stuck']);
+
+    Livewire::test('pages::triage')
+        ->call('startDuplicate', $issue->id)
+        ->set('search', $search)
+        ->set('originalId', (string) $original->id)
+        ->call('markDuplicate')
+        ->assertHasErrors('originalId')
+        ->assertSee("Say which issue it's a duplicate of.")
+        ->assertSet('originalId', '')
+        ->assertNotDispatched('modal-close')
+        ->assertSet('duplicateId', $issue->id);
+
+    expect($issue->fresh()->status)->toBe(IssueStatus::Triage)
+        ->and($issue->outgoingLinks()->count())->toBe(0)
+        ->and(IssueStatusChange::query()->count())->toBe(0);
+})->with(['another search' => 'shed', 'a blank search' => '']);
+
 test('an original that would make a loop shows why in the box, and nothing changes', function () {
     $issue = Issue::factory()->inProject($this->hub)->create();
     $duplicate = Issue::factory()->inProject($this->hub)->create();
@@ -278,6 +303,7 @@ test('an original that would make a loop shows why in the box, and nothing chang
 
     Livewire::test('pages::triage')
         ->call('startDuplicate', $issue->id)
+        ->set('search', $duplicate->identifier())
         ->set('originalId', (string) $duplicate->id)
         ->call('markDuplicate')
         ->assertHasErrors('link')
