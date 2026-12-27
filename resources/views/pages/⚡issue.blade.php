@@ -291,7 +291,7 @@ new class extends Component
     {
         $label = $this->offeredLabel($labelId);
 
-        if ($label === null || $this->hasLabel($label)) {
+        if ($label === null || $this->issue->labels->contains($label)) {
             return;
         }
 
@@ -311,7 +311,7 @@ new class extends Component
     {
         $label = $this->offeredLabel($labelId);
 
-        if ($label === null || ! $this->hasLabel($label)) {
+        if ($label === null || ! $this->issue->labels->contains($label)) {
             return;
         }
 
@@ -325,11 +325,6 @@ new class extends Component
     private function offeredLabel(mixed $labelId): ?Label
     {
         return $this->labels->first(fn (Label $label): bool => $label->id === $labelId);
-    }
-
-    private function hasLabel(Label $label): bool
-    {
-        return $this->issue->labels->contains($label);
     }
 
     public function toggleChanges(): void
@@ -658,33 +653,7 @@ new class extends Component
     <flux:modal name="duplicate" class="w-full max-w-lg">
         <form wire:submit="markDuplicate" class="space-y-6">
             @if ($duplicateFrom !== null)
-                <div class="space-y-2">
-                    <flux:heading size="lg">{{ __('Mark :issue as a duplicate', ['issue' => $issue->identifier()]) }}</flux:heading>
-                    <flux:text class="wrap-anywhere">{{ $issue->title }}</flux:text>
-                </div>
-
-                <flux:input
-                    wire:model.live.debounce.300ms="search"
-                    autofocus
-                    :label="__('Original issue')"
-                    :placeholder="__('Search by id or title')"
-                    icon="magnifying-glass"
-                    autocomplete="off"
-                />
-
-                <x-issue-matches :matches="$this->matches" :search="$search" />
-
-                <flux:error name="originalId" />
-                <flux:error name="link" />
-
-                <div class="flex justify-end gap-2">
-                    <flux:modal.close>
-                        <flux:button variant="ghost">{{ __('Cancel') }}</flux:button>
-                    </flux:modal.close>
-
-                    {{-- Not a submit button, for the same reason as the title's. --}}
-                    <flux:button wire:click="markDuplicate" variant="primary">{{ __('Mark as duplicate') }}</flux:button>
-                </div>
+                <x-duplicate-fields :issue="$issue" :matches="$this->matches" :search="$search" autofocus />
             @endif
         </form>
     </flux:modal>

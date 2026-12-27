@@ -29,9 +29,10 @@ class MoveIssue
      */
     public function handle(Actor $actor, Issue $issue, IssueStatus $from, IssueStatus $to, ?Issue $original = null): Issue
     {
-        $original = $to === IssueStatus::Duplicate && $from !== $to ? $original : null;
+        $marking = $to === IssueStatus::Duplicate && $from !== $to;
+        $original = $marking ? $original : null;
 
-        if ($to === IssueStatus::Duplicate && $from !== $to && $original === null) {
+        if ($marking && $original === null) {
             throw ValidationException::withMessages(['status' => "Say which issue it's a duplicate of."]);
         }
 
