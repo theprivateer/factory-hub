@@ -68,6 +68,25 @@ describe('issue:create', function () {
             ->and($issue->priority)->toBe(IssuePriority::Urgent);
     })->with([['in_progress', 'urgent'], ['IN_PROGRESS', 'Urgent']]);
 
+    test('an issue made outside Triage has one status change, by the actor, and its times', function (string $option, IssueStatus $status, bool $isStarted, bool $isCompleted) {
+        $this->artisan('issue:create', [
+            'project' => 'HUB', 'title' => 'Fix the widget', 'reporter' => 'person@example.com',
+            '--program' => 'Factory', '--status' => $option,
+        ])->assertSuccessful();
+
+        $issue = Issue::query()->sole();
+        $change = $issue->statusChanges()->sole();
+
+        expect($change->from_status)->toBeNull()
+            ->and($change->to_status)->toBe($status)
+            ->and($change->actor->is($this->program))->toBeTrue()
+            ->and($issue->started_at !== null)->toBe($isStarted)
+            ->and($issue->completed_at !== null)->toBe($isCompleted);
+    })->with([
+        'In Progress' => ['in_progress', IssueStatus::InProgress, true, false],
+        'Done' => ['done', IssueStatus::Done, false, true],
+    ]);
+
     test('--count passes the status and priority on to each process', function () {
         Process::fake(['*issue:create*' => Process::result('Created HUB-1: feature/hub-1-fix-the-widget')]);
 

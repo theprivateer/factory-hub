@@ -1,7 +1,6 @@
 <?php
 
 use App\Actions\Issues\ListProjectIssues;
-use App\Enums\IssuePriority;
 use App\Enums\IssueSort;
 use App\Enums\IssueStatus;
 use App\Models\Issue;
@@ -48,12 +47,13 @@ new class extends Component
     }
 
     /**
-     * A forged update can name a key below a value, which Livewire fails on when that value is a string. The pills
-     * only set the list or one of its items, so anything deeper empties the list first.
+     * A forged update can name a key below a value, which Livewire fails on when that value is a string or null,
+     * even one set earlier in the same request. The pills only set the list or one of its items, so a key below
+     * anything but a list, or deeper than an item, empties the list first.
      */
     public function updatingStatuses(mixed $value, ?string $key = null): void
     {
-        if ($key !== null && str_contains($key, '.')) {
+        if ($key !== null && (! is_array($this->statuses) || str_contains($key, '.'))) {
             $this->statuses = [];
         }
     }
@@ -199,7 +199,7 @@ new class extends Component
                                 <flux:link :href="route('issues.show', $issue->identifier())" variant="ghost" wire:navigate>{{ $issue->title }}</flux:link>
                             </flux:table.cell>
                             <flux:table.cell>{{ $issue->status->label() }}</flux:table.cell>
-                            <flux:table.cell @class(['text-zinc-400 dark:text-zinc-500' => $issue->priority === IssuePriority::None])>{{ $issue->priority->label() }}</flux:table.cell>
+                            <flux:table.cell>{{ $issue->priority->label() }}</flux:table.cell>
                             <flux:table.cell class="min-w-36 whitespace-normal!">
                                 <div class="flex flex-wrap gap-1">
                                     @foreach ($issue->labels as $label)

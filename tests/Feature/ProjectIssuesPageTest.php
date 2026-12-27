@@ -96,6 +96,24 @@ test('the browser can send anything without an error', function (string $propert
     'a key inside the sort' => ['sort.value', 'newest'],
 ]);
 
+test('a key below a value that is not a list, set in the same request, is no error', function (string $property, mixed $value, string $key, string $chosen, array $statuses, array $titles) {
+    makeAnIssueInEachStatus($this->hub);
+
+    // One `set()` for each would be two requests, and the first would be cleaned before the second arrived.
+    $page = Livewire::test('pages::project-issues', ['project' => $this->hub])
+        ->update(updates: [$property => $value, $key => $chosen])
+        ->assertOk()
+        ->assertSet('statuses', $statuses)
+        ->assertSet('sort', 'priority');
+
+    expect(listedTitles($page))->toBe($titles);
+})->with([
+    'a string for the statuses' => ['statuses', 'x', 'statuses.0', 'done', ['done'], ['Done']],
+    'nothing for the statuses' => ['statuses', null, 'statuses.0', 'done', ['done'], ['Done']],
+    'a string for the sort' => ['sort', 'x', 'sort.value', 'newest', [], $open],
+    'nothing for the sort' => ['sort', null, 'sort.value', 'newest', [], $open],
+]);
+
 test('a key below a chosen status empties the filter without an error', function () use ($open) {
     makeAnIssueInEachStatus($this->hub);
 
