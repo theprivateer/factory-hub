@@ -5,6 +5,7 @@ use App\Actions\Issues\LinkIssues;
 use App\Enums\IssueLinkType;
 use App\Models\Issue;
 use App\Models\IssueLink;
+use App\Models\Label;
 use App\Models\Program;
 use App\Models\Project;
 use App\Models\User;
@@ -40,6 +41,35 @@ describe('issue:create', function () {
         expect(Issue::query()->sole()->actor->is($this->person))->toBeTrue();
     });
 
+    test('saves a description and labels, matched by name in any case', function () {
+        Label::factory()->create(['name' => 'Bug']);
+        Label::factory()->create(['name' => 'Small job']);
+
+        $this->artisan('issue:create', [
+            'project' => 'HUB', 'title' => 'Fix the widget', 'reporter' => 'person@example.com',
+            '--description' => 'It **sticks**.', '--label' => ['bug', 'SMALL JOB'],
+        ])->assertSuccessful();
+
+        $issue = Issue::query()->sole();
+        expect($issue->description)->toBe('It **sticks**.')
+            ->and($issue->labels()->orderBy('name')->pluck('name')->all())->toBe(['Bug', 'Small job']);
+    });
+
+    test('--count passes the description and labels on to each process', function () {
+        Label::factory()->create(['name' => 'Bug']);
+        Label::factory()->create(['name' => 'Small job']);
+        Process::fake(['*issue:create*' => Process::result('Created HUB-1: feature/hub-1-fix-the-widget')]);
+
+        $this->artisan('issue:create', [
+            'project' => 'HUB', 'title' => 'Fix the widget', 'reporter' => 'person@example.com',
+            '--description' => 'It sticks.', '--label' => ['Bug', 'Small job'], '--count' => '2',
+        ])->assertSuccessful();
+
+        Process::assertRanTimes(fn (PendingProcess $process): bool => is_array($process->command)
+            && array_intersect(['--description=It sticks.', '--label=Bug', '--label=Small job'], $process->command) === ['--description=It sticks.', '--label=Bug', '--label=Small job'],
+            times: 2);
+    });
+
     test('fails with the reason and makes nothing', function (array $arguments, string $message) {
         $this->artisan('issue:create', [
             'project' => 'HUB', 'title' => 'Fix the widget', 'reporter' => 'person@example.com', ...$arguments,
@@ -55,6 +85,8 @@ describe('issue:create', function () {
         'an unknown reporter' => [['reporter' => 'nobody@example.com'], "There's no person with the email address nobody@example.com."],
         'an unknown program' => [['--program' => 'Nobody'], "There's no program called Nobody. Create one with program:create first."],
         'an empty title' => [['title' => '   '], 'The title field is required.'],
+        'an unknown label' => [['--label' => ['Nothing']], "There's no label called Nothing."],
+        'an unknown label with --count' => [['--label' => ['Nothing'], '--count' => '3'], "There's no label called Nothing."],
         'a count of 0' => [['--count' => '0'], '--count must be from 1 to 50.'],
         'a count of 51' => [['--count' => '51'], '--count must be from 1 to 50.'],
         'a count that is not a number' => [['--count' => 'many'], '--count must be from 1 to 50.'],

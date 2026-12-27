@@ -64,6 +64,14 @@ class Label extends Model
     }
 
     /**
+     * Find a label by its name, ignoring case.
+     */
+    public static function findByName(string $name): ?self
+    {
+        return static::query()->whereRaw('lower(name) = ?', [mb_strtolower(trim($name))])->first();
+    }
+
+    /**
      * Whether any label or group already has this name, ignoring case.
      */
     public static function nameIsTaken(string $name): bool

@@ -454,14 +454,27 @@ test('sections nest to 10 levels, and anything deeper keeps its words', function
 });
 
 /**
- * Each text gets a process of its own, with the memory a web request has. In the suite's process, the limit would also
- * have to hold everything the tests before it loaded.
+ * Render a text in a process of its own, with the memory a web request has. In the suite's process, the limit would also
+ * have to hold everything the tests before it loaded. It gives the HTML.
+ *
+ * @param  list<string>  $options  for the fixture
+ */
+function renderedInAWebRequestsMemory(string $markdown, array $options = []): string
+{
+    $result = Process::input($markdown)->run([PHP_BINARY, '-d', 'memory_limit=128M', base_path('tests/Fixtures/render-markdown.php'), ...$options]);
+
+    expect($result->successful())->toBeTrue(Str::limit($result->output().$result->errorOutput(), 1_000));
+
+    return $result->output();
+}
+
+/**
+ * Some of these are too long to be formatted on a page, so they're given to the parser all the same: its own limits, and
+ * the splitter's, have to hold without that rule.
  */
 test('hostile text renders without an error, in the memory a web request has', function (string $markdown) {
-    $result = Process::input($markdown)->run([PHP_BINARY, '-d', 'memory_limit=128M', base_path('tests/Fixtures/render-markdown.php')]);
-
-    expect($result->successful())->toBeTrue(Str::limit($result->output().$result->errorOutput(), 1_000))
-        ->and($result->output())->not->toBeEmpty();
+    expect(renderedInAWebRequestsMemory($markdown, ['--any-length']))->not->toBeEmpty()
+        ->not->toContain('too long to format');
 })->with([
     '5,000 levels of quote' => [str_repeat('>', 5_000).' a'],
     'a very long run of asterisks' => [str_repeat('*', 50_000).'a'],
@@ -475,6 +488,45 @@ test('hostile text renders without an error, in the memory a web request has', f
     'a very long indent in a list item' => ["- a\n".str_repeat(' ', 50_000).'```'],
     'thousands of nested sections' => [str_repeat("+++ A\n", 10_000).str_repeat("+++\n", 10_000)],
 ]);
+
+test('the densest text that is still formatted fits in the memory a web request has', function (string $unit) {
+    $markdown = str_pad('', RenderMarkdown::MAX_BYTES, $unit);
+
+    expect(renderedInAWebRequestsMemory($markdown))->not->toBeEmpty()
+        ->not->toContain('too long to format');
+})->with(['[', '![', '[a](', '*a', '<', '- ', '>', '|', "a\n\n", "- [ ] a\n", "|a|\n|-|\n"]);
+
+test('text at the limit is formatted', function () {
+    $markdown = str_pad('**Bold**', RenderMarkdown::MAX_BYTES, ' word');
+
+    expect(strlen($markdown))->toBe(51_200)
+        ->and(textsOf(renderedPage($markdown), 'p > strong'))->toBe(['Bold']);
+});
+
+test('text a byte over the limit is shown as written: escaped, whole, with its line breaks, and saying why', function () {
+    $start = "**Bold** <script>alert(1)</script>\n\n>>> Notes\n  indented &amp; \"quoted\"\n>>>\n";
+    $markdown = str_pad($start, RenderMarkdown::MAX_BYTES + 1 - strlen('the end'), 'word ').'the end';
+
+    $page = renderedPage($markdown);
+
+    expect(strlen($markdown))->toBe(RenderMarkdown::MAX_BYTES + 1)
+        ->and($page->querySelector('.as-written')->textContent)->toBe($markdown)
+        ->and(textsOf($page, 'body > p'))->toBe(["This text is too long to format, so it's shown as it was written."])
+        ->and($page->querySelectorAll('script, strong, details'))->toHaveCount(0);
+});
+
+test('the limit counts bytes, not characters', function () {
+    $atTheLimit = str_repeat('é', intdiv(RenderMarkdown::MAX_BYTES, 2));
+
+    expect(renderMarkdown($atTheLimit))->toStartWith('<p>é')
+        ->and(renderMarkdown($atTheLimit.'é'))->toContain('too long to format')
+        ->and(mb_strlen($atTheLimit.'é'))->toBeLessThan(RenderMarkdown::MAX_BYTES);
+});
+
+test('text too long to format never reaches the parser', function () {
+    expect(renderedInAWebRequestsMemory(str_repeat('[', 500_000)))->toContain('too long to format')
+        ->toContain(str_repeat('[', 500_000));
+});
 
 test('sections leave little in memory for the garbage collector', function () {
     $markdown = str_repeat("+++ A\ntext\n+++\n", 200);

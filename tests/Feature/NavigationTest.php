@@ -9,6 +9,7 @@ use Dom\HTMLDocument;
 use Illuminate\Routing\Route as RegisteredRoute;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
+use Livewire\Livewire;
 
 /**
  * The sidebar's links on a page, in order: where each goes, its text, its count and whether it's marked current.
@@ -17,7 +18,16 @@ use Illuminate\Support\Facades\Route;
  */
 function sidebarLinks(User $user, string $path): array
 {
-    $html = test()->actingAs($user)->get($path)->assertOk()->getContent();
+    return sidebarLinksIn(test()->actingAs($user)->get($path)->assertOk()->getContent());
+}
+
+/**
+ * The same links, read from HTML that holds them.
+ *
+ * @return list<array{path: string, text: string, count: string|null, current: bool}>
+ */
+function sidebarLinksIn(string $html): array
+{
     $links = HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelectorAll('a[data-flux-sidebar-item]');
 
     return array_map(fn (Element $link): array => [
@@ -29,9 +39,7 @@ function sidebarLinks(User $user, string $path): array
 }
 
 dataset('pages', [
-    'triage' => ['/triage', 'Triage'],
     "a project's issues" => ['/projects/HUB', 'Hub issues'],
-    "a project's triage" => ['/projects/HUB/triage', 'Hub triage'],
     'initiatives' => ['/initiatives', 'Initiatives'],
     'search' => ['/search', 'Search'],
     'admin' => ['/admin', 'Admin'],
@@ -50,6 +58,7 @@ test('a guest is sent to sign in from every page', function (string $path) {
     '/search',
     '/admin',
     '/markdown-sample',
+    '/issues/HUB-1',
     'a project that does not exist' => '/projects/NOPE',
     'the triage of a project that does not exist' => '/projects/NOPE/triage',
 ]);
@@ -207,6 +216,27 @@ test("a project's name is escaped", function () {
         ->assertOk()
         ->assertSee('<script>alert(1)</script>')
         ->assertDontSee('<script>alert(1)</script>', escape: false);
+});
+
+test('the sidebar counts again after a move, and keeps the current page marked', function () {
+    $hub = Project::factory()->create(['name' => 'Hub', 'key' => 'HUB']);
+    $issue = Issue::factory()->inProject($hub)->create();
+    Issue::factory()->inProject($hub)->create();
+    $this->actingAs(User::factory()->create());
+
+    $sidebar = Livewire::test('sidebar-nav', ['current' => 'projects.triage', 'projectId' => $hub->id]);
+    expect(sidebarLinksIn($sidebar->html()))->toContain(
+        ['path' => '/triage', 'text' => 'Triage', 'count' => '2', 'current' => false],
+        ['path' => '/projects/HUB/triage', 'text' => 'Triage', 'count' => '2', 'current' => true],
+    );
+
+    $issue->forceFill(['status' => IssueStatus::Backlog])->save();
+    $sidebar->dispatch('triage-changed');
+
+    expect(sidebarLinksIn($sidebar->html()))->toContain(
+        ['path' => '/triage', 'text' => 'Triage', 'count' => '1', 'current' => false],
+        ['path' => '/projects/HUB/triage', 'text' => 'Triage', 'count' => '1', 'current' => true],
+    );
 });
 
 test('the layout shows who is signed in', function () {
