@@ -58,11 +58,13 @@ new class extends Component
     }
 
     /**
-     * A choice that may have dropped out of the results isn't kept.
+     * A choice that has dropped out of the results isn't kept.
      */
     public function updatedSearch(): void
     {
-        $this->originalId = '';
+        if (! $this->matches->contains('id', (int) $this->originalId)) {
+            $this->originalId = '';
+        }
     }
 
     /**
@@ -292,7 +294,16 @@ new class extends Component
 
                 <div wire:loading.class="opacity-60" wire:target="search">
                     @if ($this->matches->isNotEmpty())
-                        <flux:radio.group wire:model="originalId" aria-label="{{ __('Matching issues') }}">
+                        {{-- Keyed by the results, so new ones get a new group: Flux makes a radio reachable by Tab
+                             only when its group starts, so one that lost that radio couldn't be tabbed into. A starting
+                             group picks its first radio even with a later one chosen, and tabbing to the first would
+                             choose it instead, so the chosen one takes that place, without taking the focus. --}}
+                        <flux:radio.group
+                            wire:key="matches-{{ implode('-', $this->matches->modelKeys()) }}"
+                            wire:model="originalId"
+                            x-init="$nextTick(() => $el.querySelector('[aria-checked=true]')?._focusable.focus(false))"
+                            aria-label="{{ __('Matching issues') }}"
+                        >
                             @foreach ($this->matches as $match)
                                 <flux:radio
                                     wire:key="match-{{ $match->id }}"

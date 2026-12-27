@@ -31,13 +31,18 @@ test('part of a title matches in any case', function () {
     expect(foundTitles('garden G'))->toBe(['Mend the Garden gate']);
 });
 
-// SQLite has no escape character in LIKE and Postgres has `\`, so this only guards the replacement here.
-test('a title containing a backslash is found', function (string $search) {
-    Issue::factory()->inProject($this->hub)->create(['title' => 'Rename App\Models in C:\\']);
+// A backslash is searched for as any one character, since it escapes in Postgres's LIKE and not in SQLite's. So a
+// forward slash matches too, which shows here that the backslash was replaced.
+test('a backslash in the search matches any one character', function (string $search, array $titles) {
+    Issue::factory()->inProject($this->hub)->create(['title' => 'Rename App\Models in C:\\', 'created_at' => now()->subDay()]);
+    Issue::factory()->inProject($this->hub)->create(['title' => 'Rename App/Models']);
     Issue::factory()->inProject($this->hub)->create(['title' => 'Paint the shed']);
 
-    expect(foundTitles($search))->toBe(['Rename App\Models in C:\\']);
-})->with(['App\Models', 'C:\\']);
+    expect(foundTitles($search))->toBe($titles);
+})->with([
+    ['App\Models', ['Rename App/Models', 'Rename App\Models in C:\\']],
+    ['C:\\', ['Rename App\Models in C:\\']],
+]);
 
 test('the excepted issue is left out and the limit holds, the exact one included', function () {
     $first = Issue::factory()->inProject($this->hub)->create(['title' => 'First']);

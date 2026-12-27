@@ -218,15 +218,42 @@ test('an issue is marked as a duplicate of one found by its id or title', functi
         ->and($original->fresh()->status)->toBe(IssueStatus::Done);
 })->with(['shed-1', 'gate sticks']);
 
-test('the search leaves out the issue being marked, and a new search drops the choice', function () {
+test('the search leaves out the issue being marked', function () {
     $issue = Issue::factory()->inProject($this->hub)->create(['title' => 'Gate is stuck']);
 
     Livewire::test('pages::triage')
         ->call('startDuplicate', $issue->id)
-        ->set('originalId', '5')
         ->set('search', 'gate')
-        ->assertSet('originalId', '')
         ->assertSee('No issues match.');
+});
+
+test('a choice is kept while the search still finds it, and dropped when it no longer does', function () {
+    $original = Issue::factory()->inProject($this->hub)->create(['title' => 'The gate sticks']);
+    Issue::factory()->inProject($this->hub)->create(['title' => 'Paint the shed']);
+    $issue = Issue::factory()->inProject($this->hub)->create(['title' => 'Gate is stuck']);
+
+    Livewire::test('pages::triage')
+        ->call('startDuplicate', $issue->id)
+        ->set('search', 'gate')
+        ->set('originalId', (string) $original->id)
+        ->set('search', 'the gate')
+        ->assertSet('originalId', (string) $original->id)
+        ->set('search', 'shed')
+        ->assertSet('originalId', '');
+});
+
+test('new search results are a new radio group, so that Tab can reach them', function () {
+    $older = Issue::factory()->inProject($this->hub)->create(['title' => 'The gate sticks', 'created_at' => now()->subDay()]);
+    $newer = Issue::factory()->inProject($this->hub)->create(['title' => 'Paint the gate']);
+    $issue = Issue::factory()->inProject($this->hub)->create(['title' => 'Gate is stuck']);
+
+    Livewire::test('pages::triage')
+        ->call('startDuplicate', $issue->id)
+        ->set('search', 'gate')
+        ->assertSeeHtml('wire:key="matches-'.$newer->id.'-'.$older->id.'"')
+        ->set('search', 'sticks')
+        ->assertSeeHtml('wire:key="matches-'.$older->id.'"')
+        ->assertSeeHtml('?._focusable.focus(false)');
 });
 
 test('confirming with no original chosen shows why in the box', function (string $originalId) {
