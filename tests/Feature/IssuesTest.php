@@ -83,7 +83,7 @@ describe('asking twice for one issue', function () {
             makeIssue($this->project, $this->person, 'Fix the widget', ['creationKey' => $key]);
         }
 
-        expect(Issue::query()->pluck('number')->all())->toBe([1, 2, 3, 4]);
+        expect(Issue::query()->orderBy('id')->pluck('number')->all())->toBe([1, 2, 3, 4]);
     });
 
     test("a key that isn't a UUID is the caller's mistake, refused before anything is asked of the database", function (string $key) {
@@ -475,7 +475,7 @@ describe('finding by identifier', function () {
         expect(Issue::findByIdentifier($identifier))->toBeNull();
     })->with(['HUB-99', 'XYZ-1', 'HUB', 'HUB-x', 'HUB-2147483647', 'HUB-99999999999']);
 
-    // Postgres throws on comparing its integer column with a bigger number; SQLite doesn't, so look for the query.
+    // Postgres throws on comparing its integer column with a bigger number, so check that no query is made.
     test('a number too big for the column is never looked up', function (string $identifier) {
         DB::enableQueryLog();
 

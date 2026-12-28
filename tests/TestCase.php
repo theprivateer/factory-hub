@@ -39,13 +39,13 @@ abstract class TestCase extends BaseTestCase
     }
 
     /**
-     * The tests empty their database, so refuse any that isn't a Postgres one named for testing. A cached config, an
-     * exported DB_DATABASE or a DB_URL would otherwise point them at the development database.
+     * The tests empty their database, so refuse any but their own on Postgres. A cached config, an exported DB_DATABASE
+     * or a DB_URL would otherwise point them at the development database, or at another on the server.
      */
     public static function ensureTestDatabase(string $driver, string $database): void
     {
-        if ($driver !== 'pgsql' || preg_match('/_testing(_test_\d+)?\z/', $database) !== 1) {
-            throw new RuntimeException("The tests empty their database, so they only run on a Postgres database named *_testing, not on the {$driver} database \"{$database}\". Check for a cached config (php artisan config:clear) and for DB_* variables in the environment.");
+        if ($driver !== 'pgsql' || preg_match('/\Afactory_hub_testing(_test_\d+)?\z/', $database) !== 1) {
+            throw new RuntimeException("The tests empty their database, so they only run on a Postgres database named factory_hub_testing, not on the {$driver} database \"{$database}\". Check for a cached config (php artisan config:clear) and for DB_* variables in the environment.");
         }
     }
 

@@ -40,10 +40,11 @@ return new class extends Migration
 
     /**
      * The words in a column. Only its start is read, since to_tsvector fails past 1 MB of words, and saving would fail
-     * with it. `/` and `.` become spaces, as in the query, so `Issue.php` finds `app/Models/Issue.php`.
+     * with it. `/`, `.`, `<` and `>` become spaces, as in the query: `Issue.php` then finds `app/Models/Issue.php`,
+     * and `<flux:button>` isn't left out as an HTML tag.
      */
     private function words(string $column): string
     {
-        return "to_tsvector('english', translate(left(coalesce({$column}, ''), 100000), '/.', '  '))";
+        return "to_tsvector('english', translate(left(coalesce({$column}, ''), 100000), '/.<>', '    '))";
     }
 };

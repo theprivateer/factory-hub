@@ -81,7 +81,39 @@ test('the words are matched as words', function (string $text, bool $finds) {
     'a flag' => ['--count', true],
     'a hyphen before a word excludes nothing' => ['widgets -fox', true],
     'nor does it after a space, with the word missing' => ['widgets -giraffe', false],
+    'nor after a bracket' => ['widgets (-fox)', true],
+    'nor after an exclamation mark' => ['widgets !-fox', true],
+    'nor straight after a phrase' => ['"widgets"-fox', true],
+    'nor before a phrase' => ['widgets -"fox"', true],
+    'nor before a number' => ['widgets -7', false],
 ]);
+
+test('a number after a dash is found as it was typed', function (string $title, string $text) {
+    searchable($this->hub, $title);
+
+    expect(found($text))->toBe(['HUB-1']);
+})->with([
+    'a signal' => ['kill -9 leaves the lock', 'kill -9'],
+    'a signal in a phrase' => ['kill -9 leaves the lock', '"kill -9"'],
+    'a phrase left open' => ['kill -9 leaves the lock', '"kill -9'],
+    'a stray quote after it' => ['kill -9 leaves the lock', 'kill -9"'],
+    'the number alone' => ['kill -9 leaves the lock', '-9'],
+    'a return value' => ['The sum returns -1', 'returns -1'],
+    'a decimal' => ['Offset -1.5 drifts', 'offset -1.5'],
+    'letters after it' => ['Code -9abc fails', '-9abc'],
+    'two dashes' => ['Passing --9 fails', '--9'],
+    'a range' => ['Range -9-10 is off', '-9-10'],
+    'in brackets' => ['Shift (-9) breaks', '(-9)'],
+]);
+
+test('words in angle brackets are found', function (string $text) {
+    $mention = 'Use <flux:button> here and Collection<Widget> there.';
+    searchable($this->hub, $mention, attributes: ['created_at' => now()]);
+    searchable($this->hub, description: $mention, attributes: ['created_at' => now()->subDay()]);
+    commented(searchable($this->hub, attributes: ['created_at' => now()->subDays(2)]), $mention);
+
+    expect(found($text))->toBe(['HUB-1', 'HUB-2', 'HUB-3']);
+})->with(['button', 'flux', 'widget', '<flux:button>', '"Collection<Widget>"']);
 
 test('the words have to be in the title and description together, or in one comment', function () {
     $issue = searchable($this->hub, 'Kettle', 'Giraffe.');
@@ -93,15 +125,15 @@ test('the words have to be in the title and description together, or in one comm
         ->and(found('trampoline submarine'))->toBe([]);
 });
 
-test('a title comes before a description with many mentions, which comes before comments', function () {
+test('a title comes before a description with many mentions, which comes before comments', function (string $words) {
     $inComments = searchable($this->hub);
-    commented($inComments, str_repeat('kettle ', 30));
-    searchable($this->hub, description: str_repeat('The kettle again. ', 30));
-    searchable($this->hub, 'Kettle');
-    searchable($this->hub, description: 'One kettle.', attributes: ['created_at' => now()->subYear()]);
+    commented($inComments, str_repeat("The {$words} again. ", 30));
+    searchable($this->hub, description: str_repeat("The {$words} again. ", 30));
+    searchable($this->hub, ucfirst($words));
+    searchable($this->hub, description: "One {$words}.", attributes: ['created_at' => now()->subYear()]);
 
-    expect(found('kettle'))->toBe(['HUB-3', 'HUB-2', 'HUB-4', 'HUB-1']);
-});
+    expect(found($words))->toBe(['HUB-3', 'HUB-2', 'HUB-4', 'HUB-1']);
+})->with(['kettle', 'kettle leaks', 'issue_links']);
 
 test('issues that tie are newest first, and pages neither repeat nor skip them', function () {
     searchable($this->hub, 'Kettle', attributes: ['created_at' => now()->subDay()]);
@@ -146,6 +178,10 @@ test('any text can be searched for without an error', function (string $text) {
     'query syntax' => ["a & | ! ( ) :* < > ' \\"],
     'a quote left open' => ['"'],
     'a hyphen' => ['-'],
+    'a number after a hyphen' => ['-9'],
+    'an empty phrase before one' => ['""-9'],
+    'a quote after a hyphen' => ['-"'],
+    'angle brackets' => ['<> < >'],
     'or alone' => ['or'],
     'a long word' => [str_repeat('a', 10_000)],
     'a long word of four-byte letters' => [str_repeat('𠀀', 10_000)],

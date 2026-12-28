@@ -56,8 +56,7 @@ class SearchIssues
      */
     public function handle(string $text, ?Project $project = null, array $statuses = [], int $perPage = self::PER_PAGE): LengthAwarePaginator
     {
-        // `/` and `.` become spaces, as they do in what's indexed. A `-` excludes a word only when it isn't part of one.
-        $words = preg_replace('/(?<![\p{L}\p{M}\p{N}])-/u', ' ', str_replace(['/', '.'], ' ', $this->clean($text)));
+        $words = $this->words($this->clean($text));
 
         $found = $this->matching('issues', 'id', $words)->unionAll($this->matching('comments', 'issue_id', $words));
 
@@ -77,16 +76,45 @@ class SearchIssues
     }
 
     /**
-     * A table's rows that hold the words, each with its issue's id and how well it matches. ts_rank, not ts_rank_cd,
-     * which adds up every mention, so that a long description could come before a title.
+     * A text as Postgres is asked for it. `/`, `.`, `<` and `>` become spaces, as they do in what's indexed. Outside
+     * quotes, a `-` that isn't part of a word would exclude what follows, so it's dropped, except before a number:
+     * `-9` is indexed with its sign, and quoting it keeps the sign.
+     */
+    private function words(string $text): string
+    {
+        $parts = explode('"', str_replace(['/', '.', '<', '>'], ' ', $text));
+
+        // Every other part is outside quotes, starting with the first. A quote left open runs to the end.
+        for ($i = 0; $i < count($parts); $i += 2) {
+            $parts[$i] = (string) preg_replace_callback(
+                '/(?<![\p{L}\p{M}\p{N}])(?:-+([0-9]\S*)|-)/u',
+                fn (array $match): string => isset($match[1]) ? " \"-{$match[1]}\" " : ' ',
+                $parts[$i],
+            );
+        }
+
+        return implode('"', $parts);
+    }
+
+    /**
+     * A table's rows that hold the words, each with its issue's id and how relevant it is. Where the words are comes
+     * first: 2 for a title, 1 for the rest of an issue, 0 for a comment. ts_rank, which is never more than 1, orders
+     * those alike. It can't do both: with several words it adds up mentions, whatever their weight.
      */
     private function matching(string $table, string $issueColumn, string $words): QueryBuilder
     {
         $query = "websearch_to_tsquery('english', ?)";
+        $rank = "ts_rank(search, {$query})";
+        $bindings = [$words];
+
+        if ($table === 'issues') {
+            $rank = "case when ts_filter(search, '{a}') @@ {$query} then 2 else 1 end + {$rank}";
+            $bindings = [$words, $words];
+        }
 
         return DB::table($table)
             ->select("{$issueColumn} as issue_id")
-            ->selectRaw("ts_rank(search, {$query}) as relevance", [$words])
+            ->selectRaw("{$rank} as relevance", $bindings)
             ->whereRaw("search @@ {$query}", [$words]);
     }
 }
