@@ -52,6 +52,17 @@ test('the list filters by project, from the box and from the URL, and an unknown
         ->and(listedTitles($this->get('/triage?project[]=HUB')->assertOk()->getContent()))->toBe(['In Shed', 'In Hub']);
 });
 
+test('New issue starts one in the project shown, if there is one', function (array $given, string $filter, string $expected) {
+    $page = Livewire::test('pages::triage', isset($given['project']) ? ['project' => $this->hub] : [])->set('projectKey', $filter);
+
+    expect(issueDocument($page)->querySelector('a[href*="/issues/new"]')->getAttribute('href'))->toBe(url($expected));
+})->with([
+    'every project' => [[], '', '/issues/new'],
+    'filtered to one' => [[], 'SHED', '/issues/new?project=SHED'],
+    'filtered to an unknown one' => [[], 'NOPE', '/issues/new'],
+    "a project's own page" => [['project' => true], 'SHED', '/issues/new?project=HUB'],
+]);
+
 test('changing the filter goes back to the first page', function () {
     Issue::factory()->count(51)->inProject($this->hub)->create();
 

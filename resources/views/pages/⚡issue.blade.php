@@ -13,6 +13,7 @@ use App\Actions\Issues\RemoveIssueLabels;
 use App\Actions\Issues\ReplaceOriginal;
 use App\Actions\Issues\SetIssueParent;
 use App\Actions\Issues\UnlinkIssues;
+use App\Actions\Labels\ListLabelsToChoose;
 use App\Contracts\Actor;
 use App\Enums\IssueField;
 use App\Enums\IssueLinkType;
@@ -26,7 +27,6 @@ use App\Models\IssueStatusChange;
 use App\Models\Label;
 use App\Models\User;
 use Flux\Flux;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Collection as BaseCollection;
 use Illuminate\Support\Str;
@@ -600,7 +600,7 @@ new class extends Component
             Flux::toast(variant: 'warning', text: $e->errors()['labels'][0]);
         }
 
-        unset($this->labels);
+        unset($this->labelGroups);
     }
 
     public function removeLabel(mixed $labelId = null): void
@@ -615,12 +615,12 @@ new class extends Component
 
         Flux::toast(variant: 'success', text: __('Label :label removed.', ['label' => $label->name]));
 
-        unset($this->labels);
+        unset($this->labelGroups);
     }
 
     private function offeredLabel(mixed $labelId): ?Label
     {
-        return $this->labels->first(fn (Label $label): bool => $label->id === $labelId);
+        return $this->labelGroups->collapse()->first(fn (Label $label): bool => $label->id === $labelId);
     }
 
     public function toggleChanges(): void
@@ -662,31 +662,14 @@ new class extends Component
     }
 
     /**
-     * The labels to choose from: those that can still be added, and any retired one the issue already has.
-     *
-     * @return Collection<int, Label>
-     */
-    #[Computed]
-    public function labels(): Collection
-    {
-        return Label::query()
-            ->where(fn (Builder $query) => $query->whereNull('retired_at')->orWhereKey($this->issue->labels->modelKeys()))
-            ->with('group')
-            ->orderBy('name')
-            ->get();
-    }
-
-    /**
-     * The same labels in their groups, by name, with those in none last.
+     * The labels to choose from, in their groups.
      *
      * @return BaseCollection<int, Collection<int, Label>>
      */
-    protected function labelGroups(): BaseCollection
+    #[Computed]
+    public function labelGroups(): BaseCollection
     {
-        return $this->labels
-            ->groupBy(fn (Label $label): int => $label->label_group_id ?? 0)
-            ->sortBy(fn (Collection $labels): array => [$labels->first()->group === null, $labels->first()->group?->name])
-            ->toBase();
+        return app(ListLabelsToChoose::class)->handle($this->issue->labels->modelKeys());
     }
 
     /**
@@ -828,6 +811,7 @@ new class extends Component
         <div class="flex flex-wrap gap-2">
             <flux:button wire:click="openParent" id="set-parent" size="sm">{{ $issue->parent === null ? __('Set parent') : __('Change parent') }}</flux:button>
             <flux:button wire:click="openLink('{{ $issue->status->value }}')" id="add-link" size="sm">{{ __('Add a link') }}</flux:button>
+            <flux:button :href="route('issues.create', ['parent' => $issue->identifier()])" id="add-sub-issue" size="sm" wire:navigate>{{ __('Add a sub-issue') }}</flux:button>
         </div>
 
         @if ($issue->parent !== null)
@@ -976,35 +960,7 @@ new class extends Component
             </x-field-menu>
         </div>
 
-        <div class="space-y-2">
-            <flux:text>{{ __('Labels') }}</flux:text>
-
-            @if ($issue->labels->isNotEmpty())
-                <div class="flex flex-wrap gap-1">
-                    @foreach ($issue->labels as $label)
-                        <x-issue-label :label="$label" wire:key="label-{{ $label->id }}" class="whitespace-normal! wrap-anywhere" />
-                    @endforeach
-                </div>
-            @endif
-
-            <x-field-menu
-                :name="__('Labels')"
-                :value="$issue->labels->isEmpty() ? __('No labels') : trans_choice(':count label|:count labels', $issue->labels->count())"
-                keep-open
-            >
-                @foreach ($this->labelGroups() as $labels)
-                    <flux:menu.group wire:key="label-group-{{ $labels->first()->label_group_id ?? 'none' }}" :heading="$labels->first()->group->name ?? __('Other')">
-                        @foreach ($labels as $label)
-                            <x-menu-choice
-                                wire:key="choose-label-{{ $label->id }}"
-                                wire:click="{{ $issue->labels->contains($label) ? 'removeLabel' : 'addLabel' }}({{ $label->id }})"
-                                :chosen="$issue->labels->contains($label)"
-                            >{{ $label->isRetired() ? __(':label (retired)', ['label' => $label->name]) : $label->name }}</x-menu-choice>
-                        @endforeach
-                    </flux:menu.group>
-                @endforeach
-            </x-field-menu>
-        </div>
+        <x-label-field :chosen="$issue->labels" :groups="$this->labelGroups" />
 
         <div class="space-y-1">
             <flux:text>{{ __('Branch name') }}</flux:text>

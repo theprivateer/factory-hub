@@ -151,18 +151,22 @@ new class extends Component
     <div class="flex flex-wrap items-center justify-between gap-4">
         <flux:heading size="xl" level="1">{{ $this->heading() }}</flux:heading>
 
-        {{-- A menu, not a radio group: tabbing into one of those can choose its first option. --}}
-        <flux:dropdown position="bottom" align="end">
-            <flux:button icon:trailing="chevron-down">{{ __('Sort: :sort', ['sort' => IssueSort::from($sort)->label()]) }}</flux:button>
+        <div class="flex flex-wrap items-center gap-3">
+            {{-- A menu, not a radio group: tabbing into one of those can choose its first option. --}}
+            <flux:dropdown position="bottom" align="end">
+                <flux:button icon:trailing="chevron-down">{{ __('Sort: :sort', ['sort' => IssueSort::from($sort)->label()]) }}</flux:button>
 
-            <flux:menu>
-                <flux:menu.radio.group wire:model.live="sort">
-                    @foreach (IssueSort::cases() as $option)
-                        <flux:menu.radio value="{{ $option->value }}" wire:key="sort-{{ $option->value }}">{{ $option->label() }}</flux:menu.radio>
-                    @endforeach
-                </flux:menu.radio.group>
-            </flux:menu>
-        </flux:dropdown>
+                <flux:menu>
+                    <flux:menu.radio.group wire:model.live="sort">
+                        @foreach (IssueSort::cases() as $option)
+                            <flux:menu.radio value="{{ $option->value }}" wire:key="sort-{{ $option->value }}">{{ $option->label() }}</flux:menu.radio>
+                        @endforeach
+                    </flux:menu.radio.group>
+                </flux:menu>
+            </flux:dropdown>
+
+            <flux:button :href="route('issues.create', ['project' => $project->key])" icon="plus" wire:navigate>{{ __('New issue') }}</flux:button>
+        </div>
     </div>
 
     <div class="flex flex-wrap items-center gap-3">

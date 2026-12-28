@@ -57,6 +57,7 @@ test('a guest is sent to sign in from every page', function (string $path) {
     '/search',
     '/admin',
     '/issues/HUB-1',
+    '/issues/new',
     'a project that does not exist' => '/projects/NOPE',
     'the triage of a project that does not exist' => '/projects/NOPE/triage',
 ]);
@@ -109,6 +110,7 @@ test('the sidebar lists every project by name, with its issues and its triage', 
     $links = sidebarLinks($user, '/triage');
 
     expect(array_map(fn (array $link): array => [$link['path'], $link['text']], $links))->toBe([
+        ['/issues/new', 'New issue'],
         ['/triage', 'Triage'],
         ['/initiatives', 'Initiatives'],
         ['/search', 'Search'],
@@ -135,6 +137,7 @@ test('the sidebar counts only issues in triage, in all and for each project', fu
     $counts = array_column(sidebarLinks($user, '/triage'), 'count', 'path');
 
     expect($counts)->toBe([
+        '/issues/new' => null,
         '/triage' => '3',
         '/initiatives' => null,
         '/search' => null,
@@ -196,6 +199,7 @@ test('only the page being shown is marked current', function (string $path) {
 
     expect(array_column(array_filter($links, fn (array $link): bool => $link['current']), 'path'))->toBe([$path]);
 })->with([
+    '/issues/new',
     '/triage',
     '/projects/HUB',
     '/projects/HUB/triage',

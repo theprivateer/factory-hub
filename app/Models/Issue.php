@@ -45,6 +45,7 @@ use Illuminate\Validation\ValidationException;
  * @property int $reporter_id
  * @property int|null $initiative_id
  * @property int|null $parent_id
+ * @property string|null $creation_key A UUID set only by CreateIssue, so that asking twice for one issue makes one
  * @property string $actor_type
  * @property int $actor_id
  * @property CarbonImmutable|null $started_at
@@ -139,6 +140,14 @@ class Issue extends Model
         }
 
         return substr($name, 0, self::BRANCH_NAME_MAX);
+    }
+
+    /**
+     * A title as it's stored and compared: trimmed, and without null bytes, because Postgres refuses them.
+     */
+    public static function normaliseTitle(string $title): string
+    {
+        return trim(str_replace("\0", '', $title));
     }
 
     /**

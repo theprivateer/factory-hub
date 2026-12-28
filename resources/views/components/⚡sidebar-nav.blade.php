@@ -48,6 +48,7 @@ new class extends Component
 {{-- Its children take part in the sidebar's flex layout, so the project list still scrolls. --}}
 <div class="contents">
     <flux:sidebar.nav aria-label="{{ __('Main') }}">
+        <flux:sidebar.item icon="plus" :href="route('issues.create')" :current="$this->isCurrent('issues.create')" wire:navigate>{{ __('New issue') }}</flux:sidebar.item>
         <flux:sidebar.item icon="inbox" :href="route('triage')" :current="$this->isCurrent('triage')" :badge="$this->projects->sum('triage_count')" wire:navigate>{{ __('Triage') }}</flux:sidebar.item>
         <flux:sidebar.item icon="flag" :href="route('initiatives')" :current="$this->isCurrent('initiatives')" wire:navigate>{{ __('Initiatives') }}</flux:sidebar.item>
         <flux:sidebar.item icon="magnifying-glass" :href="route('search')" :current="$this->isCurrent('search')" wire:navigate>{{ __('Search') }}</flux:sidebar.item>

@@ -1,4 +1,4 @@
-@props(['id', 'label', 'text', 'changed', 'previewing' => false, 'model' => 'text', 'actions' => null])
+@props(['id', 'label', 'text', 'changed', 'previewing' => false, 'model' => 'text', 'actions' => null, 'also' => [], 'free' => [], 'closable' => true, 'messages' => []])
 
 {{-- A box for writing Markdown, with a preview (`markdownEditor` in app.js). It keeps what's typed from being lost: closing
      the box or leaving the page asks first, and a save that can't be made leaves the text there and says why.
@@ -8,20 +8,31 @@
      goes in `actions`, with x-on:click="cancel()" for the cancel button. What's in the slot goes above the box.
 
      `changed` says whether the text the server has differs from what was opened, for when Back brings the box again. It's
-     an attribute of its own because Alpine would start again, in the middle of an edit, if x-data changed. --}}
+     an attribute of its own because Alpine would start again, in the middle of an edit, if x-data changed.
+
+     A page where more is written than one text can say so:
+     - `also` names other properties that are typed in, to guard as the text is. Their fields go in the slot, each with
+       x-bind:readonly="readOnly()".
+     - `free` names actions, besides write and preview, that leave the text alone, so it can still be typed in while they run.
+     - `closable` as false is for a box that is the page: there's no discard, and leaving the page is what asks.
+     - `messages` replaces any of the messages below. --}}
 <div
     x-data="markdownEditor(@js([
         'model' => $model,
+        'also' => $also,
+        'free' => ['write', 'preview', ...$free],
+        'closable' => $closable,
         'signInUrl' => route('login'),
         'messages' => [
             'leave' => __("Leave without saving? What you've typed will be lost."),
             'signedOut' => __("This wasn't saved, because you've been signed out. Your text is still here. Sign in in another tab, then press Save again."),
             'expired' => __("This wasn't saved, because this page is too old. Copy your text, then reload the page."),
             'failed' => __("This wasn't saved. Your text is still here, so try again."),
+            ...$messages,
         ],
     ]))"
     data-changed="{{ $changed ? 'true' : 'false' }}"
-    x-on:keydown.escape="escape($event)"
+    @if ($closable) x-on:keydown.escape="escape($event)" @endif
     {{ $attributes->class('space-y-3') }}
 >
     {{ $slot }}
@@ -36,9 +47,10 @@
         </div>
     </div>
 
-    {{-- On the page from the start, so that screen readers announce what's put in it. --}}
-    <div role="alert">
-        <p x-show="failure !== ''" x-cloak x-text="failure" class="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100"></p>
+    {{-- On the page from the start, so that screen readers announce what's put in it. Where the page scrolls to it, it's shown
+         by having text, since x-show waits for the browser's next frame and the page would scroll to an empty space. --}}
+    <div role="alert" x-ref="failure" @class(['scroll-my-4' => ! $closable])>
+        <p @if ($closable) x-show="failure !== ''" x-cloak @endif x-text="failure" @class(['rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100', 'empty:hidden' => ! $closable])></p>
     </div>
 
     {{-- Hidden, not removed, so that the text and the place in it are kept. --}}
@@ -58,22 +70,26 @@
         </div>
     @endif
 
-    <div class="flex flex-wrap gap-2">
-        {{ $actions }}
-    </div>
-
-    <div
-        x-show="asking"
-        x-cloak
-        role="group"
-        aria-labelledby="{{ $id }}-discard"
-        class="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 dark:border-amber-700 dark:bg-amber-950"
-    >
-        <p id="{{ $id }}-discard" class="text-sm font-medium text-amber-950 dark:text-amber-100">{{ __('Discard your changes?') }}</p>
-
+    @if ($actions !== null)
         <div class="flex flex-wrap gap-2">
-            <flux:button x-ref="keep" x-on:click="keep()" size="sm">{{ __('Keep editing') }}</flux:button>
-            <flux:button x-on:click="discard($event.detail)" size="sm" variant="danger">{{ __('Discard') }}</flux:button>
+            {{ $actions }}
         </div>
-    </div>
+    @endif
+
+    @if ($closable)
+        <div
+            x-show="asking"
+            x-cloak
+            role="group"
+            aria-labelledby="{{ $id }}-discard"
+            class="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 dark:border-amber-700 dark:bg-amber-950"
+        >
+            <p id="{{ $id }}-discard" class="text-sm font-medium text-amber-950 dark:text-amber-100">{{ __('Discard your changes?') }}</p>
+
+            <div class="flex flex-wrap gap-2">
+                <flux:button x-ref="keep" x-on:click="keep()" size="sm">{{ __('Keep editing') }}</flux:button>
+                <flux:button x-on:click="discard($event.detail)" size="sm" variant="danger">{{ __('Discard') }}</flux:button>
+            </div>
+        </div>
+    @endif
 </div>

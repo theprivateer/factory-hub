@@ -22,6 +22,7 @@ Route::middleware('auth')->group(function () {
     Route::livewire('/projects/{project:key}', 'pages::project-issues')->name('projects.show');
     Route::livewire('/projects/{project:key}/triage', 'pages::triage')->name('projects.triage');
 
+    Route::livewire('/issues/new', 'pages::new-issue')->name('issues.create');
     Route::livewire('/issues/{identifier}', 'pages::issue')->name('issues.show');
 
     // Pages that aren't built yet. Each one's own issue replaces what's behind its route name.

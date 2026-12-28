@@ -764,6 +764,14 @@ describe('the parent', function () {
             ->and($latest())->toBe(['old_value' => 'HUB-3', 'new_value' => 'HUB-4']);
     });
 
+    test('a sub-issue is started from a link to the form with this issue as the parent', function () {
+        $link = issueDocument(issuePage())->querySelector('#add-sub-issue');
+
+        expect(trim($link->textContent))->toBe('Add a sub-issue')
+            ->and($link->getAttribute('href'))->toBe(route('issues.create', ['parent' => 'HUB-1']))
+            ->and($link->hasAttribute('wire:navigate'))->toBeTrue();
+    });
+
     test('sub-issues have no remove button', function () {
         Issue::factory()->inProject($this->hub)->create(['parent_id' => $this->issue->id]);
 
