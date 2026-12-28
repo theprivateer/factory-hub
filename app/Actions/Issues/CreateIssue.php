@@ -15,7 +15,9 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use LogicException;
 
 /**
  * Makes an issue with the project's next number. The actor is whoever makes it, a person or a program; the reporter
@@ -39,6 +41,7 @@ class CreateIssue
      * @param  Collection<int, Label>|null  $labels
      *
      * @throws ValidationException
+     * @throws LogicException when the creation key isn't a UUID, which is the caller's mistake
      */
     public function handle(
         Actor $actor,
@@ -53,6 +56,11 @@ class CreateIssue
         ?Collection $labels = null,
         ?string $creationKey = null,
     ): Issue {
+        // Postgres fails on one that isn't, and that would end a transaction the caller has open.
+        if ($creationKey !== null && ! Str::isUuid($creationKey)) {
+            throw new LogicException("An issue's creation key has to be a UUID.");
+        }
+
         $made = $this->madeWith($creationKey);
 
         if ($made !== null) {

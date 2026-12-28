@@ -400,6 +400,15 @@ describe('the text', function () {
             ->and($editor->hasAttribute('x-on:keydown.escape'))->toBeFalse()
             ->and($editor->textContent)->not->toContain('Discard your changes?');
     });
+
+    // x-show would show it only after the page has scrolled to it, which leaves it off the screen.
+    test('the message for a failure is shown by having text', function () {
+        $message = issueDocument(newIssuePage())->querySelector('[x-ref="failure"][role="alert"] > p[x-text="failure"]');
+
+        expect($message->hasAttribute('x-show'))->toBeFalse()
+            ->and($message->classList->contains('empty:hidden'))->toBeTrue()
+            ->and($message->childNodes->length)->toBe(0);
+    });
 });
 
 describe('forged requests', function () {

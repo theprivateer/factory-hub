@@ -228,7 +228,8 @@ document.addEventListener('alpine:init', () => {
         fail(message) {
             this.failure = message;
 
-            // The button pressed is somewhere else on the page, and can be a screen away.
+            // The button pressed is somewhere else on the page, and can be a screen away. The message has its text by the
+            // next tick, and here that alone shows it.
             if (!closable) {
                 this.$nextTick(() => this.$refs.failure.scrollIntoView({ block: 'nearest' }));
             }

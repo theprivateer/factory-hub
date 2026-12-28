@@ -85,18 +85,37 @@ describe('asking twice for one issue', function () {
         expect(Issue::query()->pluck('number')->all())->toBe([1, 2, 3, 4]);
     });
 
+    test("a key that isn't a UUID is the caller's mistake, refused before anything is asked of the database", function (string $key) {
+        DB::enableQueryLog();
+
+        expect(fn () => makeIssue($this->project, $this->person, 'Fix the widget', ['creationKey' => $key]))
+            ->toThrow(LogicException::class, "An issue's creation key has to be a UUID.")
+            ->and(DB::getQueryLog())->toBe([])
+            ->and(Issue::query()->count())->toBe(0);
+    })->with([
+        'empty' => [''],
+        'other text' => ['fix-the-widget'],
+        'a UUID with more after it' => ['0b7c1a52-6f0e-4d3a-9c55-2f1f0a7e4b11 '],
+    ]);
+
     test('one made between the first look and the lock is given, and no number is taken', function () {
         $looks = 0;
+        $rolledBack = 0;
         DB::listen(function (QueryExecuted $query) use (&$looks): void {
             if (str_starts_with($query->sql, 'select') && str_contains($query->sql, '"creation_key"') && ++$looks === 1) {
                 ($this->makeOther)($this->project)->save();
             }
+        });
+        // Without the look under the lock, the unique index would refuse this one, which gives the same issue in the end.
+        Event::listen(TransactionRolledBack::class, function () use (&$rolledBack): void {
+            $rolledBack++;
         });
 
         $issue = makeIssue($this->project, $this->person, 'Mine', ['creationKey' => $this->key]);
 
         expect($issue->title)->toBe('Made by the other')
             ->and($looks)->toBe(2)
+            ->and($rolledBack)->toBe(0)
             ->and(Issue::query()->count())->toBe(1)
             ->and($this->project->fresh()->last_issue_number)->toBe(1);
     });
