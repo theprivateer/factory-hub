@@ -232,6 +232,11 @@ test('a row shows its seven fields, escaped, and links to the issue', function (
         ->not->toContain('<b>Zed</b>');
 });
 
+test('New issue starts one in this project', function () {
+    expect(issueDocument($this->get('/projects/HUB')->getContent())->querySelector('main a[href*="/issues/new"], [data-flux-main] a[href*="/issues/new"]')->getAttribute('href'))
+        ->toBe(route('issues.create', ['project' => 'HUB']));
+});
+
 test('an empty list says whether statuses are chosen, and keeps the filter', function () {
     $this->get('/projects/HUB')->assertOk()->assertSee('No open issues.')->assertSee('Clear');
 

@@ -169,7 +169,7 @@ new class extends Component
     #[Computed]
     public function issues(): LengthAwarePaginator
     {
-        $project = $this->project ?? ($this->projectKey === '' ? null : $this->projects->firstWhere('key', $this->projectKey));
+        $project = $this->shownProject();
         $list = app(ListTriageIssues::class);
         $issues = $list->handle($project);
 
@@ -179,6 +179,14 @@ new class extends Component
         }
 
         return $issues;
+    }
+
+    /**
+     * The project the list is for: the page's own, or the one filtered to. Null for all of them.
+     */
+    protected function shownProject(): ?Project
+    {
+        return $this->project ?? ($this->projectKey === '' ? null : $this->projects->firstWhere('key', $this->projectKey));
     }
 
     #[Computed]
@@ -214,15 +222,19 @@ new class extends Component
     <div class="flex flex-wrap items-center justify-between gap-4">
         <flux:heading size="xl" level="1">{{ $this->heading() }}</flux:heading>
 
-        @if ($project === null)
-            <flux:select wire:model.live="projectKey" aria-label="{{ __('Filter by project') }}" class="max-w-60">
-                <flux:select.option value="">{{ __('All projects') }}</flux:select.option>
+        <div class="flex flex-wrap items-center gap-3">
+            @if ($project === null)
+                <flux:select wire:model.live="projectKey" aria-label="{{ __('Filter by project') }}" class="w-60!">
+                    <flux:select.option value="">{{ __('All projects') }}</flux:select.option>
 
-                @foreach ($this->projects as $option)
-                    <flux:select.option value="{{ $option->key }}" wire:key="project-{{ $option->id }}">{{ $option->name }}</flux:select.option>
-                @endforeach
-            </flux:select>
-        @endif
+                    @foreach ($this->projects as $option)
+                        <flux:select.option value="{{ $option->key }}" wire:key="project-{{ $option->id }}">{{ $option->name }}</flux:select.option>
+                    @endforeach
+                </flux:select>
+            @endif
+
+            <flux:button :href="route('issues.create', array_filter(['project' => $this->shownProject()?->key]))" icon="plus" wire:navigate>{{ __('New issue') }}</flux:button>
+        </div>
     </div>
 
     @if ($this->issues->total() === 0)

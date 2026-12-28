@@ -12,6 +12,7 @@ use App\Models\Label;
 use App\Models\Project;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
@@ -25,6 +26,10 @@ use Illuminate\Validation\ValidationException;
  * takes none.
  *
  * A new issue can't start in Duplicate, since it has no original yet: make it, then link it with LinkIssues.
+ *
+ * A caller that might ask twice, such as after an answer was lost, gives the same `$creationKey` (a UUID) each time. If
+ * an issue was made with it already, that one is returned as it is, whatever else is given, and its `wasRecentlyCreated`
+ * is false.
  */
 class CreateIssue
 {
@@ -46,8 +51,15 @@ class CreateIssue
         ?Initiative $initiative = null,
         ?Issue $parent = null,
         ?Collection $labels = null,
+        ?string $creationKey = null,
     ): Issue {
-        $title = trim($title);
+        $made = $this->madeWith($creationKey);
+
+        if ($made !== null) {
+            return $made;
+        }
+
+        $title = Issue::normaliseTitle($title);
         $description = Issue::normaliseDescription($description);
         $labels ??= new Collection;
 
@@ -77,27 +89,49 @@ class CreateIssue
 
         $this->ensureLabelsCanBeAdded->handle(new Collection, $labels);
 
-        return DB::transaction(function () use ($actor, $project, $reporter, $title, $description, $status, $priority, $initiative, $parent, $labels): Issue {
-            $issue = new Issue([
-                'title' => $title,
-                'priority' => $priority,
-                'reporter_id' => $reporter->id,
-                'initiative_id' => $initiative?->id,
-                'parent_id' => $parent?->id,
-            ]);
+        try {
+            return DB::transaction(function () use ($actor, $project, $reporter, $title, $description, $status, $priority, $initiative, $parent, $labels, $creationKey): Issue {
+                if ($creationKey !== null) {
+                    // An earlier try still running holds this lock until its issue is saved, so look again once it's free.
+                    Project::query()->whereKey($project->getKey())->lockForUpdate()->firstOrFail();
+                    $made = $this->madeWith($creationKey);
 
-            $issue->project()->associate($project);
-            $issue->number = $project->allocateIssueNumber();
-            $issue->setActor($actor);
-            $issue->description = $description;
-            $issue->recordStatus($status, $actor);
-            $issue->recordDescription($description, $actor);
+                    if ($made !== null) {
+                        return $made;
+                    }
+                }
 
-            if ($labels->isNotEmpty()) {
-                $issue->labels()->attach(array_values(array_unique($labels->modelKeys())));
-            }
+                $issue = new Issue([
+                    'title' => $title,
+                    'priority' => $priority,
+                    'reporter_id' => $reporter->id,
+                    'initiative_id' => $initiative?->id,
+                    'parent_id' => $parent?->id,
+                ]);
 
-            return $issue;
-        });
+                $issue->project()->associate($project);
+                $issue->number = $project->allocateIssueNumber();
+                $issue->creation_key = $creationKey;
+                $issue->setActor($actor);
+                $issue->description = $description;
+                $issue->recordStatus($status, $actor);
+                $issue->recordDescription($description, $actor);
+
+                if ($labels->isNotEmpty()) {
+                    $issue->labels()->attach(array_values(array_unique($labels->modelKeys())));
+                }
+
+                return $issue;
+            });
+        } catch (UniqueConstraintViolationException $e) {
+            // The other try was in another project, so the lock didn't hold this one back. Its number has been given back
+            // by now. Postgres answers nothing more in a transaction that failed, so this has to be outside it.
+            return $this->madeWith($creationKey) ?? throw $e;
+        }
+    }
+
+    private function madeWith(?string $creationKey): ?Issue
+    {
+        return $creationKey === null ? null : Issue::query()->where('creation_key', $creationKey)->first();
     }
 }

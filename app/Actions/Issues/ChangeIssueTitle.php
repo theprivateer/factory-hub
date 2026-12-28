@@ -20,8 +20,7 @@ class ChangeIssueTitle
      */
     public function handle(Actor $actor, Issue $issue, string $title): Issue
     {
-        // Postgres refuses a null byte in text.
-        $title = trim(str_replace("\0", '', $title));
+        $title = Issue::normaliseTitle($title);
 
         Validator::make(['title' => $title], ['title' => ['required', 'string', 'max:255']])->validate();
 

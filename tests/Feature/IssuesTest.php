@@ -18,8 +18,12 @@ use App\Models\Program;
 use App\Models\Project;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Str;
 
 beforeEach(function () {
     $this->project = Project::factory()->create(['key' => 'HUB']);
@@ -44,8 +48,79 @@ function makeIssue(Project $project, User $reporter, string $title = 'An issue',
         initiative: $arguments['initiative'] ?? null,
         parent: $arguments['parent'] ?? null,
         labels: $arguments['labels'] ?? null,
+        creationKey: $arguments['creationKey'] ?? null,
     );
 }
+
+describe('asking twice for one issue', function () {
+    beforeEach(function () {
+        $this->key = (string) Str::uuid();
+        // An issue made by another request with the same key.
+        $this->makeOther = fn (Project $project): Issue => Issue::factory()->inProject($project)
+            ->create(['title' => 'Made by the other'])->forceFill(['creation_key' => $this->key]);
+    });
+
+    test('the same key gives the issue already made, as it is, even when the second would be refused', function (string $title, bool $elsewhere) {
+        $made = makeIssue($this->project, $this->person, 'Fix the widget', ['creationKey' => $this->key]);
+
+        $again = makeIssue($elsewhere ? Project::factory()->create() : $this->project, $this->person, $title, ['creationKey' => $this->key, 'priority' => IssuePriority::High]);
+
+        expect($made->wasRecentlyCreated)->toBeTrue()
+            ->and($again->wasRecentlyCreated)->toBeFalse()
+            ->and($again->is($made))->toBeTrue()
+            ->and($again->only(['title', 'priority']))->toBe(['title' => 'Fix the widget', 'priority' => IssuePriority::None])
+            ->and(Issue::query()->count())->toBe(1)
+            ->and((int) Project::query()->sum('last_issue_number'))->toBe(1);
+    })->with([
+        'the same again' => ['Fix the widget', false],
+        'a title that would be refused' => ['', false],
+        'another project' => ['Fix the widget', true],
+    ]);
+
+    test('other keys, and none, give other issues', function () {
+        foreach ([$this->key, (string) Str::uuid(), null, null] as $key) {
+            makeIssue($this->project, $this->person, 'Fix the widget', ['creationKey' => $key]);
+        }
+
+        expect(Issue::query()->pluck('number')->all())->toBe([1, 2, 3, 4]);
+    });
+
+    test('one made between the first look and the lock is given, and no number is taken', function () {
+        $looks = 0;
+        DB::listen(function (QueryExecuted $query) use (&$looks): void {
+            if (str_starts_with($query->sql, 'select') && str_contains($query->sql, '"creation_key"') && ++$looks === 1) {
+                ($this->makeOther)($this->project)->save();
+            }
+        });
+
+        $issue = makeIssue($this->project, $this->person, 'Mine', ['creationKey' => $this->key]);
+
+        expect($issue->title)->toBe('Made by the other')
+            ->and($looks)->toBe(2)
+            ->and(Issue::query()->count())->toBe(1)
+            ->and($this->project->fresh()->last_issue_number)->toBe(1);
+    });
+
+    test('one made in another project while this one is being saved is given, and the number is given back', function () {
+        $other = Project::factory()->create(['key' => 'SHED']);
+        $looks = 0;
+        // Tests have one connection, so the other request's issue goes when this one is rolled back. It's put in again then,
+        // as if it had been there all along.
+        DB::listen(function (QueryExecuted $query) use (&$looks, $other): void {
+            if (str_starts_with($query->sql, 'select') && str_contains($query->sql, '"creation_key"') && ++$looks === 2) {
+                ($this->makeOther)($other)->save();
+            }
+        });
+        Event::listen(TransactionRolledBack::class, fn () => ($this->makeOther)($other)->save());
+
+        $issue = makeIssue($this->project, $this->person, 'Mine', ['creationKey' => $this->key]);
+
+        expect($issue->identifier())->toBe('SHED-1')
+            ->and($issue->wasRecentlyCreated)->toBeFalse()
+            ->and(Issue::query()->count())->toBe(1)
+            ->and($this->project->fresh()->last_issue_number)->toBe(0);
+    });
+});
 
 describe('numbering', function () {
     test('issues are numbered from 1 in each project, and the counter follows', function () {
@@ -138,6 +213,11 @@ describe('numbering', function () {
 });
 
 describe('what an issue keeps', function () {
+    test('null bytes are taken out of the title, which is refused if that leaves nothing', function () {
+        expect(makeIssue($this->project, $this->person, "\0 Fix the\0 widget")->fresh()->title)->toBe('Fix the widget')
+            ->and(refusal(fn () => makeIssue($this->project, $this->person, "\0 \0")))->toHaveKey('title');
+    });
+
     test('the title is trimmed, an empty description is null, and it starts in Triage with no priority', function () {
         $issue = makeIssue($this->project, $this->person, '  Fix the widget  ', ['description' => '   ']);
 

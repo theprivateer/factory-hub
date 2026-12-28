@@ -122,8 +122,8 @@ window.backAndForward ??= watchBackAndForward();
 document.addEventListener('alpine:init', () => {
     // <x-markdown-editor>. It keeps what's typed from being lost: by closing the box, by leaving the page, or by a save
     // that can't be made.
-    window.Alpine.data('markdownEditor', ({ model, signInUrl, messages }) => ({
-        original: '', // The text as it was opened, or null when that isn't known, so that any text counts as unsaved.
+    window.Alpine.data('markdownEditor', ({ model, also = [], free = ['write', 'preview'], closable = true, signInUrl, messages }) => ({
+        original: {}, // Each text as it was opened, or null when that isn't known, so that any text counts as unsaved.
         failure: '',
         asking: false,
         running: 0,
@@ -133,12 +133,16 @@ document.addEventListener('alpine:init', () => {
         init() {
             // This runs again when Back brings the page from Livewire's cache, with the text the server last had, which
             // may already have been changed.
-            this.original = this.$root.dataset.changed === 'true' ? null : normaliseText(this.$wire[model]);
+            const changed = this.$root.dataset.changed === 'true';
+
+            [model, ...also].forEach((name) => {
+                this.original[name] = changed ? null : normaliseText(this.$wire[name]);
+            });
             this.guardLeaving();
             this.watchRequests();
 
             // The page was left before it could take the box away, so ask it to again.
-            if (this.$wire.closed === true) {
+            if (closable && this.$wire.closed === true) {
                 this.$wire.discard();
             }
         },
@@ -148,7 +152,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         unsaved() {
-            return this.$wire.closed !== true && normaliseText(this.$wire[model]) !== this.original;
+            return this.$wire.closed !== true && [model, ...also].some((name) => normaliseText(this.$wire[name]) !== this.original[name]);
         },
 
         // While the text is being sent, and once the server is done with it, typing would be lost.
@@ -186,7 +190,7 @@ document.addEventListener('alpine:init', () => {
         watchRequests() {
             this.stops.push(
                 this.$wire.intercept(({ action, onFinish }) => {
-                    if (['write', 'preview'].includes(action.name)) {
+                    if (free.includes(action.name)) {
                         return;
                     }
 
@@ -200,11 +204,11 @@ document.addEventListener('alpine:init', () => {
 
                     onError(({ response, preventDefault }) => {
                         preventDefault();
-                        this.failure = response.status === 419 ? messages.expired : messages.failed;
+                        this.fail(response.status === 419 ? messages.expired : messages.failed);
                     });
 
                     onFailure(() => {
-                        this.failure = messages.failed;
+                        this.fail(messages.failed);
                     });
 
                     onRedirect(({ url, preventDefault }) => {
@@ -215,10 +219,19 @@ document.addEventListener('alpine:init', () => {
                         preventDefault();
                         // Livewire would otherwise wait for this request for good, and never send another.
                         request.cancel();
-                        this.failure = messages.signedOut;
+                        this.fail(messages.signedOut);
                     });
                 }),
             );
+        },
+
+        fail(message) {
+            this.failure = message;
+
+            // The button pressed is somewhere else on the page, and can be a screen away.
+            if (!closable) {
+                this.$nextTick(() => this.$refs.failure.scrollIntoView({ block: 'nearest' }));
+            }
         },
 
         escape(event) {
