@@ -138,7 +138,8 @@ describe('an out-of-date update', function () {
             ->and($this->initiative->fresh()->getAttributes())->toBe($before);
     });
 
-    // SQLite takes no row locks, so this makes the other edit after the checks that come before the lock.
+    // A test has one connection, which its own lock doesn't stop, so this makes the other edit after the checks that
+    // come before the lock.
     test('what is compared is read under the lock, not before it', function () {
         $edited = false;
         DB::listen(function (QueryExecuted $query) use (&$edited): void {

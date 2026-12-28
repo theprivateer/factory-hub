@@ -5,6 +5,7 @@ use App\Actions\Markdown\SplitCollapsibleSections;
 use Dom\Element;
 use Dom\HTMLDocument;
 use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Str;
 
@@ -589,7 +590,7 @@ test('many of the densest texts, one after another, fit in the memory a web requ
 ]);
 
 test('a full page of the longest comments that are formatted fits in the memory a web request has', function () {
-    $result = Process::run([PHP_BINARY, '-d', 'memory_limit=128M', base_path('tests/Fixtures/render-comments.php')]);
+    $result = Process::run([PHP_BINARY, '-d', 'memory_limit=128M', base_path('tests/Fixtures/render-comments.php'), DB::connection()->getDatabaseName()]);
 
     expect($result->successful())->toBeTrue(Str::limit($result->output().$result->errorOutput(), 1_000))
         ->and($result->output())->toBe('10 formatted, 40 as written');

@@ -72,7 +72,7 @@ function keptLinks(Issue $issue): array
 }
 
 /**
- * The ids in each query for several issues that ran before the first write.
+ * The ids in each query that locked several issues before the first write.
  *
  * @return list<list<int>>
  */
@@ -85,7 +85,7 @@ function issuesReadTogetherFirst(Closure $change): array
 
     $reads = collect(DB::getQueryLog())->pluck('query')
         ->takeUntil(fn (string $sql): bool => preg_match('/^(insert|update|delete)/', $sql) === 1)
-        ->map(fn (string $sql): ?string => preg_match('/from "issues" where "issues"."id" in \(([\d, ]+)\) order by "id" asc/', $sql, $found) === 1 ? $found[1] : null)
+        ->map(fn (string $sql): ?string => preg_match('/from "issues" where "issues"."id" in \(([\d, ]+)\) order by "id" asc for update/', $sql, $found) === 1 ? $found[1] : null)
         ->filter();
 
     return $reads->map(fn (string $ids): array => collect(explode(', ', $ids))->map(fn (string $id): int => (int) $id)->sort()->values()->all())
@@ -373,7 +373,8 @@ describe('duplicates', function () {
             ->and(IssueChange::query()->count())->toBe($kept);
     });
 
-    // SQLite takes no row locks, so this shows only that the rows to lock are asked for in one query, before any change.
+    // A test has one connection, so nothing can wait on a lock: this shows only that the rows are locked in one query,
+    // before any change.
     test('the current original is locked together with the other issues', function (Closure $change, array $names) {
         $c = ($this->make)();
         ($this->link)($c, IssueLinkType::DuplicateOf, $this->b);

@@ -21,6 +21,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
@@ -182,7 +183,8 @@ describe('numbering', function () {
             'actor_id' => $this->person->id,
         ]);
 
-        expect(fn () => $copy($this->project))->toThrow(QueryException::class);
+        // In a transaction of its own: a statement that fails on Postgres ends the whole one it's in.
+        expect(fn () => DB::transaction(fn () => $copy($this->project)))->toThrow(UniqueConstraintViolationException::class);
 
         $copy($other);
 

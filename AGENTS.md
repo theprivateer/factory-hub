@@ -1,5 +1,9 @@
 # Hub
 
+## Tests
+
+The tests run on Postgres, in a database of their own, `factory_hub_testing`, on the server `.env` names. The first run makes it, and every run empties it. A second run started while one is going waits for it. SQLite isn't supported.
+
 ## Before pushing
 
 GitHub Actions' `tests` workflow is switched off for this repository, as it is for Caitlin's: it can't install Flux Pro without the licence, and nothing checks a push once it's made. Before every push, run the whole of what CI would run, and push only when it all passes:
