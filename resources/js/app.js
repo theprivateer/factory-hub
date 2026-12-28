@@ -1,5 +1,6 @@
 /**
- * Copy text without the clipboard API, by selecting it in a hidden field. Gives whether it worked.
+ * Copy text without the clipboard API, by selecting it in a hidden field. Gives whether it worked. With a box open, the
+ * field goes in it, because nothing outside an open box can be selected.
  */
 function copyWithField(text) {
     const field = document.createElement('textarea');
@@ -8,7 +9,7 @@ function copyWithField(text) {
     field.readOnly = true;
     field.setAttribute('aria-hidden', 'true');
     field.style.cssText = 'position: fixed; top: 0; left: 0; opacity: 0;';
-    document.body.append(field);
+    (document.querySelector('dialog:modal') ?? document.body).append(field);
     field.select();
 
     try {
@@ -282,6 +283,107 @@ document.addEventListener('alpine:init', () => {
             elements.find((element) => element && this.$root.contains(element) && element.getClientRects().length > 0)?.focus();
         },
     }));
+
+    // The box in Admin that a program's token is made and shown in, once. The token goes straight from the server's answer
+    // onto the page. It isn't kept in this data, or in a property of Livewire's, which both outlive the box.
+    window.Alpine.data('programToken', (failed) => {
+        let dialog = null;
+        let pane = null;
+        let code = null;
+
+        return {
+            shown: false,
+            running: false,
+            failure: '',
+            stops: [],
+
+            init() {
+                dialog = this.$root.closest('dialog');
+                pane = this.$root.querySelector('[data-token]');
+                code = pane.querySelector('code');
+
+                const listen = (target, name, listener) => {
+                    target.addEventListener(name, listener);
+                    this.stops.push(() => target.removeEventListener(name, listener));
+                };
+
+                listen(dialog, 'close', () => this.empty());
+                listen(window, 'pagehide', () => {
+                    this.empty();
+                    dialog.close();
+                });
+
+                // Livewire copies the page for Back straight after this, before Alpine would have changed it. The box is
+                // only marked, to be closed when the page comes back: Flux unlocks the page's scrolling a moment after a
+                // box closes, so one closed here would be copied with the page still locked.
+                listen(document, 'livewire:navigating', () => {
+                    this.empty();
+                    this.$root.toggleAttribute('data-left', true);
+                });
+
+                // Back and Forward between places on this page copy it too, with only this event first.
+                listen(document, 'livewire:navigate', (event) => {
+                    if (event.detail.history) {
+                        this.empty();
+                    }
+                });
+
+                // Open, it would have nothing to show, and the focus outside it.
+                if (this.$root.hasAttribute('data-left')) {
+                    this.$root.removeAttribute('data-left');
+                    dialog.close();
+                }
+            },
+
+            destroy() {
+                this.empty();
+                this.stops.forEach((stop) => stop());
+            },
+
+            async make() {
+                if (this.running || this.shown) {
+                    return;
+                }
+
+                let token = null;
+
+                this.running = true;
+                this.failure = '';
+
+                try {
+                    token = await this.$wire.createToken();
+                } catch {
+                    this.failure = failed;
+                } finally {
+                    this.running = false;
+                }
+
+                // It was refused, and the reason is by the field.
+                if (typeof token !== 'string') {
+                    return;
+                }
+
+                // A box closed meanwhile, or opened again since, has nowhere to show it.
+                if (code.isConnected && dialog.open) {
+                    code.textContent = token;
+                    pane.hidden = false;
+
+                    // Before the form is hidden, so the focus is never on something that goes.
+                    pane.querySelector('[tabindex="-1"]').focus();
+                    this.shown = true;
+                }
+
+                // List it. This also replaces the answer with the token in it, which Livewire keeps until the next one.
+                this.$wire.$refresh();
+            },
+
+            empty() {
+                code.textContent = '';
+                pane.hidden = true;
+                this.shown = false;
+            },
+        };
+    });
 
     // <x-copy-button>
     window.Alpine.data('copyButton', (messages) => ({

@@ -4,17 +4,22 @@ namespace App\Models;
 
 use App\Contracts\Actor;
 use App\Enums\Role;
+use Carbon\CarbonImmutable;
 use Database\Factories\UserFactory;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Laravel\Passport\Contracts\OAuthenticatable;
 use Laravel\Passport\HasApiTokens;
 
@@ -27,6 +32,7 @@ use Laravel\Passport\HasApiTokens;
  * @property Role $role
  * @property Carbon|null $email_verified_at
  * @property string|null $remember_token
+ * @property CarbonImmutable|null $last_signed_in_at Set only by RecordSignIn
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read Collection<int, LoginToken> $loginTokens
@@ -37,6 +43,20 @@ class User extends Authenticatable implements Actor, OAuthenticatable
 {
     /** @use HasFactory<UserFactory> */
     use HasApiTokens, HasFactory, Notifiable;
+
+    /**
+     * Everything that records its actor, with HasActor.
+     *
+     * @var list<class-string<Model>>
+     */
+    public const array MADE = [
+        Issue::class,
+        IssueStatusChange::class,
+        IssueChange::class,
+        IssueLink::class,
+        Comment::class,
+        DescriptionVersion::class,
+    ];
 
     /**
      * A new person is a member unless they're made an admin.
@@ -56,16 +76,74 @@ class User extends Authenticatable implements Actor, OAuthenticatable
     {
         return [
             'email_verified_at' => 'datetime',
+            'last_signed_in_at' => 'datetime',
             'role' => Role::class,
         ];
     }
 
     /**
-     * Normalise an email address the way it's stored and looked up: trimmed and lower-case.
+     * Normalise an email address the way it's stored and looked up: trimmed, lower-case, and without null bytes, because
+     * Postgres refuses them.
      */
     public static function normaliseEmail(string $email): string
     {
-        return Str::lower(trim($email));
+        return Str::lower(trim(str_replace("\0", '', $email)));
+    }
+
+    /**
+     * Lock a person, along with every admin, for an admin to change or remove them. All are locked in one query and in id
+     * order, so when two admins demote each other at the same moment, the second waits and is then refused. Nobody can
+     * demote or remove themselves, so there's always an admin left.
+     *
+     * Call it inside a transaction, before changing anything.
+     *
+     * @return self|null the person as they are now, or null when they've gone
+     *
+     * @throws AuthorizationException when whoever is doing it isn't an admin any more
+     */
+    public static function lockForAdmin(self $by, self $person): ?self
+    {
+        $locked = self::query()
+            ->where(fn (Builder $query) => $query->where('role', Role::Admin)->orWhere('id', $person->id))
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+
+        if ($locked->firstWhere('id', $by->id)?->role !== Role::Admin) {
+            throw new AuthorizationException;
+        }
+
+        return $locked->firstWhere('id', $person->id);
+    }
+
+    /**
+     * Lock the person an issue is to come from, so that they can't be removed until it's saved.
+     *
+     * Call it inside a transaction.
+     *
+     * @throws ValidationException with `reporter`, when they've gone
+     */
+    public static function lockReporter(self $reporter): self
+    {
+        return self::query()->whereKey($reporter->getKey())->sharedLock()->first()
+            ?? throw ValidationException::withMessages([
+                'reporter' => "{$reporter->name} isn't in Hub any more. Choose another reporter.",
+            ]);
+    }
+
+    /**
+     * Whether the person is the actor of anything: an issue, a change, a link, a comment or a description's version. The
+     * columns have no foreign key, so removing them would leave history with nobody's name on it.
+     */
+    public function hasMadeAnything(): bool
+    {
+        foreach (self::MADE as $model) {
+            if ($model::query()->where(['actor_type' => $this->getMorphClass(), 'actor_id' => $this->id])->exists()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

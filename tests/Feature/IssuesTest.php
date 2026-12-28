@@ -212,12 +212,38 @@ describe('numbering', function () {
         },
     ]);
 
+    test('a reporter who has been removed is refused with a message, and takes no number', function (?string $creationKey) {
+        $gone = User::factory()->create(['name' => 'Rae Reporter']);
+        User::query()->whereKey($gone->id)->delete();
+
+        expect(refusal(fn () => makeIssue($this->project, $gone, arguments: ['actor' => $this->person, 'creationKey' => $creationKey])))
+            ->toBe(['reporter' => ["Rae Reporter isn't in Hub any more. Choose another reporter."]])
+            ->and(Issue::query()->count())->toBe(0)
+            ->and($this->project->fresh()->last_issue_number)->toBe(0);
+    })->with(['without a creation key' => [null], 'with one' => ['0b7c1a52-6f0e-4d3a-9c55-2f1f0a7e4b11']]);
+
+    /**
+     * The tests have one connection, so that a removal waits can't be shown, only that the lock it waits for is asked for.
+     */
+    test('the project is locked, then the parent, then the reporter, before the issue is saved', function (?string $creationKey) {
+        $parent = makeIssue($this->project, $this->person);
+        DB::enableQueryLog();
+        makeIssue($this->project, $this->person, arguments: ['parent' => $parent, 'creationKey' => $creationKey]);
+
+        $steps = collect(DB::getQueryLog())->pluck('query')
+            ->map(fn (string $sql): ?string => preg_match('/^select \* from "(\w+)" .* for (?:update|share)$|^insert into "(issues)"/', $sql, $match) === 1
+                ? ($match[1] ?: 'saved')
+                : null)
+            ->filter()->unique()->values()->all();
+
+        expect($steps)->toBe(['projects', 'issues', 'users', 'saved']);
+    })->with(['without a creation key' => [null], 'with one' => ['0b7c1a52-6f0e-4d3a-9c55-2f1f0a7e4b11']]);
+
     test('an issue that fails after taking its number gives the number back', function () {
         makeIssue($this->project, $this->person);
 
-        $unsaved = User::factory()->make(['id' => 999999]);
-
-        expect(fn () => makeIssue($this->project, $unsaved, arguments: ['actor' => $this->person]))
+        // The database refuses an issue with no actor.
+        expect(fn () => makeIssue($this->project, $this->person, arguments: ['actor' => User::factory()->make()]))
             ->toThrow(QueryException::class);
 
         expect(Issue::query()->count())->toBe(1)

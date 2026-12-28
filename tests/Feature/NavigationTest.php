@@ -38,10 +38,6 @@ function sidebarLinksIn(string $html): array
     ], iterator_to_array($links, false));
 }
 
-dataset('pages', [
-    'admin' => ['/admin', 'Admin'],
-]);
-
 test('a guest is sent to sign in from every page', function (string $path) {
     Project::factory()->create(['key' => 'HUB']);
 
@@ -83,16 +79,13 @@ test('every page needs a sign-in unless it is listed here', function () {
     expect($unprotected->values()->all())->toBe([]);
 });
 
-test('each page opens with its heading and says it is not built yet', function (string $path, string $heading) {
-    Project::factory()->create(['name' => 'Hub', 'key' => 'HUB']);
+test('Admin opens with its heading, its title and its sections', function () {
+    $response = $this->actingAs(User::factory()->admin()->create())->get('/admin')->assertOk();
 
-    $response = $this->actingAs(User::factory()->admin()->create())->get($path);
-
-    $response->assertOk()->assertSee("This page isn't built yet.");
-    $page = HTMLDocument::createFromString($response->getContent(), LIBXML_NOERROR);
-    expect(trim($page->querySelector('h1')->textContent))->toBe($heading)
-        ->and($page->title)->toBe($heading.' - '.config('app.name'));
-})->with('pages');
+    expect(shownTexts($response->getContent(), 'h1'))->toBe(['Admin'])
+        ->and(shownTexts($response->getContent(), 'main h2, [data-flux-main] h2'))->toBe(['People', 'Programs', 'Connections'])
+        ->and(issueDocument($response->getContent())->title)->toBe('Admin - '.config('app.name'));
+});
 
 test('the home page goes to triage', function () {
     $this->actingAs(User::factory()->create())->get('/')->assertRedirect('/triage');

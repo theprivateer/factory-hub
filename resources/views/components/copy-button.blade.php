@@ -1,9 +1,9 @@
-@props(['text', 'label'])
+@props(['text', 'label', 'failed' => __("Couldn't copy. The name is selected, so press Cmd+C or Ctrl+C.")])
 
 {{-- Text with a button that copies it (`copyButton` in app.js). Flux's own copy button shows a tick even where the browser
      has no clipboard, as on http://factory-hub.test. The status is on the page from the start, so that screen readers
-     announce what's put in it. --}}
-<div x-data="copyButton(@js(['copied' => __('Copied.'), 'failed' => __("Couldn't copy. The name is selected, so press Cmd+C or Ctrl+C.")]))" {{ $attributes }}>
+     announce what's put in it. `failed` is what it says when it can't copy, having selected the text. --}}
+<div x-data="copyButton(@js(['copied' => __('Copied.'), 'failed' => $failed]))" {{ $attributes }}>
     <div class="flex items-start gap-2">
         <code x-ref="text" class="min-w-0 flex-1 py-1.5 text-xs wrap-anywhere text-zinc-800 dark:text-zinc-200">{{ $text }}</code>
 

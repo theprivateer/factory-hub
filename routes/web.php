@@ -32,8 +32,7 @@ Route::middleware('auth')->group(function () {
 
     Route::livewire('/search', 'pages::search')->name('search');
 
-    // Pages that aren't built yet. Each one's own issue replaces what's behind its route name.
-    Route::view('/admin', 'not-built', ['heading' => 'Admin'])->middleware('can:admin')->name('admin');
+    Route::view('/admin', 'admin')->middleware('can:admin')->name('admin');
 
     Route::post('/logout', SignOutController::class)->name('logout');
 });
