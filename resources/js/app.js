@@ -288,6 +288,7 @@ document.addEventListener('alpine:init', () => {
     // onto the page. It isn't kept in this data, or in a property of Livewire's, which both outlive the box.
     window.Alpine.data('programToken', (failed) => {
         let dialog = null;
+        let pane = null;
         let code = null;
 
         return {
@@ -298,7 +299,8 @@ document.addEventListener('alpine:init', () => {
 
             init() {
                 dialog = this.$root.closest('dialog');
-                code = this.$root.querySelector('[data-token] code');
+                pane = this.$root.querySelector('[data-token]');
+                code = pane.querySelector('code');
 
                 const listen = (target, name, listener) => {
                     target.addEventListener(name, listener);
@@ -306,10 +308,18 @@ document.addEventListener('alpine:init', () => {
                 };
 
                 listen(dialog, 'close', () => this.empty());
-                listen(window, 'pagehide', () => this.empty());
+                listen(window, 'pagehide', () => {
+                    this.empty();
+                    dialog.close();
+                });
 
-                // Livewire copies the page for Back straight after this, before Alpine would have changed it.
-                listen(document, 'livewire:navigating', () => this.empty());
+                // Livewire copies the page for Back straight after this, before Alpine would have changed it. The box is
+                // only marked, to be closed when the page comes back: Flux unlocks the page's scrolling a moment after a
+                // box closes, so one closed here would be copied with the page still locked.
+                listen(document, 'livewire:navigating', () => {
+                    this.empty();
+                    this.$root.toggleAttribute('data-left', true);
+                });
 
                 // Back and Forward between places on this page copy it too, with only this event first.
                 listen(document, 'livewire:navigate', (event) => {
@@ -317,6 +327,12 @@ document.addEventListener('alpine:init', () => {
                         this.empty();
                     }
                 });
+
+                // Open, it would have nothing to show, and the focus outside it.
+                if (this.$root.hasAttribute('data-left')) {
+                    this.$root.removeAttribute('data-left');
+                    dialog.close();
+                }
             },
 
             destroy() {
@@ -350,8 +366,11 @@ document.addEventListener('alpine:init', () => {
                 // A box closed meanwhile, or opened again since, has nowhere to show it.
                 if (code.isConnected && dialog.open) {
                     code.textContent = token;
+                    pane.hidden = false;
+
+                    // Before the form is hidden, so the focus is never on something that goes.
+                    pane.querySelector('[tabindex="-1"]').focus();
                     this.shown = true;
-                    this.$nextTick(() => this.$root.querySelector('[data-token] [tabindex="-1"]').focus());
                 }
 
                 // List it. This also replaces the answer with the token in it, which Livewire keeps until the next one.
@@ -360,6 +379,7 @@ document.addEventListener('alpine:init', () => {
 
             empty() {
                 code.textContent = '';
+                pane.hidden = true;
                 this.shown = false;
             },
         };

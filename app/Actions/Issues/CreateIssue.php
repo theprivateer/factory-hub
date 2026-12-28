@@ -109,6 +109,14 @@ class CreateIssue
                     }
                 }
 
+                // Every try locks the project, then the parent, then the reporter. Someone changing the parent's reporter
+                // also locks the issue before the person, so none of them can each hold what another waits for.
+                $number = $project->allocateIssueNumber();
+
+                if ($parent !== null) {
+                    Issue::lockTogether([$parent->id]);
+                }
+
                 User::lockReporter($reporter);
 
                 $issue = new Issue([
@@ -120,7 +128,7 @@ class CreateIssue
                 ]);
 
                 $issue->project()->associate($project);
-                $issue->number = $project->allocateIssueNumber();
+                $issue->number = $number;
                 $issue->creation_key = $creationKey;
                 $issue->setActor($actor);
                 $issue->description = $description;

@@ -181,7 +181,8 @@ describe('making a token', function () {
         $page = programsSection()->call('openToken', $this->program->id);
 
         expect(shownTexts($page, '[data-token] code'))->toBe([''])
-            ->and(issueDocument($page)->querySelector('[data-token]')->hasAttribute('wire:ignore'))->toBeTrue();
+            ->and(issueDocument($page)->querySelector('[data-token]')->hasAttribute('wire:ignore'))->toBeTrue()
+            ->and(issueDocument($page)->querySelector('[data-token]')->hasAttribute('hidden'))->toBeTrue();
     });
 
     test('a refusal is shown by the field, with no token', function (string $name, string $message) {
@@ -273,6 +274,19 @@ describe('revoking a token', function () {
 
         expect(Token::query()->count())->toBe(2)
             ->and(Token::query()->where('revoked', true)->count())->toBe(0);
+    });
+
+    test("each button names the program as well as the token, since two programs' tokens can share a name", function () {
+        $other = Program::factory()->create(['name' => 'Backup']);
+        app(CreateProgramToken::class)->handle($this->program, 'Runner');
+        app(CreateProgramToken::class)->handle($other, 'Runner');
+
+        $labels = array_map(
+            fn ($button): string => $button->getAttribute('aria-label'),
+            iterator_to_array(issueDocument(programsSection())->querySelectorAll('[wire\:click^="revokeToken"]'), false),
+        );
+
+        expect($labels)->toBe(["Revoke Backup's token Runner", "Revoke Factory's token Runner"]);
     });
 
     test('a name in the question is escaped', function () {

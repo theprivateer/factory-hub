@@ -225,15 +225,19 @@ describe('numbering', function () {
     /**
      * The tests have one connection, so that a removal waits can't be shown, only that the lock it waits for is asked for.
      */
-    test('the reporter is locked before the issue is saved', function () {
+    test('the project is locked, then the parent, then the reporter, before the issue is saved', function (?string $creationKey) {
+        $parent = makeIssue($this->project, $this->person);
         DB::enableQueryLog();
-        makeIssue($this->project, $this->person);
-        $queries = array_column(DB::getQueryLog(), 'query');
+        makeIssue($this->project, $this->person, arguments: ['parent' => $parent, 'creationKey' => $creationKey]);
 
-        $lock = array_search('select * from "users" where "users"."id" = ? limit 1 for share', $queries, true);
-        expect($lock)->toBeInt()
-            ->and($lock)->toBeLessThan(array_find_key($queries, fn (string $sql): bool => str_starts_with($sql, 'insert into "issues"')));
-    });
+        $steps = collect(DB::getQueryLog())->pluck('query')
+            ->map(fn (string $sql): ?string => preg_match('/^select \* from "(\w+)" .* for (?:update|share)$|^insert into "(issues)"/', $sql, $match) === 1
+                ? ($match[1] ?: 'saved')
+                : null)
+            ->filter()->unique()->values()->all();
+
+        expect($steps)->toBe(['projects', 'issues', 'users', 'saved']);
+    })->with(['without a creation key' => [null], 'with one' => ['0b7c1a52-6f0e-4d3a-9c55-2f1f0a7e4b11']]);
 
     test('an issue that fails after taking its number gives the number back', function () {
         makeIssue($this->project, $this->person);

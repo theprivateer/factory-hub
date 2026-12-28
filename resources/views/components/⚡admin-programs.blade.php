@@ -270,7 +270,8 @@ new class extends Component
                         <flux:table.column>{{ __('Token') }}</flux:table.column>
                         <flux:table.column>{{ __('Last used') }}</flux:table.column>
                         <flux:table.column>{{ __('Runs out') }}</flux:table.column>
-                        <flux:table.column><span class="sr-only">{{ __('Actions') }}</span></flux:table.column>
+                        {{-- Relative, or this text is placed outside the table's own scrolling and widens the page. --}}
+                        <flux:table.column class="relative"><span class="sr-only">{{ __('Actions') }}</span></flux:table.column>
                     </flux:table.columns>
 
                     <flux:table.rows>
@@ -292,7 +293,7 @@ new class extends Component
                                             wire:confirm="{{ __('Revoke :program\'s token :token? Anything using it will stop working at once.', ['program' => $program->name, 'token' => $token->name]) }}"
                                             size="sm"
                                             variant="ghost"
-                                            aria-label="{{ __('Revoke the token :token', ['token' => $token->name]) }}"
+                                            aria-label="{{ __('Revoke :program\'s token :token', ['program' => $program->name, 'token' => $token->name]) }}"
                                         >{{ __('Revoke') }}</flux:button>
                                     </div>
                                 </flux:table.cell>
@@ -332,7 +333,7 @@ new class extends Component
             >
                 <div x-show="! shown">
                     @if ($tokenMade)
-                        {{-- What's left once the token has gone, such as when Back brings the page again. --}}
+                        {{-- Behind the token, and what's left if the box is ever open once it's gone. --}}
                         <div wire:key="token-made" class="space-y-6">
                             <flux:heading size="lg">{{ __('The token has been made') }}</flux:heading>
                             <flux:text>{{ __('It was shown once, and can\'t be shown again. If you don\'t have it, revoke it and make another.') }}</flux:text>
@@ -364,8 +365,9 @@ new class extends Component
                     @endif
                 </div>
 
-                {{-- Left alone by updates, which would take the token away. The server never has it here. --}}
-                <div wire:ignore data-token x-show="shown" x-cloak class="space-y-6">
+                {{-- Left alone by updates, which would take the token away. The server never has it here. It's shown with
+                     `hidden`, because x-show waits a moment, and the focus can't go to what isn't shown yet. --}}
+                <div wire:ignore data-token hidden class="space-y-6">
                     <div class="space-y-2">
                         <flux:heading id="token-heading" size="lg" tabindex="-1">{{ __('Copy the token now') }}</flux:heading>
                         <flux:text>{{ __("It won't be shown again. It lasts a year.") }}</flux:text>
