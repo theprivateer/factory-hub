@@ -157,7 +157,7 @@ new class extends Component
 
         $this->resetValidation();
 
-        $person = $this->personId === null ? null : $this->people->firstWhere('id', $this->personId);
+        $person = $this->listed($this->personId);
 
         if ($this->personId !== null && $person === null) {
             $this->closeForMissing(__("That person isn't in Hub any more."));
