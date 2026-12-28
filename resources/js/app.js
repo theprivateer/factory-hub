@@ -54,6 +54,71 @@ function normaliseText(text) {
     return tidied.slice(start, end);
 }
 
+/**
+ * Asks before Back or Forward leaves text that isn't saved, for whichever editors are open. With none open it does
+ * nothing.
+ *
+ * It has to hear `popstate` before Livewire does. Livewire swaps the page at once, and even when it's told to stay, it
+ * marks the other page as the current one in its cache. Listeners on `window` can run in the order they were added,
+ * whatever `capture` says, so this one is added as this file runs. This file is a module, so it runs once the page is
+ * parsed and before DOMContentLoaded, which is when Livewire starts and adds its own. wire:navigate keeps both.
+ */
+function watchBackAndForward() {
+    const editors = new Set();
+    let place = null; // The address and history state of the page the editors are on.
+
+    window.addEventListener('popstate', (event) => {
+        if (editors.size === 0) {
+            return;
+        }
+
+        const unsaved = [...editors].find((editor) => editor.unsaved());
+
+        // The browser has changed the address by now. This is the same page, such as from a link to a heading on it, so
+        // nothing is left and there's nothing to ask. But Livewire can load the page again here, after a reload for one,
+        // which would lose the text. A link to a heading makes an entry with no state, and Livewire's stays as it was.
+        if (window.location.href.split('#')[0] === place.url.split('#')[0]) {
+            place = { url: window.location.href, state: window.history.state ?? place.state };
+
+            if (unsaved) {
+                event.stopImmediatePropagation();
+            }
+
+            return;
+        }
+
+        // Livewire leaves the page as it is without a snapshotIdx.
+        if (!unsaved || !event.state?.alpine?.snapshotIdx || window.confirm(unsaved.question)) {
+            return;
+        }
+
+        event.stopImmediatePropagation();
+
+        // Without a snapshotIdx, Livewire would ignore this entry when someone comes back to it. One that isn't in its
+        // cache makes it load the page.
+        const state = place.state?.alpine?.snapshotIdx
+            ? place.state
+            : { alpine: { snapshotIdx: `${place.url}-${Math.random()}`, url: place.url } };
+
+        window.history.pushState(state, '', place.url);
+        place = { url: place.url, state };
+        unsaved.focus();
+    });
+
+    return {
+        /** Give the function to call when the editor goes. */
+        open(editor) {
+            place = { url: window.location.href, state: window.history.state };
+            editors.add(editor);
+
+            return () => editors.delete(editor);
+        },
+    };
+}
+
+// wire:navigate runs this file again when a new build has renamed it. The first listener is the one ahead of Livewire's.
+window.backAndForward ??= watchBackAndForward();
+
 document.addEventListener('alpine:init', () => {
     // <x-markdown-editor>. It keeps what's typed from being lost: by closing the box, by leaving the page, or by a save
     // that can't be made.
@@ -92,12 +157,10 @@ document.addEventListener('alpine:init', () => {
         },
 
         guardLeaving() {
-            const listen = (target, name, listener, options) => {
-                target.addEventListener(name, listener, options);
-                this.stops.push(() => target.removeEventListener(name, listener, options));
+            const listen = (target, name, listener) => {
+                target.addEventListener(name, listener);
+                this.stops.push(() => target.removeEventListener(name, listener));
             };
-            const mayLeave = () => !this.unsaved() || window.confirm(messages.leave);
-            let place = { url: window.location.href, state: window.history.state };
 
             listen(window, 'beforeunload', (event) => {
                 if (this.unsaved()) {
@@ -106,37 +169,18 @@ document.addEventListener('alpine:init', () => {
                 }
             });
 
-            // Links. Back and Forward send this too, but only after the listener below has asked.
+            // Links. Back and Forward send this too, but only after watchBackAndForward() has asked.
             listen(document, 'livewire:navigate', (event) => {
-                if (!event.detail.history && !mayLeave()) {
+                if (!event.detail.history && this.unsaved() && !window.confirm(messages.leave)) {
                     event.preventDefault();
                 }
             });
 
-            // Back and Forward: the browser has changed the address by now. Capturing puts this before Livewire's own
-            // listener, which would mark the other page as the current one in its cache even when it's told to stay.
-            listen(window, 'popstate', (event) => {
-                // The same page, such as from a link to a heading on it. Nothing is left, so there's nothing to ask. But
-                // Livewire can load the page again here, after a reload for one, which would lose the text.
-                if (window.location.href.split('#')[0] === place.url.split('#')[0]) {
-                    place = { url: window.location.href, state: window.history.state };
-
-                    if (this.unsaved()) {
-                        event.stopImmediatePropagation();
-                    }
-
-                    return;
-                }
-
-                // Livewire leaves the page as it is without a snapshotIdx.
-                if (!event.state?.alpine?.snapshotIdx || mayLeave()) {
-                    return;
-                }
-
-                event.stopImmediatePropagation();
-                window.history.pushState(place.state, '', place.url);
-                this.focusFirst(this.$refs.box, this.$refs.write);
-            }, { capture: true });
+            this.stops.push(window.backAndForward.open({
+                question: messages.leave,
+                unsaved: () => this.unsaved(),
+                focus: () => this.focusFirst(this.$refs.box, this.$refs.write),
+            }));
         },
 
         watchRequests() {
