@@ -10,7 +10,8 @@ use App\Models\LabelGroup;
 use Database\Seeders\DatabaseSeeder;
 use Database\Seeders\LabelSeeder;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
 
 test('creating a group and labels in and outside it stores their details', function () {
     $group = app(CreateLabelGroup::class)->handle('Type', LabelGroupType::PickOne, '#95A2B3', 'What kind of issue.');
@@ -95,8 +96,12 @@ test('the database refuses names that differ only in case', function () {
     Label::factory()->create(['name' => 'Bug']);
     LabelGroup::factory()->create(['name' => 'Type']);
 
-    expect(fn () => Label::factory()->create(['name' => 'bug']))->toThrow(QueryException::class)
-        ->and(fn () => LabelGroup::factory()->create(['name' => 'TYPE']))->toThrow(QueryException::class);
+    // Each in a transaction of its own: a statement that fails on Postgres ends the whole one it's in, so the second
+    // would be refused whatever its name.
+    expect(fn () => DB::transaction(fn () => Label::factory()->create(['name' => 'bug'])))
+        ->toThrow(UniqueConstraintViolationException::class)
+        ->and(fn () => DB::transaction(fn () => LabelGroup::factory()->create(['name' => 'TYPE'])))
+        ->toThrow(UniqueConstraintViolationException::class);
 });
 
 test('retiring a label keeps it, hides it from active labels, and keeps its name taken', function () {

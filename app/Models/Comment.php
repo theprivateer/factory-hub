@@ -6,6 +6,7 @@ use App\Models\Concerns\HasActor;
 use Carbon\CarbonImmutable;
 use Database\Factories\CommentFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -13,6 +14,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /**
  * A comment on an issue: a Markdown body and whoever wrote it, a person or a program, whose name is
  * `$comment->actor->actorName()`. Written by AddComment only.
+ *
+ * `search` is a column Postgres generates from the body, for SearchIssues. It's never written or shown.
  *
  * @property int $id
  * @property int $issue_id
@@ -23,6 +26,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property-read Issue $issue
  */
 #[Fillable(['body'])]
+#[Hidden(['search'])]
 class Comment extends Model
 {
     /** @use HasFactory<CommentFactory> */

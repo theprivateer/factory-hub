@@ -29,8 +29,8 @@ class FindIssues
             $exact = null;
         }
 
-        // `\` escapes the next character in LIKE on Postgres but not on SQLite, so no escaping of it suits both.
-        // Matching any one character instead does, and can only widen the results.
+        // `\` escapes the next character in LIKE on Postgres, so it's matched as any one character instead, which can
+        // only widen the results.
         $pattern = '%'.str_replace('\\', '_', $search).'%';
 
         $matches = Issue::query()

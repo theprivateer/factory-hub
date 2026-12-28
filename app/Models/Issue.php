@@ -12,6 +12,7 @@ use App\Models\Concerns\HasActor;
 use Carbon\CarbonImmutable;
 use Database\Factories\IssueFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -34,6 +35,8 @@ use Illuminate\Validation\ValidationException;
  *
  * The title, priority, reporter, initiative, labels, links and parent are changed by actions, which keep each change with
  * its actor through recordChange(). One that needs several issues locks them together first, with lockTogether().
+ *
+ * `search` is a column Postgres generates from the title and description, for SearchIssues. It's never written or shown.
  *
  * @property int $id
  * @property int $project_id
@@ -67,6 +70,7 @@ use Illuminate\Validation\ValidationException;
  * @property-read Collection<int, IssueLink> $incomingLinks
  */
 #[Fillable(['title', 'status', 'priority', 'reporter_id', 'initiative_id', 'parent_id'])]
+#[Hidden(['search'])]
 class Issue extends Model
 {
     /** @use HasFactory<IssueFactory> */

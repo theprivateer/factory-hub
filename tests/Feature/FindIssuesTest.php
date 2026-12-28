@@ -31,8 +31,8 @@ test('part of a title matches in any case', function () {
     expect(foundTitles('garden G'))->toBe(['Mend the Garden gate']);
 });
 
-// A backslash is searched for as any one character, since it escapes in Postgres's LIKE and not in SQLite's. So a
-// forward slash matches too, which shows here that the backslash was replaced.
+// A backslash is searched for as any one character, since it escapes in Postgres's LIKE. So a forward slash matches
+// too, which shows here that the backslash was replaced.
 test('a backslash in the search matches any one character', function (string $search, array $titles) {
     Issue::factory()->inProject($this->hub)->create(['title' => 'Rename App\Models in C:\\', 'created_at' => now()->subDay()]);
     Issue::factory()->inProject($this->hub)->create(['title' => 'Rename App/Models']);

@@ -30,8 +30,9 @@ Route::middleware('auth')->group(function () {
     // No more digits than an id can have, since Postgres fails on a bigger number.
     Route::livewire('/initiatives/{initiative}', 'pages::initiative')->where('initiative', '[1-9][0-9]{0,17}')->name('initiatives.show');
 
+    Route::livewire('/search', 'pages::search')->name('search');
+
     // Pages that aren't built yet. Each one's own issue replaces what's behind its route name.
-    Route::view('/search', 'not-built', ['heading' => 'Search'])->name('search');
     Route::view('/admin', 'not-built', ['heading' => 'Admin'])->middleware('can:admin')->name('admin');
 
     Route::post('/logout', SignOutController::class)->name('logout');
