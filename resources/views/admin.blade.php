@@ -4,5 +4,6 @@
         <flux:heading size="xl" level="1">{{ __('Admin') }}</flux:heading>
 
         <livewire:admin-people />
+        <livewire:admin-programs />
     </div>
 </x-layouts::app>

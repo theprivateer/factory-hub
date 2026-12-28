@@ -3,6 +3,8 @@
 namespace App\Actions\Programs;
 
 use App\Models\Program;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
@@ -17,7 +19,8 @@ class CreateProgram
      */
     public function handle(string $name): Program
     {
-        $name = trim($name);
+        // Postgres refuses null bytes.
+        $name = trim(str_replace("\0", '', $name));
 
         $validator = Validator::make(
             ['name' => $name],
@@ -26,12 +29,22 @@ class CreateProgram
 
         $validator->after(function ($validator) use ($name): void {
             if (! $validator->errors()->has('name') && Program::nameIsTaken($name)) {
-                $validator->errors()->add('name', "There's already a program called {$name}.");
+                $validator->errors()->add('name', $this->takenMessage($name));
             }
         });
 
         $validator->validate();
 
-        return Program::query()->create(['name' => $name]);
+        try {
+            return DB::transaction(fn (): Program => Program::query()->create(['name' => $name]));
+        } catch (UniqueConstraintViolationException) {
+            // Another was given the name since it was checked.
+            throw ValidationException::withMessages(['name' => $this->takenMessage($name)]);
+        }
+    }
+
+    private function takenMessage(string $name): string
+    {
+        return "There's already a program called {$name}.";
     }
 }
