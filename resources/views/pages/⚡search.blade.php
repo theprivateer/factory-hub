@@ -195,7 +195,7 @@ new class extends Component
          without the search staying in the browser's history. The filters go with it. --}}
     <form method="get" action="{{ route('search') }}" role="search" class="flex items-center gap-3">
         <div class="min-w-0 max-w-xl flex-1">
-            <flux:input name="q" value="{{ $q }}" maxlength="200" icon="magnifying-glass" aria-label="{{ __('Search issues') }}" autocomplete="off" :autofocus="$q === ''" />
+            <flux:input name="q" value="{{ $q }}" maxlength="{{ SearchIssues::MAX_LENGTH }}" icon="magnifying-glass" aria-label="{{ __('Search issues') }}" autocomplete="off" :autofocus="$q === ''" />
         </div>
 
         <flux:button type="submit">{{ __('Search') }}</flux:button>
