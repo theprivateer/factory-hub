@@ -376,12 +376,13 @@ new class extends Component
 
         $project = $this->project;
         $reporter = $this->people->firstWhere('id', $this->reporterId);
+        $parentGone = $this->parentId !== null && $this->parent === null;
 
-        if ($project === null || $reporter === null || ($this->parentId !== null && $this->parent === null)) {
+        if ($project === null || $reporter === null || $parentGone) {
             $this->refuse(array_filter([
                 'project' => $project === null ? __('Choose a project.') : null,
                 'reporter' => $reporter === null ? __('Choose a reporter.') : null,
-                'parent' => $this->parentId !== null && $this->parent === null ? __("The parent issue doesn't exist.") : null,
+                'parent' => $parentGone ? __("The parent issue doesn't exist.") : null,
             ]));
 
             return;
