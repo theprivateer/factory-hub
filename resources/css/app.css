@@ -30,6 +30,8 @@
     .markdown li input[type='checkbox'] { @apply -ms-5 me-2 align-middle; }
     /* An unsafe link has no address, so it looks like the text it is. */
     .markdown a[href] { @apply underline underline-offset-2; }
+    /* The id of an issue that's finished. Both lines are named, since `line-through` alone takes the underline away. */
+    .markdown a[href].closed-issue { text-decoration-line: underline line-through; }
     .markdown strong { @apply font-semibold text-zinc-900 dark:text-white; }
     .markdown code { @apply rounded bg-zinc-100 px-1 py-0.5 text-sm dark:bg-zinc-700; }
     .markdown pre { @apply overflow-x-auto rounded-lg border border-transparent bg-zinc-100 p-3 text-sm dark:border-zinc-700 dark:bg-zinc-900; }

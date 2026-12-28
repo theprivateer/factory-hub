@@ -113,6 +113,14 @@ describe('the preview', function () {
             ->and(issueDocument($page)->querySelector('.markdown'))->toBeNull();
     });
 
+    test('an issue id in it is a link', function () {
+        $page = descriptionEditor($this->issue)->set('text', 'As in HUB-1.')->call('preview');
+
+        $link = issueDocument($page)->querySelector('.markdown a');
+        expect($link->getAttribute('href'))->toBe(route('issues.show', 'HUB-1'))
+            ->and($link->getAttribute('title'))->toBe('Mend the gate (Triage)');
+    });
+
     test('text too long to format is shown as it was written', function () {
         $page = descriptionEditor($this->issue)->set('text', '**Bold**'.str_repeat('[', RenderMarkdown::MAX_BYTES))->call('preview');
 

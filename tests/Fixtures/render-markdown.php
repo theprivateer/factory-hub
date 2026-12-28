@@ -6,6 +6,7 @@
  * With `--times=N`, it's rendered N times, as a page of texts would be, and the last is given.
  */
 
+use App\Actions\Issues\FindMentionedIssues;
 use App\Actions\Markdown\RenderMarkdown;
 use App\Actions\Markdown\SplitCollapsibleSections;
 use Illuminate\Contracts\Console\Kernel;
@@ -16,7 +17,7 @@ $app = require __DIR__.'/../../bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
 
 $renderMarkdown = in_array('--any-length', $argv, true)
-    ? new RenderMarkdown($app->make(SplitCollapsibleSections::class), PHP_INT_MAX)
+    ? new RenderMarkdown($app->make(SplitCollapsibleSections::class), $app->make(FindMentionedIssues::class), PHP_INT_MAX)
     : $app->make(RenderMarkdown::class);
 
 $markdown = stream_get_contents(STDIN);

@@ -2,7 +2,10 @@
 
 namespace App\Actions\Markdown;
 
+use App\Actions\Issues\FindMentionedIssues;
+use App\Models\Issue;
 use Illuminate\Support\HtmlString;
+use League\CommonMark\Event\DocumentParsedEvent;
 use League\CommonMark\GithubFlavoredMarkdownConverter;
 
 /**
@@ -11,6 +14,8 @@ use League\CommonMark\GithubFlavoredMarkdownConverter;
  * It's GitHub-flavoured, with Linear's collapsible sections (SplitCollapsibleSections) as closed `<details>`. The text
  * is untrusted: raw HTML is shown as text, links that could run something lose their address, and an image from another
  * site becomes a link, because loading it would tell that site the text was read.
+ *
+ * The identifier of an issue that exists, such as `HUB-5`, links to it (LinkIssueIdentifiers).
  *
  * Text longer than MAX_BYTES isn't formatted: it's shown as written, escaped, with a line saying why.
  */
@@ -43,13 +48,20 @@ class RenderMarkdown
      */
     public function __construct(
         private SplitCollapsibleSections $splitCollapsibleSections,
+        private FindMentionedIssues $findMentionedIssues,
         private int $maxBytes = self::MAX_BYTES,
     ) {}
 
     /**
      * `$asWritten` leaves the text unformatted whatever its length, for a page that has formatted as much as it can.
+     *
+     * `$issues` are the ones the text could mention, from FindMentionedIssues, for a page that looks them up once for
+     * all its texts. Left null, they're looked up here. Such a page also limits the links in all of them together, with
+     * one `$linkAllowance`.
+     *
+     * @param  array<string, Issue>|null  $issues
      */
-    public function handle(?string $markdown, bool $asWritten = false): HtmlString
+    public function handle(?string $markdown, bool $asWritten = false, ?array $issues = null, ?LinkAllowance $linkAllowance = null): HtmlString
     {
         $markdown ??= '';
 
@@ -62,7 +74,14 @@ class RenderMarkdown
         }
 
         $pieces = $this->splitCollapsibleSections->handle($markdown);
-        $html = $this->render($pieces, new GithubFlavoredMarkdownConverter(self::OPTIONS));
+        $converter = new GithubFlavoredMarkdownConverter(self::OPTIONS);
+        $issues ??= $this->findMentionedIssues->handle([$markdown]);
+
+        if ($issues !== []) {
+            $converter->getEnvironment()->addEventListener(DocumentParsedEvent::class, new LinkIssueIdentifiers($issues, $linkAllowance));
+        }
+
+        $html = $this->render($pieces, $converter);
 
         // What the parser made refers to itself, so it would stay in memory while the page's next long text is formatted.
         if (strlen($markdown) > self::COLLECT_ABOVE_BYTES) {
