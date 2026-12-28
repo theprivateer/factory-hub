@@ -5,6 +5,7 @@ use App\Models\LoginToken;
 use App\Models\User;
 use App\Notifications\SignInLink;
 use Database\Seeders\DatabaseSeeder;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Schema;
 
@@ -33,6 +34,14 @@ test('people have no password', function () {
     expect(Schema::hasColumn('users', 'password'))->toBeFalse()
         ->and(Schema::hasColumn('users', 'role'))->toBeTrue();
 });
+
+test('no password signs anyone in', function (string $password) {
+    $user = User::factory()->create();
+
+    expect(Auth::attempt(['email' => $user->email, 'password' => $password]))->toBeFalse();
+
+    $this->assertGuest();
+})->with(['', 'password']);
 
 test('a person who has never signed in can ask for a link', function () {
     Notification::fake();

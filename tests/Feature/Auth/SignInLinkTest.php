@@ -6,7 +6,9 @@ use App\Models\User;
 use App\Notifications\SignInLink;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
 
 const SIGN_IN_LINK_ERROR = 'That sign-in link has expired or has already been used. Ask for a new one below.';
 
@@ -20,6 +22,29 @@ function emailedSignInLink(User $user): string
     test()->post('/login', ['email' => $user->email]);
 
     return Notification::sent($user, SignInLink::class)->last()->url;
+}
+
+/**
+ * Sign the person in with an emailed link, and give back what their browser would keep in the remember cookie.
+ */
+function rememberCookie(User $user): string
+{
+    $response = test()->get(emailedSignInLink($user));
+
+    return $response->getCookie(Auth::guard()->getRecallerName())->getValue();
+}
+
+/**
+ * Leave the session behind, as happens after two idle hours, so that only a cookie can sign anyone in.
+ */
+function loseSession(): void
+{
+    Auth::forgetGuards();
+    test()->flushSession();
+    Cookie::flushQueuedCookies();
+
+    expect(session()->has(Auth::guard()->getName()))->toBeFalse();
+    Auth::forgetGuards();
 }
 
 test('a link signs its person in once', function () {
@@ -49,6 +74,87 @@ test('a sign-in is remembered', function () {
 
     $response->assertCookie(Auth::guard()->getRecallerName());
     expect($user->fresh()->remember_token)->not->toBeNull();
+});
+
+test('someone whose session has gone comes back through the remember cookie', function () {
+    $this->travelTo(Carbon::parse('2026-12-18 09:00:00'));
+    $user = User::factory()->create();
+    $cookie = rememberCookie($user);
+    $sessionId = session()->getId();
+    loseSession();
+
+    $this->travelTo(Carbon::parse('2026-12-18 12:00:00'));
+    $this->withCookie(Auth::guard()->getRecallerName(), $cookie)->get('/triage')->assertOk();
+
+    $this->assertAuthenticatedAs($user);
+    expect(session()->getId())->not->toBe($sessionId)
+        ->and($user->fresh()->last_signed_in_at->toDateTimeString())->toBe('2026-12-18 12:00:00');
+
+    // The session holds them now, so another page isn't another sign-in.
+    $this->travelTo(Carbon::parse('2026-12-18 13:00:00'));
+    Auth::forgetGuards();
+    $this->get('/initiatives')->assertOk();
+
+    expect($user->fresh()->last_signed_in_at->toDateTimeString())->toBe('2026-12-18 12:00:00');
+});
+
+test('a remember cookie from before people had an empty password still works', function () {
+    $user = User::factory()->create(['remember_token' => Str::random(60)]);
+    // What Laravel put in the cookie when getAuthPassword() gave null.
+    $cookie = implode('|', [$user->id, $user->remember_token, Auth::guard()->hashPasswordForCookie(null)]);
+
+    $this->withCookie(Auth::guard()->getRecallerName(), $cookie)->get('/triage')->assertOk();
+
+    $this->assertAuthenticatedAs($user);
+});
+
+test('a remember cookie with the wrong token signs nobody in', function () {
+    $user = User::factory()->create();
+    [$id, $token, $hash] = explode('|', rememberCookie($user));
+    loseSession();
+    $wrongToken = strrev($token);
+    expect($wrongToken)->not->toBe($token);
+
+    $this->withCookie(Auth::guard()->getRecallerName(), implode('|', [$id, $wrongToken, $hash]))
+        ->get('/triage')
+        ->assertRedirect('/login');
+
+    $this->assertGuest();
+});
+
+test('a remember cookie for someone who has been removed signs nobody in', function () {
+    $user = User::factory()->create();
+    $cookie = rememberCookie($user);
+    loseSession();
+    $this->withCookie(Auth::guard()->getRecallerName(), $cookie)->get('/triage')->assertOk();
+
+    $user->delete();
+    loseSession();
+
+    $this->get('/triage')->assertRedirect('/login');
+    $this->assertGuest();
+});
+
+test('signing out ends the remember cookie in other browsers', function () {
+    $user = User::factory()->create();
+    $otherBrowser = rememberCookie($user);
+    loseSession();
+
+    $this->actingAs($user)->post('/logout')->assertRedirect('/login');
+    loseSession();
+
+    $this->withCookie(Auth::guard()->getRecallerName(), $otherBrowser)->get('/triage')->assertRedirect('/login');
+    $this->assertGuest();
+});
+
+test('the sign-in page sends a remembered person on to Hub', function () {
+    $user = User::factory()->create();
+    $cookie = rememberCookie($user);
+    loseSession();
+
+    $this->withCookie(Auth::guard()->getRecallerName(), $cookie)->get('/login')->assertRedirect('/');
+
+    $this->assertAuthenticatedAs($user);
 });
 
 test('signing in is recorded, but opening a page is not, and the person is otherwise left as they were', function () {

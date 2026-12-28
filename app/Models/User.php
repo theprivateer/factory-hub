@@ -82,6 +82,15 @@ class User extends Authenticatable implements Actor, OAuthenticatable
     }
 
     /**
+     * People have no password. Laravel ignores a remember cookie unless this is a string, and an empty one matches no
+     * password, so the cookie's token alone decides who comes back.
+     */
+    public function getAuthPassword(): string
+    {
+        return '';
+    }
+
+    /**
      * Normalise an email address the way it's stored and looked up: trimmed, lower-case, and without null bytes, because
      * Postgres refuses them.
      */
