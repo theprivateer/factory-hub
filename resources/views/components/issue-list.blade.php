@@ -1,7 +1,8 @@
 @props(['heading', 'issues', 'remove' => null])
 
-{{-- Issues linked to the one on the page, each with its id, title and status. Each needs its project loaded. `remove`, if
-     given, takes an issue and gives the name of its remove button and the page's call it makes. --}}
+{{-- A list of issues, such as those linked to an issue or in an initiative, each with its id, title and status. Each needs
+     its project loaded. `remove`, if given, takes an issue and gives the name of its remove button and the page's call it
+     makes. --}}
 <section {{ $attributes->class('space-y-2') }}>
     <flux:heading level="2">{{ $heading }}</flux:heading>
 
