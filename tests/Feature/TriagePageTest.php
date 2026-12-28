@@ -297,6 +297,15 @@ test('the duplicate box has no submit button, which would lose the focus when di
         ->not->toContain('type="submit"');
 });
 
+test('the duplicate box starts with the focus in its search', function () {
+    $issue = Issue::factory()->inProject($this->hub)->create();
+
+    $page = Livewire::test('pages::triage')->call('startDuplicate', $issue->id);
+
+    $search = issueDocument($page)->querySelector('dialog[data-modal="duplicate"] input');
+    expect($search->hasAttribute('autofocus'))->toBeTrue();
+});
+
 test('51 issues make two pages, and moving the only one on the second shows the first', function () {
     $last = Issue::factory()->inProject($this->hub)->create(['created_at' => now()->subDay()]);
     Issue::factory()->count(50)->inProject($this->hub)->create();

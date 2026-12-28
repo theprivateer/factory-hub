@@ -5,6 +5,7 @@ namespace App\Actions\Issues;
 use App\Contracts\Actor;
 use App\Enums\IssueStatus;
 use App\Models\Issue;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -13,7 +14,7 @@ use Illuminate\Validation\ValidationException;
  * it's already in changes nothing.
  *
  * It can't move an issue to Duplicate, which needs the issue it's a duplicate of: LinkIssues is the way in. Moving an
- * issue out of Duplicate removes its "duplicate of" link.
+ * issue out of Duplicate removes its "duplicate of" link, which both issues keep as a change.
  */
 class ChangeIssueStatus
 {
@@ -23,7 +24,9 @@ class ChangeIssueStatus
     public function handle(Actor $actor, Issue $issue, IssueStatus $status): Issue
     {
         DB::transaction(function () use ($actor, $issue, $status): void {
-            $locked = Issue::query()->whereKey($issue->getKey())->lockForUpdate()->firstOrFail();
+            // The original is touched when this moves the issue out of Duplicate, so the two are locked together.
+            $locked = Issue::lockTogether([$issue->id, Issue::originalIdOf($issue->id)])->get($issue->id)
+                ?? throw (new ModelNotFoundException)->setModel(Issue::class, [$issue->id]);
 
             if ($locked->status === $status) {
                 return;
@@ -34,7 +37,7 @@ class ChangeIssueStatus
             }
 
             if ($locked->status === IssueStatus::Duplicate) {
-                $locked->removeOriginalLink();
+                $locked->removeOriginalLink($actor);
             }
 
             $locked->recordStatus($status, $actor);

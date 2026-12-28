@@ -12,7 +12,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /**
  * A link from one issue to another, with whoever added it (a person or a program). One row shows on both issues:
  * `issue_id` blocks, or is a duplicate of, `related_issue_id`. A related link has no direction, so it's kept with the
- * lower issue id first. Written by LinkIssues, UnlinkIssues and ChangeIssueStatus only, which hold the rules.
+ * lower issue id first. Written by LinkIssues, UnlinkIssues and ChangeIssueStatus only, which hold the rules and keep
+ * each link added or removed as a change on both issues.
  *
  * @property int $id
  * @property int $issue_id

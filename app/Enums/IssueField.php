@@ -4,7 +4,7 @@ namespace App\Enums;
 
 /**
  * The parts of an issue whose changes are kept as IssueChange rows. Its status and description have histories of their
- * own (IssueStatusChange and DescriptionVersion).
+ * own (IssueStatusChange and DescriptionVersion). A link is kept on both issues, a parent on the sub-issue only.
  */
 enum IssueField: string
 {
@@ -13,6 +13,8 @@ enum IssueField: string
     case Reporter = 'reporter';
     case Initiative = 'initiative';
     case Label = 'label';
+    case Link = 'link';
+    case Parent = 'parent';
 
     /**
      * The name people see.
@@ -25,6 +27,8 @@ enum IssueField: string
             self::Reporter => 'Reporter',
             self::Initiative => 'Initiative',
             self::Label => 'Label',
+            self::Link => 'Link',
+            self::Parent => 'Parent',
         };
     }
 }

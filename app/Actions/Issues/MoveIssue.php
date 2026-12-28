@@ -37,13 +37,8 @@ class MoveIssue
         }
 
         DB::transaction(function () use ($actor, $issue, $from, $to, $original): void {
-            // Both rows at once, in LinkIssues' order, so two opposite duplicates can't deadlock.
-            $locked = Issue::query()
-                ->whereKey(array_filter([$issue->id, $original?->id]))
-                ->orderBy('id')
-                ->lockForUpdate()
-                ->get()
-                ->keyBy('id');
+            // Every row the action it calls will need, so two opposite duplicates can't deadlock.
+            $locked = Issue::lockTogether([$issue->id, $original?->id, Issue::originalIdOf($issue->id)]);
 
             $current = $locked->get($issue->id) ?? throw (new ModelNotFoundException)->setModel(Issue::class, [$issue->id]);
 

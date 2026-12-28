@@ -282,7 +282,7 @@ new class extends Component
     <flux:modal name="duplicate" class="w-full max-w-lg">
         <form wire:submit="markDuplicate" class="space-y-6">
             @if ($this->duplicate)
-                <x-duplicate-fields :issue="$this->duplicate" :matches="$this->matches" :search="$search" />
+                <x-duplicate-fields :issue="$this->duplicate" :matches="$this->matches" :search="$search" autofocus />
             @endif
         </form>
     </flux:modal>

@@ -31,8 +31,8 @@ use Illuminate\Support\Str;
  * The description is changed only by ChangeIssueDescription (PatchIssueDescription uses it), which keeps every version
  * through recordDescription(). It isn't fillable, and setting it and saving would skip the history, so don't.
  *
- * The title, priority, reporter, initiative and labels are changed by an action each, which keeps the change with its
- * actor through recordChange().
+ * The title, priority, reporter, initiative, labels, links and parent are changed by actions, which keep each change with
+ * its actor through recordChange(). One that needs several issues locks them together first, with lockTogether().
  *
  * @property int $id
  * @property int $project_id
@@ -250,6 +250,53 @@ class Issue extends Model
     }
 
     /**
+     * Keep a link added or removed as a change on both issues, each naming it from its own end. The type is from this
+     * issue's end. Touch both issues first, since recordChange() takes its time from `updated_at`.
+     *
+     * Call it inside a transaction, with both issue rows locked.
+     */
+    public function recordLinkChange(IssueLinkType $type, Issue $other, bool $added, Actor $actor): void
+    {
+        foreach ([[$this, $type, $other], [$other, $type->inverse(), $this]] as [$issue, $kind, $linked]) {
+            $link = $kind->label().' '.$linked->identifier();
+
+            $issue->recordChange(IssueField::Link, $added ? null : $link, $added ? $link : null, $actor);
+        }
+    }
+
+    /**
+     * Lock several issues for a change, in one query and in id order, so two changes to the same issues can't deadlock.
+     * An id with no issue, or null, is left out.
+     *
+     * Call it inside a transaction, before changing anything.
+     *
+     * @param  array<int, int|null>  $ids
+     * @return Collection<int, Issue> by id, with their projects
+     */
+    public static function lockTogether(array $ids): Collection
+    {
+        return self::query()
+            ->whereKey(array_values(array_unique(array_filter($ids))))
+            ->with('project')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get()
+            ->keyBy(fn (self $issue): int => $issue->id);
+    }
+
+    /**
+     * The id of the issue another is a duplicate of, or null. It's to lock that issue along with the rest, so read the
+     * link again once they're locked.
+     */
+    public static function originalIdOf(int $issueId): ?int
+    {
+        return IssueLink::query()
+            ->where(['issue_id' => $issueId, 'type' => IssueLinkType::DuplicateOf])
+            ->first()
+            ?->related_issue_id;
+    }
+
+    /**
      * The current version number of the description: the highest there is, or 0 with none. It queries each time, so
      * it's right under the lock. It's for code holding the lock, not for editors: they take the number with the text
      * from `latestDescriptionVersion`.
@@ -396,10 +443,10 @@ class Issue extends Model
     }
 
     /**
-     * Remove the link to the issue this one is a duplicate of, if it has one, touching that issue. The status is left
-     * to the caller, which holds this issue's lock.
+     * Remove the link to the issue this one is a duplicate of, if it has one, touching both and keeping the change on
+     * both with its actor. The status is left to the caller, which holds the locks of this issue and its original.
      */
-    public function removeOriginalLink(): void
+    public function removeOriginalLink(Actor $actor): void
     {
         $link = $this->outgoingLinks()->where('type', IssueLinkType::DuplicateOf)->first();
 
@@ -407,8 +454,12 @@ class Issue extends Model
             return;
         }
 
+        $original = $link->relatedIssue;
+
         $link->delete();
-        $link->relatedIssue->touch();
+        $this->touch();
+        $original->touch();
+        $this->recordLinkChange(IssueLinkType::DuplicateOf, $original, added: false, actor: $actor);
     }
 
     /**

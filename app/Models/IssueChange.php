@@ -11,8 +11,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * One change to a field of an issue, with whoever made it (a person or a program). The values are as people read them,
- * not ids, so they keep the names of the time. An initiative can be null on either side; a label added has no old value,
- * and one removed has no new value. Written by Issue::recordChange() only.
+ * not ids, so they keep the names of the time. An initiative or a parent can be null on either side; a label or link added
+ * has no old value, and one removed has no new value. A parent is an identifier (`HUB-5`), and a link its kind from this
+ * issue's end and the other's identifier (`Blocks HUB-5`). Written by Issue::recordChange() only.
  *
  * @property int $id
  * @property int $issue_id

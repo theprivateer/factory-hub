@@ -13,13 +13,14 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * Links two issues, in any projects and statuses, keeping the link with whoever added it (a person or a program). The
- * type is named from the first issue's end. Both issues are touched, because the link shows on both.
+ * type is named from the first issue's end. Both issues are touched and keep the change, because the link shows on both.
  *
  * Adding a link that's already there changes nothing. An issue can't be linked to itself, and blocks and duplicate
  * links can't go round in a loop, at any length.
  *
  * An issue is in Duplicate exactly when it has a "duplicate of" link, so this is the way into that status: linking
- * moves the duplicate there. An issue has one original, so linking it to another replaces the first.
+ * moves the duplicate there. An issue has one original, so linking it to another replaces the first, which keeps the
+ * removal as a change too.
  */
 class LinkIssues
 {
@@ -37,7 +38,12 @@ class LinkIssues
         [$fromId, $toId, $type] = $type->asStored($issue->id, $other->id);
 
         $link = DB::transaction(function () use ($actor, $type, $fromId, $toId): IssueLink {
-            $locked = Issue::query()->whereKey([$fromId, $toId])->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            // An original this would replace is touched too, so it's locked with the others.
+            $locked = Issue::lockTogether([
+                $fromId,
+                $toId,
+                $type === IssueLinkType::DuplicateOf ? Issue::originalIdOf($fromId) : null,
+            ]);
             $from = $locked->get($fromId) ?? throw (new ModelNotFoundException)->setModel(Issue::class, [$fromId]);
             $to = $locked->get($toId) ?? throw (new ModelNotFoundException)->setModel(Issue::class, [$toId]);
 
@@ -54,19 +60,21 @@ class LinkIssues
             }
 
             if ($type === IssueLinkType::DuplicateOf) {
-                $from->removeOriginalLink();
+                $from->removeOriginalLink($actor);
             }
 
             $link = new IssueLink(['issue_id' => $from->id, 'related_issue_id' => $to->id, 'type' => $type]);
             $link->setActor($actor);
             $link->save();
 
+            $from->touch();
+            $to->touch();
+            $from->recordLinkChange($type, $to, added: true, actor: $actor);
+
+            // After the link's change, so the move is never the older of the two in the list of changes.
             if ($type === IssueLinkType::DuplicateOf && $from->status !== IssueStatus::Duplicate) {
                 $from->recordStatus(IssueStatus::Duplicate, $actor);
             }
-
-            $from->touch();
-            $to->touch();
 
             return $link;
         }, attempts: 3);
