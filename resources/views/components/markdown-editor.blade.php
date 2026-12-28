@@ -47,10 +47,10 @@
         </div>
     </div>
 
-    {{-- On the page from the start, so that screen readers announce what's put in it. Where the page scrolls to it, it's shown
-         by having text, since x-show waits for the browser's next frame and the page would scroll to an empty space. --}}
-    <div role="alert" x-ref="failure" @class(['scroll-my-4' => ! $closable])>
-        <p @if ($closable) x-show="failure !== ''" x-cloak @endif x-text="failure" @class(['rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100', 'empty:hidden' => ! $closable])></p>
+    {{-- On the page from the start, so that screen readers announce what's put in it. It's shown by having text, since the page
+         scrolls to it: x-show waits for the browser's next frame, and the page would scroll to an empty space. --}}
+    <div role="alert" x-ref="failure" class="scroll-my-4">
+        <p x-text="failure" class="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900 empty:hidden dark:border-red-800 dark:bg-red-950 dark:text-red-100"></p>
     </div>
 
     {{-- Hidden, not removed, so that the text and the place in it are kept. --}}

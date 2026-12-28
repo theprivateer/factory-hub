@@ -224,7 +224,8 @@ test('a row shows its seven fields, escaped, and links to the issue', function (
         ['HUB-1', '<script>alert(1)</script>', 'In Review', 'High', '<b>Zed</b> Alpha', '<em>Plan</em>', '<i>Rae</i> Reporter'],
         ['HUB-2', 'Bare', 'Triage', 'No priority', '', '', 'Bo'],
     ])
-        ->and($page->querySelector('[data-flux-row] a')->getAttribute('href'))->toBe(route('issues.show', 'HUB-1'))
+        ->and(array_map(fn (Element $link): string => $link->getAttribute('href'), iterator_to_array($page->querySelectorAll('[data-flux-row] a'), false)))
+        ->toBe([route('issues.show', 'HUB-1'), route('initiatives.show', $initiative), route('issues.show', 'HUB-2')])
         ->and($html)->toContain('background-color: #123ABC')
         ->not->toContain('<script>alert(1)</script>')
         ->not->toContain('<em>Plan</em>')
@@ -235,6 +236,11 @@ test('a row shows its seven fields, escaped, and links to the issue', function (
 test('New issue starts one in this project', function () {
     expect(issueDocument($this->get('/projects/HUB')->getContent())->querySelector('main a[href*="/issues/new"], [data-flux-main] a[href*="/issues/new"]')->getAttribute('href'))
         ->toBe(route('issues.create', ['project' => 'HUB']));
+});
+
+test("Initiatives goes to this project's", function () {
+    expect(issueDocument($this->get('/projects/HUB')->getContent())->querySelector('[data-flux-main] a[href*="/initiatives"]')->getAttribute('href'))
+        ->toBe(route('initiatives', ['project' => 'HUB']));
 });
 
 test('an empty list says whether statuses are chosen, and keeps the filter', function () {

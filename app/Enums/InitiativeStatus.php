@@ -26,4 +26,15 @@ enum InitiativeStatus: string
             self::Canceled => 'Canceled',
         };
     }
+
+    /**
+     * Whether work on the initiative is over, so the list leaves it out unless it's asked for.
+     */
+    public function isClosed(): bool
+    {
+        return match ($this) {
+            self::Completed, self::Canceled => true,
+            self::Backlog, self::Planned, self::InProgress => false,
+        };
+    }
 }

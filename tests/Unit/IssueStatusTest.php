@@ -24,6 +24,10 @@ test('only Done, Canceled and Duplicate are closed', function (IssueStatus $stat
     expect($status->isClosed())->toBe(in_array($status, [IssueStatus::Done, IssueStatus::Canceled, IssueStatus::Duplicate], true));
 })->with(IssueStatus::cases());
 
+test("every status but Canceled and Duplicate counts towards an initiative's progress", function (IssueStatus $status) {
+    expect($status->countsTowardsProgress())->toBe(! in_array($status, [IssueStatus::Canceled, IssueStatus::Duplicate], true));
+})->with(IssueStatus::cases());
+
 test('the table covers every status, in order', function () use ($statuses) {
     expect(array_column($statuses, 1))->toBe(IssueStatus::cases());
 });

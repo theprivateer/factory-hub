@@ -243,6 +243,16 @@ describe('an out-of-date edit', function () {
     ]);
 });
 
+// x-show would show it only after the page has scrolled to it, which leaves it off the screen.
+test('the message for a failure is shown by having text', function () {
+    $message = issueDocument(descriptionEditor($this->issue))->querySelector('[x-ref="failure"][role="alert"] > p[x-text="failure"]');
+
+    expect($message->hasAttribute('x-show'))->toBeFalse()
+        ->and($message->hasAttribute('x-cloak'))->toBeFalse()
+        ->and($message->classList->contains('empty:hidden'))->toBeTrue()
+        ->and($message->childNodes->length)->toBe(0);
+});
+
 /**
  * What the browser goes by when Back brings the editor again, with the text the server last had.
  */

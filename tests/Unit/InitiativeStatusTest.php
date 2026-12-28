@@ -15,6 +15,10 @@ test('each initiative status has its value and label', function (string $value, 
         ->and($status->label())->toBe($label);
 })->with($statuses);
 
+test('only Completed and Canceled are closed', function (InitiativeStatus $status) {
+    expect($status->isClosed())->toBe(in_array($status, [InitiativeStatus::Completed, InitiativeStatus::Canceled], true));
+})->with(InitiativeStatus::cases());
+
 test('the table covers every initiative status, in order', function () use ($statuses) {
     expect(array_column($statuses, 1))->toBe(InitiativeStatus::cases());
 });

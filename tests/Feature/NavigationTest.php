@@ -39,7 +39,6 @@ function sidebarLinksIn(string $html): array
 }
 
 dataset('pages', [
-    'initiatives' => ['/initiatives', 'Initiatives'],
     'search' => ['/search', 'Search'],
     'admin' => ['/admin', 'Admin'],
 ]);
@@ -54,6 +53,8 @@ test('a guest is sent to sign in from every page', function (string $path) {
     '/projects/HUB',
     '/projects/HUB/triage',
     '/initiatives',
+    '/initiatives/new',
+    '/initiatives/1',
     '/search',
     '/admin',
     '/issues/HUB-1',
