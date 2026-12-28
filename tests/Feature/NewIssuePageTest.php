@@ -11,6 +11,7 @@ use App\Models\Label;
 use App\Models\LabelGroup;
 use App\Models\Project;
 use App\Models\User;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
@@ -280,6 +281,22 @@ describe('refusals', function () {
             $page->call('setInitiative', $garden->id);
             $garden->forceFill(['project_id' => $test->shed->id])->save();
         }, ['initiative'], 'Garden is in another project.', 'issue-initiative'],
+        'a reporter removed meanwhile' => [function (Testable $page) {
+            $rae = User::factory()->create(['name' => 'Rae Reporter']);
+            $page->call('setReporter', $rae->id);
+            $rae->delete();
+        }, ['reporter'], 'Choose a reporter.', 'issue-reporter'],
+        'a reporter removed as it is saved' => [function (Testable $page) {
+            $rae = User::factory()->create(['name' => 'Rae Reporter']);
+            $page->call('setReporter', $rae->id);
+            $removed = false;
+            DB::listen(function (QueryExecuted $query) use ($rae, &$removed): void {
+                if (! $removed && str_contains($query->sql, 'from "users" order by "name"')) {
+                    $removed = true;
+                    $rae->delete();
+                }
+            });
+        }, ['reporter'], "Rae Reporter isn't in Hub any more. Choose another reporter.", 'issue-reporter'],
         'two at once' => [function (Testable $page) {
             $label = Label::factory()->create(['name' => 'Old']);
             $page->call('addLabel', $label->id)->set('title', '');

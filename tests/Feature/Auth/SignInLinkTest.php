@@ -1,8 +1,10 @@
 <?php
 
+use App\Actions\SignIn\RecordSignIn;
 use App\Models\LoginToken;
 use App\Models\User;
 use App\Notifications\SignInLink;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Notification;
 
@@ -47,6 +49,57 @@ test('a sign-in is remembered', function () {
 
     $response->assertCookie(Auth::guard()->getRecallerName());
     expect($user->fresh()->remember_token)->not->toBeNull();
+});
+
+test('signing in is recorded, but opening a page is not, and the person is otherwise left as they were', function () {
+    $this->travelTo(Carbon::parse('2026-12-18 09:00:00'));
+    $user = User::factory()->create();
+    $someoneElse = User::factory()->create();
+    $url = emailedSignInLink($user);
+    expect($user->fresh()->last_signed_in_at)->toBeNull();
+
+    $this->travelTo(Carbon::parse('2026-12-18 09:05:00'));
+    $this->get($url)->assertRedirect('/');
+    // Remembering the sign-in saves the person first, so that's when they were last changed.
+    $changedAt = $user->fresh()->updated_at;
+
+    $this->travelTo(Carbon::parse('2026-12-18 10:00:00'));
+    Auth::forgetGuards();
+    $this->get('/triage')->assertOk();
+
+    expect($user->fresh()->last_signed_in_at->toDateTimeString())->toBe('2026-12-18 09:05:00')
+        ->and($user->fresh()->updated_at->equalTo($changedAt))->toBeTrue()
+        ->and($someoneElse->fresh()->last_signed_in_at)->toBeNull();
+});
+
+test('recording a sign-in leaves when the person was last changed', function () {
+    $this->travelTo(Carbon::parse('2026-12-18 09:00:00'));
+    $user = User::factory()->create();
+
+    $this->travelTo(Carbon::parse('2026-12-18 10:00:00'));
+    app(RecordSignIn::class)->handle($user);
+
+    expect($user->fresh())
+        ->last_signed_in_at->toDateTimeString()->toBe('2026-12-18 10:00:00')
+        ->updated_at->toDateTimeString()->toBe('2026-12-18 09:00:00');
+});
+
+test('people who had signed in before it was recorded get the last link they used', function () {
+    $migration = require database_path('migrations/2026_12_29_000000_add_last_signed_in_at_to_users_table.php');
+    $migration->down();
+    [$often, $asked, $never] = User::factory()->count(3)->create();
+    $use = fn (User $user, string $token, ?string $usedAt) => $user->loginTokens()
+        ->create(['token' => $token, 'expires_at' => now()])->forceFill(['used_at' => $usedAt])->save();
+    $use($often, 'second', '2026-12-20 08:00:00');
+    $use($often, 'first', '2026-12-18 08:00:00');
+    $use($often, 'unused', null);
+    $use($asked, 'asked', null);
+
+    $migration->up();
+
+    expect($often->fresh()->last_signed_in_at->toDateTimeString())->toBe('2026-12-20 08:00:00')
+        ->and($asked->fresh()->last_signed_in_at)->toBeNull()
+        ->and($never->fresh()->last_signed_in_at)->toBeNull();
 });
 
 test('a link still works after 14 minutes', function () {

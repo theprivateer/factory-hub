@@ -25,7 +25,7 @@ use LogicException;
  *
  * It checks everything first, then numbers, saves and labels the issue in one transaction, holding the project row's
  * lock until the issue is saved, so two issues made at the same moment never share a number and a refused issue
- * takes none.
+ * takes none. The reporter is locked too, so they can't be removed meanwhile, and one who has been is refused.
  *
  * A new issue can't start in Duplicate, since it has no original yet: make it, then link it with LinkIssues.
  *
@@ -108,6 +108,8 @@ class CreateIssue
                         return $made;
                     }
                 }
+
+                User::lockReporter($reporter);
 
                 $issue = new Issue([
                     'title' => $title,

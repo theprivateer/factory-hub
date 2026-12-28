@@ -2,17 +2,20 @@
 
 namespace App\Providers;
 
+use App\Actions\SignIn\RecordSignIn;
 use App\Enums\Role;
 use App\Models\Program;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterval;
+use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
@@ -38,6 +41,19 @@ class AppServiceProvider extends ServiceProvider
         $this->configureMorphMap();
         $this->configurePassport();
         $this->configureGates();
+        $this->recordSignIns();
+    }
+
+    /**
+     * Keep when each person last signed in on the website. Tokens have their own record, RecordTokenUse.
+     */
+    protected function recordSignIns(): void
+    {
+        Event::listen(function (Login $event): void {
+            if ($event->guard === 'web' && $event->user instanceof User) {
+                app(RecordSignIn::class)->handle($event->user);
+            }
+        });
     }
 
     /**

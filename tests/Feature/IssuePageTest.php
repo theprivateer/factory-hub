@@ -255,6 +255,31 @@ describe('fields', function () {
         expect($this->issue->fresh()->initiative_id)->toBeNull();
     });
 
+    test('a reporter who has been removed is refused with a message, and leaves the menu', function (bool $asItIsSaved, string $message) {
+        $rae = User::factory()->create(['name' => 'Rae Reporter']);
+        $page = issuePage()->assertSee('Rae Reporter');
+        $removed = false;
+
+        if ($asItIsSaved) {
+            DB::listen(function (QueryExecuted $query) use ($rae, &$removed): void {
+                if (! $removed && str_contains($query->sql, 'from "users" order by "name"')) {
+                    $removed = true;
+                    $rae->delete();
+                }
+            });
+        } else {
+            $rae->delete();
+        }
+
+        expectToast($page->call('setReporter', $rae->id), $message);
+        expect($this->issue->fresh()->reporter_id)->toBe($this->person->id)
+            ->and(IssueChange::query()->count())->toBe(0)
+            ->and(shownTexts($page, "[wire\\:click='setReporter({$rae->id})']"))->toBe([]);
+    })->with([
+        'before the choice' => [false, "That person isn't in Hub any more. Choose another reporter."],
+        'as it is saved' => [true, "Rae Reporter isn't in Hub any more. Choose another reporter."],
+    ]);
+
     test('the current choice again changes nothing and gives no toast', function () {
         issuePage()
             ->call('setPriority', 0)

@@ -547,13 +547,28 @@ new class extends Component
     {
         $reporter = $this->people->first(fn (User $person): bool => $person->id === $userId);
 
-        if ($reporter === null || $reporter->id === $this->issue->reporter_id) {
+        if ($reporter === null) {
+            // The menu was drawn before they were removed.
+            if (is_int($userId)) {
+                Flux::toast(variant: 'warning', text: __("That person isn't in Hub any more. Choose another reporter."));
+            }
+
             return;
         }
 
-        app(ChangeIssueReporter::class)->handle($this->actor(), $this->issue, $reporter);
+        if ($reporter->id === $this->issue->reporter_id) {
+            return;
+        }
 
-        Flux::toast(variant: 'success', text: __('Reporter changed to :person.', ['person' => $reporter->name]));
+        try {
+            app(ChangeIssueReporter::class)->handle($this->actor(), $this->issue, $reporter);
+
+            Flux::toast(variant: 'success', text: __('Reporter changed to :person.', ['person' => $reporter->name]));
+        } catch (ValidationException $e) {
+            Flux::toast(variant: 'warning', text: $e->errors()['reporter'][0]);
+        }
+
+        unset($this->people);
     }
 
     public function setInitiative(mixed $initiativeId = null): void
