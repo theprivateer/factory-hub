@@ -77,14 +77,19 @@ test('a sign-in is remembered', function () {
 });
 
 test('someone whose session has gone comes back through the remember cookie', function () {
+    config(['session.lifetime' => 120]);
     $this->travelTo(Carbon::parse('2026-12-18 09:00:00'));
     $user = User::factory()->create();
     $cookie = rememberCookie($user);
     $sessionId = session()->getId();
     loseSession();
 
+    // The browser still sends its session cookie, but three hours on that session has expired.
     $this->travelTo(Carbon::parse('2026-12-18 12:00:00'));
-    $this->withCookie(Auth::guard()->getRecallerName(), $cookie)->get('/triage')->assertOk();
+    $this->withCookie(session()->getName(), $sessionId)
+        ->withCookie(Auth::guard()->getRecallerName(), $cookie)
+        ->get('/triage')
+        ->assertOk();
 
     $this->assertAuthenticatedAs($user);
     expect(session()->getId())->not->toBe($sessionId)
@@ -93,7 +98,7 @@ test('someone whose session has gone comes back through the remember cookie', fu
     // The session holds them now, so another page isn't another sign-in.
     $this->travelTo(Carbon::parse('2026-12-18 13:00:00'));
     Auth::forgetGuards();
-    $this->get('/initiatives')->assertOk();
+    $this->withCookie(session()->getName(), session()->getId())->get('/initiatives')->assertOk();
 
     expect($user->fresh()->last_signed_in_at->toDateTimeString())->toBe('2026-12-18 12:00:00');
 });
