@@ -138,6 +138,14 @@ test("an edit that doesn't change the text keeps nothing", function (?string $or
     'still no description, as spaces' => [null, '   '],
 ]);
 
+test('null bytes are removed on creating and changing, since Postgres refuses them', function () {
+    $issue = ($this->create)("\0One.\0 Two.");
+    ($this->rewrite)($issue, 1, "One. Two.\0");
+    ($this->rewrite)($issue, 1, "One.\0 Three. \0");
+
+    expect(($this->history)($issue))->toBe([[1, 'One. Two.', 'Test Person'], [2, 'One. Three.', 'Test Person']]);
+});
+
 test('a change only to spaces inside the text is kept', function () {
     $issue = ($this->create)("One.\nTwo.");
 

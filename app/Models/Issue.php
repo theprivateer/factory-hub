@@ -142,11 +142,12 @@ class Issue extends Model
 
     /**
      * A description as it's stored and compared: `\n` line endings, the ends trimmed, and null when blank. Spaces
-     * inside the text are left, since two at the end of a line are a line break in Markdown.
+     * inside the text are left, since two at the end of a line are a line break in Markdown. Null bytes go, because
+     * Postgres refuses them. The editor's script (`markdownEditor` in app.js) follows the same rule.
      */
     public static function normaliseDescription(?string $description): ?string
     {
-        $description = trim(self::normaliseLineEndings($description ?? ''));
+        $description = trim(str_replace("\0", '', self::normaliseLineEndings($description ?? '')));
 
         return $description === '' ? null : $description;
     }
@@ -352,6 +353,14 @@ class Issue extends Model
     public function latestDescriptionVersion(): HasOne
     {
         return $this->hasOne(DescriptionVersion::class)->latestOfMany('version');
+    }
+
+    /**
+     * The description's text as it was at a version. Null when that version had none, or there's no such version.
+     */
+    public function descriptionAt(int $version): ?string
+    {
+        return $this->descriptionVersions()->where('version', $version)->first()?->body;
     }
 
     /**

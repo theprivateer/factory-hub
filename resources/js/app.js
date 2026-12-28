@@ -33,7 +33,244 @@ async function copyText(text) {
     }
 }
 
+/**
+ * Text as Issue::normaliseDescription() compares it: `\n` line endings, no null bytes, and the ends trimmed of what
+ * PHP's trim() takes off. JavaScript's own trim() takes off more.
+ */
+function normaliseText(text) {
+    const tidied = String(text ?? '').replace(/\r\n?/g, '\n').replaceAll('\0', '');
+    const isSpace = (at) => ' \t\n\v'.includes(tidied[at]);
+    let start = 0;
+    let end = tidied.length;
+
+    while (start < end && isSpace(start)) {
+        start++;
+    }
+
+    while (end > start && isSpace(end - 1)) {
+        end--;
+    }
+
+    return tidied.slice(start, end);
+}
+
+/**
+ * Asks before Back or Forward leaves text that isn't saved, for whichever editors are open. With none open it does
+ * nothing.
+ *
+ * It has to hear `popstate` before Livewire does. Livewire swaps the page at once, and even when it's told to stay, it
+ * marks the other page as the current one in its cache. Listeners on `window` can run in the order they were added,
+ * whatever `capture` says, so this one is added as this file runs. This file is a module, so it runs once the page is
+ * parsed and before DOMContentLoaded, which is when Livewire starts and adds its own. wire:navigate keeps both.
+ */
+function watchBackAndForward() {
+    const editors = new Set();
+    let place = null; // The address and history state of the page the editors are on.
+
+    window.addEventListener('popstate', (event) => {
+        if (editors.size === 0) {
+            return;
+        }
+
+        const unsaved = [...editors].find((editor) => editor.unsaved());
+
+        // The browser has changed the address by now. This is the same page, such as from a link to a heading on it, so
+        // nothing is left and there's nothing to ask. But Livewire can load the page again here, after a reload for one,
+        // which would lose the text. A link to a heading makes an entry with no state, and Livewire's stays as it was.
+        if (window.location.href.split('#')[0] === place.url.split('#')[0]) {
+            place = { url: window.location.href, state: window.history.state ?? place.state };
+
+            if (unsaved) {
+                event.stopImmediatePropagation();
+            }
+
+            return;
+        }
+
+        // Livewire leaves the page as it is without a snapshotIdx.
+        if (!unsaved || !event.state?.alpine?.snapshotIdx || window.confirm(unsaved.question)) {
+            return;
+        }
+
+        event.stopImmediatePropagation();
+
+        // Without a snapshotIdx, Livewire would ignore this entry when someone comes back to it. One that isn't in its
+        // cache makes it load the page.
+        const state = place.state?.alpine?.snapshotIdx
+            ? place.state
+            : { alpine: { snapshotIdx: `${place.url}-${Math.random()}`, url: place.url } };
+
+        window.history.pushState(state, '', place.url);
+        place = { url: place.url, state };
+        unsaved.focus();
+    });
+
+    return {
+        /** Give the function to call when the editor goes. */
+        open(editor) {
+            place = { url: window.location.href, state: window.history.state };
+            editors.add(editor);
+
+            return () => editors.delete(editor);
+        },
+    };
+}
+
+// wire:navigate runs this file again when a new build has renamed it. The first listener is the one ahead of Livewire's.
+window.backAndForward ??= watchBackAndForward();
+
 document.addEventListener('alpine:init', () => {
+    // <x-markdown-editor>. It keeps what's typed from being lost: by closing the box, by leaving the page, or by a save
+    // that can't be made.
+    window.Alpine.data('markdownEditor', ({ model, signInUrl, messages }) => ({
+        original: '', // The text as it was opened, or null when that isn't known, so that any text counts as unsaved.
+        failure: '',
+        asking: false,
+        running: 0,
+        askedFrom: null,
+        stops: [],
+
+        init() {
+            // This runs again when Back brings the page from Livewire's cache, with the text the server last had, which
+            // may already have been changed.
+            this.original = this.$root.dataset.changed === 'true' ? null : normaliseText(this.$wire[model]);
+            this.guardLeaving();
+            this.watchRequests();
+
+            // The page was left before it could take the box away, so ask it to again.
+            if (this.$wire.closed === true) {
+                this.$wire.discard();
+            }
+        },
+
+        destroy() {
+            this.stops.forEach((stop) => stop());
+        },
+
+        unsaved() {
+            return this.$wire.closed !== true && normaliseText(this.$wire[model]) !== this.original;
+        },
+
+        // While the text is being sent, and once the server is done with it, typing would be lost.
+        readOnly() {
+            return this.running > 0 || this.$wire.closed === true;
+        },
+
+        guardLeaving() {
+            const listen = (target, name, listener) => {
+                target.addEventListener(name, listener);
+                this.stops.push(() => target.removeEventListener(name, listener));
+            };
+
+            listen(window, 'beforeunload', (event) => {
+                if (this.unsaved()) {
+                    event.preventDefault();
+                    event.returnValue = '';
+                }
+            });
+
+            // Links. Back and Forward send this too, but only after watchBackAndForward() has asked.
+            listen(document, 'livewire:navigate', (event) => {
+                if (!event.detail.history && this.unsaved() && !window.confirm(messages.leave)) {
+                    event.preventDefault();
+                }
+            });
+
+            this.stops.push(window.backAndForward.open({
+                question: messages.leave,
+                unsaved: () => this.unsaved(),
+                focus: () => this.focusFirst(this.$refs.box, this.$refs.write),
+            }));
+        },
+
+        watchRequests() {
+            this.stops.push(
+                this.$wire.intercept(({ action, onFinish }) => {
+                    if (['write', 'preview'].includes(action.name)) {
+                        return;
+                    }
+
+                    this.running++;
+                    onFinish(() => this.running--);
+                }),
+                this.$wire.interceptRequest(({ request, onSend, onError, onFailure, onRedirect }) => {
+                    onSend(() => {
+                        this.failure = '';
+                    });
+
+                    onError(({ response, preventDefault }) => {
+                        preventDefault();
+                        this.failure = response.status === 419 ? messages.expired : messages.failed;
+                    });
+
+                    onFailure(() => {
+                        this.failure = messages.failed;
+                    });
+
+                    onRedirect(({ url, preventDefault }) => {
+                        if (new URL(url).pathname !== new URL(signInUrl).pathname) {
+                            return;
+                        }
+
+                        preventDefault();
+                        // Livewire would otherwise wait for this request for good, and never send another.
+                        request.cancel();
+                        this.failure = messages.signedOut;
+                    });
+                }),
+            );
+        },
+
+        escape(event) {
+            // Escape also closes the list of characters an input method offers.
+            if (event.isComposing) {
+                return;
+            }
+
+            event.preventDefault();
+
+            if (this.asking) {
+                this.keep();
+            } else {
+                this.cancel();
+            }
+        },
+
+        cancel() {
+            if (this.readOnly()) {
+                return;
+            }
+
+            if (!this.unsaved()) {
+                this.$wire.discard();
+
+                return;
+            }
+
+            this.askedFrom = document.activeElement;
+            this.asking = true;
+            this.$nextTick(() => this.$refs.keep.focus());
+        },
+
+        keep() {
+            this.asking = false;
+            this.$nextTick(() => this.focusFirst(this.askedFrom, this.$refs.box, this.$refs.write));
+        },
+
+        // The second click of a double click on Cancel can land here once the question has moved the page.
+        discard(clicks) {
+            if (clicks > 1 || this.readOnly()) {
+                return;
+            }
+
+            this.$wire.discard();
+        },
+
+        focusFirst(...elements) {
+            elements.find((element) => element && this.$root.contains(element) && element.getClientRects().length > 0)?.focus();
+        },
+    }));
+
     // <x-copy-button>
     window.Alpine.data('copyButton', (messages) => ({
         copied: false,

@@ -237,6 +237,26 @@ test('the sidebar counts again after a move, and keeps the current page marked',
     );
 });
 
+/**
+ * What watchBackAndForward() in app.js relies on: a module runs before DOMContentLoaded, which is when Livewire starts as
+ * long as it isn't given a config to start by hand. An async script could run at any time.
+ */
+test("app.js runs before Livewire starts, and moving between pages doesn't run Livewire again", function () {
+    $issue = Issue::factory()->create();
+    $html = $this->actingAs(User::factory()->create())->get("/issues/{$issue->identifier()}")->assertOk()->getContent();
+    $page = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+
+    $app = $page->querySelectorAll('head script[type="module"][src*="/app"]');
+    expect($app)->toHaveCount(1)
+        ->and($app[0]->hasAttribute('async'))->toBeFalse();
+
+    $livewire = $page->querySelectorAll('script[data-update-uri]');
+    expect($livewire)->toHaveCount(1)
+        ->and($livewire[0]->hasAttribute('async'))->toBeFalse()
+        ->and($livewire[0]->hasAttribute('data-navigate-once'))->toBeTrue()
+        ->and($html)->not->toContain('livewireScriptConfig');
+});
+
 test('the layout shows who is signed in', function () {
     $user = User::factory()->create(['name' => 'Ada Member', 'email' => 'ada@example.com']);
 
