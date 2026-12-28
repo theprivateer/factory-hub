@@ -13,6 +13,9 @@ use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Str;
+use League\CommonMark\GithubFlavoredMarkdownConverter;
+use League\CommonMark\Node\Inline\Text;
+use League\CommonMark\Parser\MarkdownParser;
 
 function renderMarkdown(?string $markdown): string
 {
@@ -717,6 +720,25 @@ describe('issue ids', function () {
         'the description of an image of Hub\'s' => ['![HUB-1](/a.png)'],
         'the description of an image from elsewhere' => ['![the HUB-1 gate](https://example.com/a.png)'],
         'a collapsible title' => ["+++ HUB-1\n\ntext\n\n+++"],
+    ]);
+
+    // Ids are looked for one text node at a time, which misses one the parser leaves split between two.
+    test('the parser leaves no two pieces of text next to each other', function (string $markdown) {
+        $converter = new GithubFlavoredMarkdownConverter;
+        $document = (new MarkdownParser($converter->getEnvironment()))->parse($markdown);
+        $split = 0;
+
+        foreach ($document->iterator() as $node) {
+            $split += $node instanceof Text && $node->next() instanceof Text ? 1 : 0;
+        }
+
+        expect($split)->toBe(0);
+    })->with([
+        'an escaped dash' => ['HUB\-1'],
+        'unmatched delimiters' => ['* * HUB-1* _ and _ ~HUB-1 [ *HUB-1* ![ HUB-2'],
+        'unmatched delimiters inside emphasis' => ['*a [ HUB\-1 _b ![ ~~~ c* and **d *e HUB-1**'],
+        'delimiters used in part' => ['***HUB-1** HUB-1* ~~a [HUB-1]~~'],
+        'a table cell' => ["| a |\n|---|\n| *[ HUB\-1* |"],
     ]);
 
     test('links and images with nothing in them do not hide the ids after them, or those in them', function () {

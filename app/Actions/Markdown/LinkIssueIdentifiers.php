@@ -39,21 +39,20 @@ class LinkIssueIdentifiers
 
     public function __invoke(DocumentParsedEvent $event): void
     {
-        foreach ($this->textRuns($event->getDocument()) as $run) {
-            $this->link($run);
+        foreach ($this->textNodes($event->getDocument()) as $node) {
+            $this->link($node);
         }
     }
 
     /**
-     * The text outside links and images, as runs of neighbouring nodes. The parser can split a word across nodes, so
-     * a run is read as one. They're all gathered before any is replaced, so the walk never meets what's been added.
+     * The text outside links and images. The parser has merged neighbouring text by now, so no identifier is split
+     * across nodes. They're all gathered before any is replaced, so the walk never meets what's been added.
      *
-     * @return list<list<Text>>
+     * @return list<Text>
      */
-    private function textRuns(Node $document): array
+    private function textNodes(Node $document): array
     {
-        $runs = [];
-        $run = [];
+        $nodes = [];
         $inside = 0;
         $walker = $document->walker();
 
@@ -65,38 +64,24 @@ class LinkIssueIdentifiers
                 $inside += $event->isEntering() ? 1 : -1;
             }
 
-            if (! $node instanceof Text || $inside > 0) {
-                continue;
+            if ($node instanceof Text && $inside === 0) {
+                $nodes[] = $node;
             }
-
-            if ($run !== [] && $node->previous() !== $run[array_key_last($run)]) {
-                $runs[] = $run;
-                $run = [];
-            }
-
-            $run[] = $node;
         }
 
-        if ($run !== []) {
-            $runs[] = $run;
-        }
-
-        return $runs;
+        return $nodes;
     }
 
-    /**
-     * @param  list<Text>  $run
-     */
-    private function link(array $run): void
+    private function link(Text $node): void
     {
         if ($this->links >= self::MAX_LINKS) {
             return;
         }
 
-        $text = implode('', array_map(fn (Text $node): string => $node->getLiteral(), $run));
+        $text = $node->getLiteral();
         preg_match_all(self::PATTERN, $text, $matches, PREG_OFFSET_CAPTURE);
 
-        $nodes = [];
+        $parts = [];
         $from = 0;
 
         foreach ($matches[0] as [$identifier, $offset]) {
@@ -105,10 +90,10 @@ class LinkIssueIdentifiers
             }
 
             if ($offset > $from) {
-                $nodes[] = new Text(substr($text, $from, $offset - $from));
+                $parts[] = new Text(substr($text, $from, $offset - $from));
             }
 
-            $nodes[] = $this->linkTo($this->issues[$identifier], $identifier);
+            $parts[] = $this->linkTo($this->issues[$identifier], $identifier);
             $from = $offset + strlen($identifier);
 
             if (++$this->links >= self::MAX_LINKS) {
@@ -116,21 +101,19 @@ class LinkIssueIdentifiers
             }
         }
 
-        if ($nodes === []) {
+        if ($parts === []) {
             return;
         }
 
         if ($from < strlen($text)) {
-            $nodes[] = new Text(substr($text, $from));
+            $parts[] = new Text(substr($text, $from));
         }
 
-        foreach ($nodes as $node) {
-            $run[0]->insertBefore($node);
+        foreach ($parts as $part) {
+            $node->insertBefore($part);
         }
 
-        foreach ($run as $node) {
-            $node->detach();
-        }
+        $node->detach();
     }
 
     private function linkTo(Issue $issue, string $identifier): Link

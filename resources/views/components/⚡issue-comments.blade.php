@@ -165,7 +165,7 @@ new class extends Component
     {
         $bodies = $this->comments->getCollection()
             ->whereIn('id', $formattedIds)
-            ->map(fn (Comment $comment): string => $comment->body)
+            ->pluck('body')
             ->filter(fn (string $body): bool => strlen($body) <= RenderMarkdown::MAX_BYTES);
 
         return app(FindMentionedIssues::class)->handle($bodies);
