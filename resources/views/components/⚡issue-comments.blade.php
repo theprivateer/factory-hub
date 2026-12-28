@@ -1,6 +1,7 @@
 <?php
 
 use App\Actions\Issues\AddComment;
+use App\Actions\Issues\FindMentionedIssues;
 use App\Actions\Markdown\RenderMarkdown;
 use App\Models\Comment;
 use App\Models\Issue;
@@ -153,11 +154,28 @@ new class extends Component
 
         return $ids;
     }
+
+    /**
+     * The issues the formatted comments could mention, looked up once for them all.
+     *
+     * @param  list<int>  $formattedIds
+     * @return array<string, Issue> by identifier
+     */
+    protected function mentionedIssues(array $formattedIds): array
+    {
+        $bodies = $this->comments->getCollection()
+            ->whereIn('id', $formattedIds)
+            ->map(fn (Comment $comment): string => $comment->body)
+            ->filter(fn (string $body): bool => strlen($body) <= RenderMarkdown::MAX_BYTES);
+
+        return app(FindMentionedIssues::class)->handle($bodies);
+    }
 };
 ?>
 
 <section class="space-y-4" aria-labelledby="comments">
     @php($formattedIds = $this->formattedIds())
+    @php($mentionedIssues = $this->mentionedIssues($formattedIds))
 
     <flux:heading id="comments" level="2" size="lg" tabindex="-1">{{ __('Comments') }}</flux:heading>
 
@@ -174,7 +192,7 @@ new class extends Component
 
                     {{-- Left alone by updates, which would close a section someone has opened. A comment never changes. --}}
                     <div wire:ignore wire:key="comment-{{ $comment->id }}-body">
-                        <x-markdown :content="$comment->body" :as-written="! in_array($comment->id, $formattedIds, true)" />
+                        <x-markdown :content="$comment->body" :as-written="! in_array($comment->id, $formattedIds, true)" :issues="$mentionedIssues" />
                     </div>
                 </li>
             @endforeach

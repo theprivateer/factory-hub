@@ -1030,6 +1030,32 @@ describe('changes', function () {
     });
 });
 
+test('comments that mention issues are looked up together, however many there are', function () {
+    $shed = Project::factory()->create(['key' => 'SHED']);
+    $add = function (int $count) use ($shed): void {
+        foreach (range(1, $count) as $number) {
+            $mentioned = Issue::factory()->inProject($number % 2 === 0 ? $shed : $this->hub)->create();
+            Comment::factory()->for($this->issue)->by($this->person)->create(['body' => "See {$mentioned->identifier()}."]);
+        }
+    };
+    $queries = function (): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $page = Livewire::test('issue-comments', ['issue' => $this->issue->fresh()]);
+        DB::disableQueryLog();
+
+        expect(issueDocument($page)->querySelectorAll('li .markdown a[title]'))->toHaveCount($this->issue->comments()->count());
+
+        return count(DB::getQueryLog());
+    };
+
+    $add(2);
+    $two = $queries();
+    $add(18);
+
+    expect($queries())->toBe($two);
+});
+
 test('the number of queries does not grow with the comments, links, sub-issues, labels or changes', function () {
     $add = function (int $count): void {
         foreach (range(1, $count) as $number) {

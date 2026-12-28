@@ -1,7 +1,12 @@
 <?php
 
+use App\Actions\Issues\FindMentionedIssues;
+use App\Actions\Markdown\LinkIssueIdentifiers;
 use App\Actions\Markdown\RenderMarkdown;
 use App\Actions\Markdown\SplitCollapsibleSections;
+use App\Enums\IssueStatus;
+use App\Models\Issue;
+use App\Models\Project;
 use Dom\Element;
 use Dom\HTMLDocument;
 use Illuminate\Support\Facades\Blade;
@@ -36,10 +41,10 @@ function textsOf(HTMLDocument $page, string $selector): array
  * Check there's nothing on the page but the elements and attributes Markdown makes, and that no address could run
  * anything or load anything from another site.
  */
-function expectSafe(HTMLDocument $page): void
+function expectSafe(HTMLDocument $page, array $alsoAllowed = []): void
 {
     $elements = ['a', 'blockquote', 'br', 'code', 'del', 'details', 'em', 'h1', 'h2', 'h3', 'hr', 'img', 'input', 'li', 'ol', 'p', 'pre', 'strong', 'summary', 'table', 'tbody', 'td', 'th', 'thead', 'tr', 'ul'];
-    $attributes = ['align', 'alt', 'checked', 'class', 'disabled', 'href', 'src', 'start', 'title', 'type'];
+    $attributes = ['align', 'alt', 'checked', 'class', 'disabled', 'href', 'src', 'start', 'title', 'type', ...$alsoAllowed];
 
     foreach ($page->body->querySelectorAll('*') as $element) {
         expect($element->localName)->toBeIn($elements);
@@ -596,8 +601,239 @@ test('a full page of the longest comments that are formatted fits in the memory 
         ->and($result->output())->toBe('10 formatted, 40 as written');
 })->with(['of the densest text' => 'brackets', 'of different words' => 'words']);
 
+test('a full page of comments made of ids fits in the memory a web request has, with 500 links in each formatted one', function () {
+    $result = Process::run([PHP_BINARY, '-d', 'memory_limit=128M', base_path('tests/Fixtures/render-comments.php'), DB::connection()->getDatabaseName(), 'ids']);
+
+    expect($result->successful())->toBeTrue(Str::limit($result->output().$result->errorOutput(), 1_000))
+        ->and($result->output())->toBe('10 formatted, 40 as written, '.(10 * LinkIssueIdentifiers::MAX_LINKS).' issue links');
+});
+
 test('the sample shows both kinds of section', function () {
     $page = renderedPage(file_get_contents(base_path('tests/Fixtures/sample.md')));
 
     expect(textsOf($page, 'body > details > summary'))->toBe(['Agent notes', 'Agent notes (from a capture)']);
+});
+
+/**
+ * An issue with the next number of its project, which is made when it's the first.
+ *
+ * @param  array<string, mixed>  $attributes
+ */
+function mentionable(string $key = 'HUB', array $attributes = [], IssueStatus $status = IssueStatus::Todo): Issue
+{
+    $project = Project::query()->where('key', $key)->first() ?? Project::factory()->create(['key' => $key]);
+
+    return Issue::factory()->inProject($project)->withStatus($status)->create(['title' => 'Paint the gate', ...$attributes]);
+}
+
+/**
+ * The text of each link to an issue.
+ *
+ * @return list<string>
+ */
+function issueLinks(?string $markdown): array
+{
+    return textsOf(renderedPage($markdown), 'a[href*="/issues/"][title]');
+}
+
+function queriesMade(Closure $work): int
+{
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    $work();
+    DB::disableQueryLog();
+
+    return count(DB::getQueryLog());
+}
+
+describe('issue ids', function () {
+    test('an id links to its issue, with its title and status, in this project and another', function () {
+        mentionable();
+        mentionable('SHED', ['title' => 'Oil the hinge'], IssueStatus::Done);
+
+        $page = renderedPage('See HUB-1 and SHED-1.');
+        [$first, $second] = iterator_to_array($page->querySelectorAll('a'), false);
+
+        expect($first->getAttribute('href'))->toBe(route('issues.show', 'HUB-1'))
+            ->and($first->getAttribute('title'))->toBe('Paint the gate (Todo)')
+            ->and($first->hasAttribute('wire:navigate'))->toBeTrue()
+            ->and($first->textContent)->toBe('HUB-1')
+            ->and($second->getAttribute('href'))->toBe(route('issues.show', 'SHED-1'))
+            ->and($second->getAttribute('title'))->toBe('Oil the hinge (Done)')
+            ->and(trim($page->body->textContent))->toBe('See HUB-1 and SHED-1.');
+    });
+
+    test('an id links wherever there is text, whatever punctuation is around it', function (string $markdown, array $links = ['HUB-1']) {
+        mentionable();
+        mentionable();
+        mentionable();
+
+        $page = renderedPage($markdown);
+
+        expect(textsOf($page, 'a'))->toBe($links)
+            ->and(textsOf($page, 'a[href="'.route('issues.show', 'HUB-1').'"]'))->not->toBeEmpty();
+    })->with([
+        'a heading' => ['## Fix HUB-1'],
+        'a list' => ["- one\n- HUB-1"],
+        'a task' => ['- [ ] HUB-1'],
+        'a quote' => ['> HUB-1'],
+        'a table cell' => ["| a |\n|---|\n| HUB-1 |"],
+        'bold' => ['**HUB-1**'],
+        'italics' => ['_HUB-1_'],
+        'bold with underscores' => ['__HUB-1__'],
+        'struck through' => ['~~HUB-1~~'],
+        'a section' => ["+++ Notes\n\nHUB-1\n\n+++"],
+        'brackets' => ['(HUB-1)'],
+        'square brackets' => ['[HUB-1]'],
+        'a full stop' => ['It is HUB-1.'],
+        'a full stop before another sentence' => ['See HUB-1. Then go.'],
+        'an ellipsis' => ['...HUB-1...'],
+        'a possessive' => ["HUB-1's gate"],
+        'quotes' => ['"HUB-1"'],
+        'a colon' => ['HUB-1:fixed'],
+        'a line break' => ["one\nHUB-1\ntwo"],
+        'a list of them' => ['HUB-1, HUB-2', ['HUB-1', 'HUB-2']],
+        'a range' => ['HUB-1–HUB-3', ['HUB-1', 'HUB-3']],
+        'an em dash' => ['HUB-1—done'],
+        'a stray asterisk' => ['* * HUB-1*'],
+        'a stray underscore before a space' => ['HUB-1 _ and _ HUB-2', ['HUB-1', 'HUB-2']],
+        'an escaped dash' => ['HUB\-1'],
+        'stray delimiters and brackets around' => ['[ *HUB-1* ![ HUB-2', ['HUB-1', 'HUB-2']],
+    ]);
+
+    test('an id is left alone in code, links, image descriptions and collapsible titles', function (string $markdown) {
+        mentionable();
+
+        expect(issueLinks($markdown))->toBe([]);
+    })->with([
+        'inline code' => ['`HUB-1`'],
+        'fenced code' => ["```\nHUB-1\n```"],
+        'indented code' => ['    HUB-1'],
+        'the text of a link' => ['[see HUB-1 now](https://example.com/page)'],
+        'the text of a link, in italics' => ['[see *HUB-1* now](/somewhere)'],
+        'a bare address' => ['https://example.com/issue/HUB-1'],
+        'an address that is not a link' => ['[https://example.com/issue/HUB-1/paint'],
+        'an address in angle brackets' => ['<https://example.com/?issue=HUB-1>'],
+        'the description of an image of Hub\'s' => ['![HUB-1](/a.png)'],
+        'the description of an image from elsewhere' => ['![the HUB-1 gate](https://example.com/a.png)'],
+        'a collapsible title' => ["+++ HUB-1\n\ntext\n\n+++"],
+    ]);
+
+    test('links and images with nothing in them do not hide the ids after them, or those in them', function () {
+        mentionable();
+
+        expect(issueLinks('[](https://example.com) HUB-1 ![](/a.png) HUB-1 [![HUB-1](/a.png) HUB-1](/b) HUB-1'))->toBe(['HUB-1', 'HUB-1', 'HUB-1']);
+    });
+
+    test('text shown as written links nothing, and looks nothing up', function () {
+        mentionable();
+        $queries = queriesMade(fn () => expect(app(RenderMarkdown::class)->handle('HUB-1', asWritten: true)->toHtml())->not->toContain('<a'));
+
+        expect($queries)->toBe(0)
+            ->and(queriesMade(fn () => renderMarkdown(str_pad('HUB-1', RenderMarkdown::MAX_BYTES + 1, ' word'))))->toBe(0);
+    });
+
+    test('what only looks like an id of an issue stays text', function (string $markdown) {
+        mentionable();
+
+        $page = renderedPage($markdown);
+
+        expect($page->querySelectorAll('a[title]'))->toHaveCount(0);
+    })->with([
+        'a missing issue' => ['HUB-2'],
+        'UTF-8' => ['UTF-8'],
+        'an unknown key' => ['NOPE-1'],
+        'lower case' => ['hub-1'],
+        'mixed case' => ['Hub-1'],
+        'a leading zero' => ['HUB-01'],
+        'a number past the column\'s limit' => ['HUB-2147483648'],
+        'a number past PHP\'s limit' => ['HUB-99999999999999999999'],
+        'a branch name' => ['feature/HUB-1-gate'],
+        'a file' => ['docs/HUB-1.md'],
+        'after a letter' => ['XHUB-1'],
+        'after an accented letter' => ['éHUB-1'],
+        'after a digit' => ['2HUB-1'],
+        'after an underscore' => ['a_HUB-1'],
+        'after a dash' => ['P-HUB-1'],
+        'after a slash' => ['/HUB-1'],
+        'after a dot that ends a word' => ['v2.HUB-1'],
+        'before a letter' => ['HUB-1a'],
+        'before an accented letter' => ['HUB-1é'],
+        'before an underscore' => ['HUB-1_b'],
+        'before a dash and a word' => ['HUB-1-gate'],
+        'before a slash and a word' => ['HUB-1/2'],
+        'before a dot and a word' => ['HUB-1.md'],
+        'between underscores in a word' => ['snake_HUB-1_case'],
+    ]);
+
+    test('a number over the limits is never asked of the database', function () {
+        mentionable();
+
+        DB::enableQueryLog();
+        renderMarkdown('HUB-1 HUB-2147483648 HUB-99999999999999999999');
+
+        expect(json_encode(DB::getQueryLog()))->not->toContain('2147483648')->not->toContain((string) PHP_INT_MAX);
+    });
+
+    test('a title is escaped', function () {
+        mentionable(attributes: ['title' => 'A "><script>alert(1)</script> & more']);
+
+        $page = renderedPage('HUB-1');
+
+        expectSafe($page, ['wire:navigate']);
+        expect($page->querySelector('a')->getAttribute('title'))->toBe('A "><script>alert(1)</script> & more (Todo)')
+            ->and($page->querySelectorAll('script'))->toHaveCount(0);
+    });
+
+    test('a finished issue has a class that strikes its id through, and an open one has none', function (IssueStatus $status) {
+        mentionable(status: $status);
+
+        expect(renderedPage('HUB-1')->querySelector('a')->getAttribute('class'))->toBe($status->isClosed() ? 'closed-issue' : null);
+    })->with(IssueStatus::cases());
+
+    test('there are two queries however many ids, projects and sections there are, and none without ids', function () {
+        foreach (['HUB', 'SHED', 'YARD'] as $key) {
+            for ($number = 0; $number < 20; $number++) {
+                mentionable($key);
+            }
+        }
+
+        $two = "HUB-1 SHED-1\n\n+++ Notes\n\nHUB-1\n\n+++";
+        $fifty = implode("\n\n+++ Notes\n\nHUB-1\n\n+++\n\n", array_map(
+            fn (int $number): string => 'HUB-'.(intdiv($number, 3) + 1).' SHED-'.($number % 20 + 1).' YARD-'.($number % 20 + 1),
+            range(0, 16),
+        ));
+
+        expect(queriesMade(fn () => renderMarkdown($two)))->toBe(2)
+            ->and(queriesMade(fn () => renderMarkdown($fifty)))->toBe(2)
+            ->and(count(issueLinks($fifty)))->toBeGreaterThan(50)
+            ->and(queriesMade(fn () => renderMarkdown('No ids here, only words-and dashes.')))->toBe(0)
+            ->and(queriesMade(fn () => renderMarkdown('NOPE-1')))->toBe(1);
+    });
+
+    test('a text links 500 ids at most, counting across its sections', function () {
+        mentionable();
+
+        $page = renderedPage(str_repeat('HUB-1 ', 300)."\n\n+++ Notes\n\n".str_repeat('HUB-1 ', 199)."**HUB-1** HUB-1\n\n+++\n\nHUB-1");
+
+        expect($page->querySelectorAll('a'))->toHaveCount(LinkIssueIdentifiers::MAX_LINKS)
+            ->and(textsOf($page, 'details strong > a'))->toBe(['HUB-1'])
+            ->and(substr_count($page->body->textContent, 'HUB-1'))->toBe(502);
+    });
+
+    test('a text with more different ids than a query has bindings is looked up', function () {
+        mentionable();
+        $text = implode(' ', array_map(fn (int $number): string => "HUB-{$number}", range(1, 70_000)));
+
+        expect(array_keys(app(FindMentionedIssues::class)->handle([$text])))->toBe(['HUB-1']);
+    });
+
+    test('an issue found has only what a link needs, and its project', function () {
+        mentionable(attributes: ['description' => 'Long.']);
+
+        $issue = app(FindMentionedIssues::class)->handle(['HUB-1'])['HUB-1'];
+
+        expect(array_keys($issue->getAttributes()))->toBe(['id', 'project_id', 'number', 'title', 'status'])
+            ->and(queriesMade(fn () => $issue->identifier()))->toBe(0);
+    });
 });
