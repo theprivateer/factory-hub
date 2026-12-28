@@ -958,6 +958,10 @@ new class extends Component
                     >{{ $initiative->name }}</x-menu-choice>
                 @endforeach
             </x-field-menu>
+
+            @if ($issue->initiative !== null)
+                <flux:link wire:key="open-initiative" :href="route('initiatives.show', $issue->initiative)" id="open-initiative" class="text-sm" wire:navigate>{{ __('Open initiative') }}</flux:link>
+            @endif
         </div>
 
         <x-label-field :chosen="$issue->labels" :groups="$this->labelGroups" />

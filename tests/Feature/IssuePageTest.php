@@ -265,6 +265,16 @@ describe('fields', function () {
         expect(IssueChange::query()->count() + IssueStatusChange::query()->count())->toBe(0);
     });
 
+    test('the initiative can be opened when there is one', function () {
+        $garden = Initiative::factory()->inProject($this->hub)->create();
+        $link = fn (Testable $page) => issueDocument($page)->querySelector('#open-initiative');
+        $page = issuePage();
+
+        expect($link($page))->toBeNull()
+            ->and($link($page->call('setInitiative', $garden->id))->getAttribute('href'))->toBe(route('initiatives.show', $garden))
+            ->and($link($page->call('clearInitiative')))->toBeNull();
+    });
+
     test("only the project's own initiatives are offered", function () {
         Initiative::factory()->inProject($this->hub)->create(['name' => 'Garden']);
         Initiative::factory()->create(['name' => 'Elsewhere']);

@@ -45,6 +45,17 @@ enum IssueStatus: string
     }
 
     /**
+     * Whether the issue is one of those an initiative's percentage is out of.
+     */
+    public function countsTowardsProgress(): bool
+    {
+        return match ($this) {
+            self::Canceled, self::Duplicate => false,
+            self::Triage, self::Backlog, self::Todo, self::InProgress, self::InReview, self::Done => true,
+        };
+    }
+
+    /**
      * The type programs rely on.
      */
     public function type(): StatusType

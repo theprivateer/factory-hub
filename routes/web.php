@@ -25,8 +25,12 @@ Route::middleware('auth')->group(function () {
     Route::livewire('/issues/new', 'pages::new-issue')->name('issues.create');
     Route::livewire('/issues/{identifier}', 'pages::issue')->name('issues.show');
 
+    Route::livewire('/initiatives', 'pages::initiatives')->name('initiatives');
+    Route::livewire('/initiatives/new', 'pages::new-initiative')->name('initiatives.create');
+    // No more digits than an id can have, since Postgres fails on a bigger number.
+    Route::livewire('/initiatives/{initiative}', 'pages::initiative')->where('initiative', '[1-9][0-9]{0,17}')->name('initiatives.show');
+
     // Pages that aren't built yet. Each one's own issue replaces what's behind its route name.
-    Route::view('/initiatives', 'not-built', ['heading' => 'Initiatives'])->name('initiatives');
     Route::view('/search', 'not-built', ['heading' => 'Search'])->name('search');
     Route::view('/admin', 'not-built', ['heading' => 'Admin'])->middleware('can:admin')->name('admin');
 

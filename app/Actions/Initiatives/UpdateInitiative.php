@@ -2,14 +2,20 @@
 
 namespace App\Actions\Initiatives;
 
-use App\Enums\InitiativeStatus;
 use App\Models\Initiative;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Changes an initiative's name, summary, status and description. Its name stays unique in its project, ignoring
- * case, and its summary one line.
+ * The one way to change an initiative's name, summary and description. Its name stays unique in its project, ignoring
+ * case, and its summary one line. The status is changed by ChangeInitiativeStatus.
+ *
+ * `$fingerprint` is Initiative::textFingerprint() as it was when the three were read, so an edit of an out-of-date copy
+ * can't undo someone else's. It's refused, with a message on `initiative`, unless they're still the same. Take it from the
+ * same model as the texts, and never look it up when saving. Texts that are what's saved already change nothing and
+ * succeed, whatever the fingerprint, so that asking again after a lost answer does.
  */
 class UpdateInitiative
 {
@@ -18,17 +24,15 @@ class UpdateInitiative
      */
     public function handle(
         Initiative $initiative,
+        string $fingerprint,
         string $name,
         ?string $summary,
-        InitiativeStatus $status,
         ?string $description,
     ): Initiative {
-        $name = trim($name);
-        $summary = filled($summary) ? trim($summary) : null;
-        $description = filled($description) ? trim($description) : null;
+        $texts = Initiative::normaliseTexts($name, $summary, $description);
 
         $validator = Validator::make(
-            ['name' => $name, 'summary' => $summary, 'description' => $description],
+            $texts,
             [
                 'name' => ['required', 'string', 'max:255'],
                 'summary' => ['nullable', 'string', 'max:255', 'not_regex:/[\r\n]/'],
@@ -39,21 +43,35 @@ class UpdateInitiative
             ],
         );
 
-        $validator->after(function ($validator) use ($initiative, $name): void {
-            if (! $validator->errors()->has('name') && Initiative::nameIsTaken($initiative->project, $name, $initiative)) {
-                $validator->errors()->add('name', "{$initiative->project->key} already has an initiative called {$name}.");
+        $validator->after(function ($validator) use ($initiative, $texts): void {
+            if (! $validator->errors()->has('name') && Initiative::nameIsTaken($initiative->project, $texts['name'], $initiative)) {
+                $validator->errors()->add('name', Initiative::nameTakenMessage($initiative->project, $texts['name']));
             }
         });
 
         $validator->validate();
 
-        $initiative->update([
-            'name' => $name,
-            'summary' => $summary,
-            'status' => $status,
-            'description' => $description,
-        ]);
+        try {
+            DB::transaction(function () use ($initiative, $fingerprint, $texts): void {
+                $locked = Initiative::query()->whereKey($initiative->getKey())->lockForUpdate()->firstOrFail();
+                $saved = $locked->textFingerprint();
 
-        return $initiative;
+                if ($saved === Initiative::fingerprintOf(...$texts)) {
+                    return;
+                }
+
+                if ($saved !== $fingerprint) {
+                    throw ValidationException::withMessages(['initiative' => 'The initiative has changed since you opened it.']);
+                }
+
+                $locked->update($texts);
+            }, attempts: 3);
+        } catch (UniqueConstraintViolationException) {
+            // Another was given the name since it was checked. Postgres answers nothing more in a transaction that failed,
+            // so this has to be outside it.
+            throw ValidationException::withMessages(['name' => Initiative::nameTakenMessage($initiative->project, $texts['name'])]);
+        }
+
+        return $initiative->refresh();
     }
 }

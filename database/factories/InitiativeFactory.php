@@ -35,4 +35,12 @@ class InitiativeFactory extends Factory
     {
         return $this->state(fn (array $attributes) => ['project_id' => $project->id]);
     }
+
+    /**
+     * Indicate the initiative's status.
+     */
+    public function withStatus(InitiativeStatus $status): static
+    {
+        return $this->state(fn (array $attributes) => ['status' => $status]);
+    }
 }

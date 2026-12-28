@@ -165,6 +165,7 @@ new class extends Component
                 </flux:menu>
             </flux:dropdown>
 
+            <flux:button :href="route('initiatives', ['project' => $project->key])" icon="flag" wire:navigate>{{ __('Initiatives') }}</flux:button>
             <flux:button :href="route('issues.create', ['project' => $project->key])" icon="plus" wire:navigate>{{ __('New issue') }}</flux:button>
         </div>
     </div>
@@ -211,7 +212,11 @@ new class extends Component
                                     @endforeach
                                 </div>
                             </flux:table.cell>
-                            <flux:table.cell class="min-w-32 whitespace-normal! wrap-anywhere">{{ $issue->initiative?->name }}</flux:table.cell>
+                            <flux:table.cell class="min-w-32 whitespace-normal! wrap-anywhere">
+                                @if ($issue->initiative !== null)
+                                    <flux:link :href="route('initiatives.show', $issue->initiative)" variant="ghost" wire:navigate>{{ $issue->initiative->name }}</flux:link>
+                                @endif
+                            </flux:table.cell>
                             <flux:table.cell>{{ $issue->reporter->name }}</flux:table.cell>
                         </flux:table.row>
                     @endforeach
