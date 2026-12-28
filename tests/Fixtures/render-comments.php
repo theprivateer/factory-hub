@@ -1,9 +1,9 @@
 <?php
 
 /**
- * Renders a full page of the longest comments that are formatted, all of the densest text, in a process of its own.
- * RenderMarkdownTest runs it with a memory limit, and gives it the name of its own test database. It refuses any other
- * kind of database, works in a transaction and rolls it back.
+ * Renders a full page of the longest comments that are formatted, all of the densest text or of different words, in a
+ * process of its own. RenderMarkdownTest runs it with a memory limit, and gives it the name of its own test database.
+ * It refuses any other kind of database, works in a transaction and rolls it back.
  */
 
 use App\Models\Comment;
@@ -41,8 +41,17 @@ DB::beginTransaction();
 $issue = Issue::factory()->create();
 $author = User::factory()->create();
 
+// The densest text to format has no words. Words, all different, are what make `search` big, which is read with each
+// comment.
+$body = str_repeat('[', 50 * 1024);
+
+if (($argv[2] ?? '') === 'words') {
+    $words = array_map(fn (int $word): string => strtr(substr(md5((string) $word), 0, 8), '0123456789', 'ghijklmnop'), range(1, 6_000));
+    $body = substr(implode(' ', $words), 0, 50 * 1024);
+}
+
 for ($number = 0; $number < 50; $number++) {
-    Comment::factory()->for($issue)->by($author)->create(['body' => str_repeat('[', 50 * 1024)]);
+    Comment::factory()->for($issue)->by($author)->create(['body' => $body]);
 }
 
 auth()->login($author);
