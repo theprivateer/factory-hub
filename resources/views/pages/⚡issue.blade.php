@@ -6,9 +6,13 @@ use App\Actions\Issues\ChangeIssueReporter;
 use App\Actions\Issues\ChangeIssueTitle;
 use App\Actions\Issues\ChooseIssueLabel;
 use App\Actions\Issues\FindIssues;
+use App\Actions\Issues\LinkIssues;
 use App\Actions\Issues\ListIssueChanges;
 use App\Actions\Issues\MoveIssue;
 use App\Actions\Issues\RemoveIssueLabels;
+use App\Actions\Issues\ReplaceOriginal;
+use App\Actions\Issues\SetIssueParent;
+use App\Actions\Issues\UnlinkIssues;
 use App\Contracts\Actor;
 use App\Enums\IssueField;
 use App\Enums\IssueLinkType;
@@ -34,8 +38,11 @@ use Livewire\Attributes\On;
 use Livewire\Component;
 
 /**
- * One issue: everything about it, with its title and fields changed in place. Its comments, the box its description is
- * edited in and the description's history are components of their own.
+ * One issue: everything about it, with its title, fields, links and parent changed in place. Its comments, the box its
+ * description is edited in and the description's history are components of their own.
+ *
+ * Another issue is picked in one of three boxes: the original when it's marked as a duplicate, one to link, and the parent.
+ * Only one is open at a time, so they share the search and the choice.
  *
  * What the browser sends is untrusted. The methods take anything, and use only a value that's one of those the page
  * offers.
@@ -60,7 +67,19 @@ new class extends Component
     public bool $showingChanges = false;
 
     /**
-     * The status the page showed when the duplicate box was opened, while it's open.
+     * The box that's open: duplicate, link or parent. One closed with Escape or Cancel counts until another is opened.
+     */
+    #[Locked]
+    public ?string $box = null;
+
+    /**
+     * The kind of link being added, from this issue's end.
+     */
+    #[Locked]
+    public IssueLinkType $linkType = IssueLinkType::Related;
+
+    /**
+     * The status the page showed when the button that opened the duplicate or link box was pressed, while it's open.
      */
     #[Locked]
     public ?string $duplicateFrom = null;
@@ -73,14 +92,14 @@ new class extends Component
     public $title = '';
 
     /**
-     * What to look for in the duplicate box.
+     * What to look for in the open box.
      *
      * @var string
      */
     public $search = '';
 
     /**
-     * The id of the original chosen in the duplicate box.
+     * The id of the issue chosen in the open box.
      *
      * @var string
      */
@@ -203,10 +222,8 @@ new class extends Component
         }
 
         if ($to === IssueStatus::Duplicate && $from !== $to) {
+            $this->openBox('duplicate');
             $this->duplicateFrom = $from->value;
-            $this->reset('search', 'originalId');
-            $this->resetValidation();
-            $this->modal('duplicate')->show();
 
             return;
         }
@@ -214,30 +231,69 @@ new class extends Component
         $this->moveIssue($from, $to);
     }
 
+    /**
+     * Open a box with nothing in it. Its content arrives before it opens, so `autofocus` says where the focus starts.
+     */
+    private function openBox(string $box): void
+    {
+        $this->emptyBox();
+        $this->box = $box;
+        $this->resetValidation();
+        $this->modal($box)->show();
+    }
+
+    /**
+     * Close the open box. The browser puts the focus back where it was before it opened.
+     */
+    private function closeBox(): void
+    {
+        if ($this->box !== null) {
+            $this->modal($this->box)->close();
+            $this->emptyBox();
+        }
+    }
+
+    private function emptyBox(): void
+    {
+        $this->reset('box', 'linkType', 'duplicateFrom', 'search', 'originalId');
+        unset($this->matches);
+    }
+
+    /**
+     * The issue chosen in the open box, or null, having said that one is needed.
+     *
+     * It's only one of the results on screen: a choice made while a search was on its way can be hidden by its reply.
+     */
+    private function chosenIssue(string $needed): ?Issue
+    {
+        $chosen = $this->matches->firstWhere('id', (int) $this->originalId);
+
+        if ($chosen === null) {
+            $this->originalId = '';
+            $this->addError('originalId', $needed);
+        }
+
+        return $chosen;
+    }
+
     public function markDuplicate(): void
     {
         $this->resetValidation();
 
-        if ($this->duplicateFrom === null) {
+        if ($this->box !== 'duplicate' || $this->duplicateFrom === null) {
             return;
         }
 
-        // Only one of the results on screen: a choice made while a search was on its way can be hidden by its reply.
-        $original = $this->matches->firstWhere('id', (int) $this->originalId);
+        $original = $this->chosenIssue(__("Say which issue it's a duplicate of."));
 
-        if ($original === null) {
-            $this->originalId = '';
-            $this->addError('originalId', __("Say which issue it's a duplicate of."));
-
-            return;
+        if ($original !== null) {
+            $this->moveIssue(IssueStatus::from($this->duplicateFrom), IssueStatus::Duplicate, $original);
         }
-
-        $this->moveIssue(IssueStatus::from($this->duplicateFrom), IssueStatus::Duplicate, $original);
     }
 
     /**
      * A refusal about the status is shown as a toast, since the page was out of date; one about the link is left to show
-     * in the duplicate box. The sidebar's counts are refreshed whether or not it moved.
+     * in the open box. The sidebar's counts are refreshed whether or not it moved.
      */
     private function moveIssue(IssueStatus $from, IssueStatus $to, ?Issue $original = null): void
     {
@@ -252,19 +308,226 @@ new class extends Component
                     : __(':issue moved to :status.', ['issue' => $this->issue->identifier(), 'status' => $to->label()]));
             }
         } catch (ValidationException $e) {
-            if (! isset($e->errors()['status'])) {
-                throw $e;
-            }
-
-            $this->issue->refresh();
-            Flux::toast(variant: 'warning', text: $e->errors()['status'][0]);
+            $this->warnOfStatus($e);
         }
 
-        if ($this->duplicateFrom !== null) {
-            $this->reset('duplicateFrom', 'search', 'originalId');
-            unset($this->matches);
-            $this->modal('duplicate')->close();
+        $this->closeBox();
+    }
+
+    /**
+     * Say why the page's status was out of date, and show the issue as it is now. Any other refusal is thrown again.
+     */
+    private function warnOfStatus(ValidationException $e): void
+    {
+        if (! isset($e->errors()['status'])) {
+            throw $e;
         }
+
+        $this->issue->refresh();
+        Flux::toast(variant: 'warning', text: $e->errors()['status'][0]);
+    }
+
+    /**
+     * Open the link box, keeping the status the page showed. Opening it shows the status as it is now, so the button then
+     * sends that one.
+     */
+    public function openLink(mixed $shown = null): void
+    {
+        $shown = is_string($shown) ? IssueStatus::tryFrom($shown) : null;
+
+        if ($shown === null) {
+            return;
+        }
+
+        $this->openBox('link');
+        $this->duplicateFrom = $shown->value;
+    }
+
+    /**
+     * Change the kind of link being added, keeping the search and the choice.
+     */
+    public function chooseLinkType(mixed $type = null): void
+    {
+        $type = is_string($type) ? IssueLinkType::tryFrom($type) : null;
+
+        if ($this->box !== 'link' || $type === null) {
+            return;
+        }
+
+        $this->linkType = $type;
+        $this->resetValidation();
+        unset($this->matches);
+    }
+
+    /**
+     * Add the link in the box. A refusal is left to show there.
+     */
+    public function addLink(): void
+    {
+        if ($this->box !== 'link' || $this->duplicateFrom === null) {
+            return;
+        }
+
+        $this->resetValidation();
+        $other = $this->chosenIssue(__('Say which issue to link.'));
+
+        if ($other === null) {
+            return;
+        }
+
+        // Making this issue a duplicate moves it, so an out-of-date page is refused as it is from the Status menu. One shown
+        // as a duplicate has its original replaced instead, if it's still one.
+        $from = IssueStatus::from($this->duplicateFrom);
+
+        if ($this->linkType === IssueLinkType::DuplicateOf && $from !== IssueStatus::Duplicate) {
+            $this->moveIssue($from, IssueStatus::Duplicate, $other);
+
+            return;
+        }
+
+        [$duplicate, $original] = match ($this->linkType) {
+            IssueLinkType::DuplicateOf => [$this->issue, $other],
+            IssueLinkType::DuplicatedBy => [$other, $this->issue],
+            default => [null, null],
+        };
+        $status = $duplicate?->status;
+        $replaced = $duplicate?->issuesLinkedAs(IssueLinkType::DuplicateOf)->first();
+
+        if ($duplicate !== null) {
+            $this->dispatch('triage-changed');
+        }
+
+        try {
+            $link = $this->linkType === IssueLinkType::DuplicateOf
+                ? app(ReplaceOriginal::class)->handle($this->actor(), $this->issue, $other)
+                : app(LinkIssues::class)->handle($this->actor(), $this->issue, $this->linkType, $other);
+        } catch (ValidationException $e) {
+            $this->warnOfStatus($e);
+            $this->closeBox();
+
+            return;
+        }
+
+        if (! $link->wasRecentlyCreated) {
+            $this->addError('link', __(':issue already has that link: :kind :other.', [
+                'issue' => $this->issue->identifier(),
+                'kind' => $this->linkType->label(),
+                'other' => $other->identifier(),
+            ]));
+
+            return;
+        }
+
+        $names = [
+            'issue' => $duplicate?->identifier(),
+            'original' => $original?->identifier(),
+            'replaced' => $replaced?->identifier(),
+            'status' => $status?->label(),
+        ];
+
+        Flux::toast(variant: 'success', text: match (true) {
+            $duplicate === null => __('Link to :issue added.', ['issue' => $other->identifier()]),
+            $replaced !== null => __(':issue is now a duplicate of :original, not :replaced.', $names),
+            $status === IssueStatus::Duplicate => __(':issue is now a duplicate of :original.', $names),
+            default => __(':issue moved from :status to Duplicate.', $names),
+        });
+
+        $this->closeBox();
+    }
+
+    /**
+     * Remove a link the issue has now. One that has already gone needs no message: its row goes.
+     */
+    public function removeLink(mixed $type = null, mixed $otherId = null): void
+    {
+        $type = is_string($type) ? IssueLinkType::tryFrom($type) : null;
+
+        if ($type === null) {
+            return;
+        }
+
+        // The button pressed goes with its row, so the focus moves to one that's always there.
+        $this->focus('add-link');
+
+        // Loaded together, so the queries don't grow with the links.
+        $this->issue->load(['outgoingLinks.relatedIssue', 'incomingLinks.issue']);
+
+        $other = $this->issue->issuesLinkedAs($type)->first(fn (Issue $linked): bool => $linked->id === $otherId);
+        $duplicate = match ($type) {
+            IssueLinkType::DuplicateOf => $this->issue,
+            IssueLinkType::DuplicatedBy => $other,
+            default => null,
+        };
+
+        if ($duplicate !== null) {
+            $this->dispatch('triage-changed');
+        }
+
+        $status = $duplicate?->status;
+
+        if ($other === null || ! app(UnlinkIssues::class)->handle($this->actor(), $this->issue, $type, $other)) {
+            return;
+        }
+
+        $text = __('Link to :issue removed.', ['issue' => $other->identifier()]);
+
+        if ($duplicate !== null && $duplicate->status !== $status) {
+            $text .= ' '.__(':issue moved back to :status.', ['issue' => $duplicate->identifier(), 'status' => $duplicate->status->label()]);
+        }
+
+        Flux::toast(variant: 'success', text: $text);
+    }
+
+    public function openParent(): void
+    {
+        $this->openBox('parent');
+    }
+
+    /**
+     * Set the parent chosen in the box, whatever it was before. A refusal is left to show there.
+     */
+    public function setParent(): void
+    {
+        if ($this->box !== 'parent') {
+            return;
+        }
+
+        $this->resetValidation();
+        $parent = $this->chosenIssue(__('Say which issue is the parent.'));
+
+        if ($parent === null) {
+            return;
+        }
+
+        if ($parent->id === $this->issue->parent_id) {
+            $this->addError('parent', __(':issue is already the parent.', ['issue' => $parent->identifier()]));
+
+            return;
+        }
+
+        app(SetIssueParent::class)->handle($this->actor(), $this->issue, $parent);
+
+        Flux::toast(variant: 'success', text: __('Parent set to :issue.', ['issue' => $parent->identifier()]));
+
+        $this->closeBox();
+    }
+
+    /**
+     * Remove the parent the issue has now, naming it, since the page may have shown another.
+     */
+    public function removeParent(): void
+    {
+        $this->focus('set-parent');
+
+        $parent = $this->issue->parent;
+
+        if ($parent === null) {
+            return;
+        }
+
+        app(SetIssueParent::class)->handle($this->actor(), $this->issue, null);
+
+        Flux::toast(variant: 'success', text: __(':issue is no longer the parent.', ['issue' => $parent->identifier()]));
     }
 
     public function setPriority(mixed $priority = null): void
@@ -427,14 +690,44 @@ new class extends Component
     }
 
     /**
-     * The issues the search finds to pick an original from.
+     * The issues the search finds to pick one from in the open box, with their originals when those are shown.
      *
      * @return Collection<int, Issue>
      */
     #[Computed]
     public function matches(): Collection
     {
-        return app(FindIssues::class)->handle($this->search, except: $this->issue);
+        $matches = app(FindIssues::class)->handle($this->search, except: $this->issue);
+
+        return $this->linkType !== IssueLinkType::DuplicatedBy ? $matches : $matches->load([
+            'outgoingLinks' => fn ($query) => $query->where('type', IssueLinkType::DuplicateOf),
+            'outgoingLinks.relatedIssue.project',
+        ]);
+    }
+
+    /**
+     * What adding the kind of link in the box will do besides linking the two, or null.
+     */
+    protected function linkNote(): ?string
+    {
+        if ($this->linkType === IssueLinkType::DuplicatedBy) {
+            return __("The issue you choose will move to Duplicate. If it's already a duplicate, this replaces its original.");
+        }
+
+        if ($this->linkType !== IssueLinkType::DuplicateOf) {
+            return null;
+        }
+
+        $original = $this->issue->issuesLinkedAs(IssueLinkType::DuplicateOf)->first();
+
+        return match (true) {
+            $original !== null => __(':issue is a duplicate of :original. This replaces that link.', [
+                'issue' => $this->issue->identifier(),
+                'original' => $original->identifier(),
+            ]),
+            $this->issue->status !== IssueStatus::Duplicate => __(':issue will move to Duplicate.', ['issue' => $this->issue->identifier()]),
+            default => null,
+        };
     }
 
     /**
@@ -459,9 +752,9 @@ new class extends Component
         ];
 
         return match (true) {
-            $change->field !== IssueField::Label => __('changed the :field from “:old” to “:new”', $values),
-            $change->old_value === null => __('added the label “:new”', $values),
-            default => __('removed the label “:old”', $values),
+            ! in_array($change->field, [IssueField::Label, IssueField::Link], true) => __('changed the :field from “:old” to “:new”', $values),
+            $change->old_value === null => __('added the :field “:new”', $values),
+            default => __('removed the :field “:old”', $values),
         };
     }
 
@@ -531,8 +824,19 @@ new class extends Component
             </div>
         @endif
 
+        {{-- Always there, for the focus to go to when a row is removed. --}}
+        <div class="flex flex-wrap gap-2">
+            <flux:button wire:click="openParent" id="set-parent" size="sm">{{ $issue->parent === null ? __('Set parent') : __('Change parent') }}</flux:button>
+            <flux:button wire:click="openLink('{{ $issue->status->value }}')" id="add-link" size="sm">{{ __('Add a link') }}</flux:button>
+        </div>
+
         @if ($issue->parent !== null)
-            <x-issue-list wire:key="parent" :heading="__('Parent')" :issues="[$issue->parent]" />
+            <x-issue-list
+                wire:key="parent"
+                :heading="__('Parent')"
+                :issues="[$issue->parent]"
+                :remove="fn (): array => ['name' => __('Remove parent'), 'call' => 'removeParent']"
+            />
         @endif
 
         @if ($issue->children->isNotEmpty())
@@ -541,7 +845,16 @@ new class extends Component
 
         @foreach (IssueLinkType::cases() as $type)
             @if (($linked = $issue->issuesLinkedAs($type))->isNotEmpty())
-                <x-issue-list wire:key="links-{{ $type->value }}" :heading="$type->label()" :issues="$linked" />
+                {{-- The kind is in the name because two issues can have two links. --}}
+                <x-issue-list
+                    wire:key="links-{{ $type->value }}"
+                    :heading="$type->label()"
+                    :issues="$linked"
+                    :remove="fn (Issue $other): array => [
+                        'name' => __('Remove link to :issue (:kind)', ['issue' => $other->identifier(), 'kind' => $type->label()]),
+                        'call' => sprintf('removeLink(\'%s\', %d)', $type->value, $other->id),
+                    ]"
+                />
             @endif
         @endforeach
 
@@ -593,7 +906,7 @@ new class extends Component
         class="min-w-0 space-y-5"
         aria-label="{{ __('Details') }}"
         wire:loading.class="opacity-60"
-        wire:target="move, markDuplicate, setPriority, setReporter, setInitiative, clearInitiative, addLabel, removeLabel"
+        wire:target="move, markDuplicate, addLink, removeLink, setPriority, setReporter, setInitiative, clearInitiative, addLabel, removeLabel"
     >
         <div class="space-y-1">
             <flux:text>{{ __('Status') }}</flux:text>
@@ -701,8 +1014,78 @@ new class extends Component
 
     <flux:modal name="duplicate" class="w-full max-w-lg">
         <form wire:submit="markDuplicate" class="space-y-6">
-            @if ($duplicateFrom !== null)
+            @if ($box === 'duplicate')
                 <x-duplicate-fields :issue="$issue" :matches="$this->matches" :search="$search" autofocus />
+            @endif
+        </form>
+    </flux:modal>
+
+    <flux:modal name="link" class="w-full max-w-lg">
+        <form wire:submit="addLink" class="space-y-6">
+            @if ($box === 'link')
+                <div class="space-y-2">
+                    <flux:heading size="lg">{{ __('Add a link to :issue', ['issue' => $issue->identifier()]) }}</flux:heading>
+                    <flux:text class="wrap-anywhere">{{ $issue->title }}</flux:text>
+                </div>
+
+                <div class="space-y-2">
+                    <flux:label>{{ __('Kind of link') }}</flux:label>
+                    <x-field-menu id="link-kind" :name="__('Kind of link')" :value="$linkType->label()" autofocus>
+                        @foreach (IssueLinkType::cases() as $type)
+                            <x-menu-choice
+                                wire:key="link-type-{{ $type->value }}"
+                                wire:click="chooseLinkType('{{ $type->value }}')"
+                                :chosen="$type === $linkType"
+                            >{{ $type->label() }}</x-menu-choice>
+                        @endforeach
+                    </x-field-menu>
+
+                    {{-- Always there, so that what it says is read aloud when it changes. --}}
+                    <flux:text id="link-note" aria-live="polite">{{ $this->linkNote() }}</flux:text>
+                </div>
+
+                <x-issue-picker
+                    :issue="$issue"
+                    :matches="$this->matches"
+                    :search="$search"
+                    :label="__('Issue to link')"
+                    :show-originals="$linkType === IssueLinkType::DuplicatedBy"
+                />
+
+                <flux:error name="link" />
+
+                {{-- Not a submit button, for the reason in x-duplicate-fields. --}}
+                <div class="flex justify-end gap-2">
+                    <flux:modal.close>
+                        <flux:button variant="ghost">{{ __('Cancel') }}</flux:button>
+                    </flux:modal.close>
+
+                    <flux:button wire:click="addLink" variant="primary">{{ __('Add link') }}</flux:button>
+                </div>
+            @endif
+        </form>
+    </flux:modal>
+
+    <flux:modal name="parent" class="w-full max-w-lg">
+        <form wire:submit="setParent" class="space-y-6">
+            @if ($box === 'parent')
+                <div class="space-y-2">
+                    <flux:heading size="lg">{{ $issue->parent === null ? __('Set the parent of :issue', ['issue' => $issue->identifier()]) : __('Change the parent of :issue', ['issue' => $issue->identifier()]) }}</flux:heading>
+                    <flux:text class="wrap-anywhere">{{ $issue->title }}</flux:text>
+                </div>
+
+                <x-issue-picker :issue="$issue" :matches="$this->matches" :search="$search" :label="__('Parent issue')" autofocus />
+
+                <flux:error name="parent" />
+
+                {{-- Not a submit button, for the reason in x-duplicate-fields. --}}
+                <div class="flex justify-end gap-2">
+                    <flux:modal.close>
+                        <flux:button variant="ghost">{{ __('Cancel') }}</flux:button>
+                    </flux:modal.close>
+
+                    <flux:button wire:click="setParent" variant="primary">{{ __('Set parent') }}</flux:button>
+                </div>
             @endif
         </form>
     </flux:modal>

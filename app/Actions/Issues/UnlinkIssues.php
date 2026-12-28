@@ -10,8 +10,8 @@ use App\Models\IssueLink;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Removes a link between two issues, naming it from either end as LinkIssues does, and touches both. Removing a link
- * that isn't there changes nothing.
+ * Removes a link between two issues, naming it from either end as LinkIssues does, touches both, and keeps the change on
+ * both with whoever made it (a person or a program). Removing a link that isn't there changes nothing.
  *
  * Removing a "duplicate of" link also takes the duplicate out of Duplicate, back to the status it had before, or to
  * Triage if there's no record of one. The move is kept with the actor, like any other.
@@ -26,7 +26,7 @@ class UnlinkIssues
         [$fromId, $toId, $type] = $type->asStored($issue->id, $other->id);
 
         $removed = DB::transaction(function () use ($actor, $type, $fromId, $toId): bool {
-            $locked = Issue::query()->whereKey([$fromId, $toId])->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $locked = Issue::lockTogether([$fromId, $toId]);
 
             $link = IssueLink::query()
                 ->where(['issue_id' => $fromId, 'related_issue_id' => $toId, 'type' => $type])
@@ -36,15 +36,17 @@ class UnlinkIssues
                 return false;
             }
 
+            [$from, $to] = [$locked[$fromId], $locked[$toId]];
+
             $link->delete();
+            $from->touch();
+            $to->touch();
+            $from->recordLinkChange($type, $to, added: false, actor: $actor);
 
-            $from = $locked[$fromId];
-
+            // After the link's change, so the move is never the older of the two in the list of changes.
             if ($type === IssueLinkType::DuplicateOf && $from->status === IssueStatus::Duplicate) {
                 $from->recordStatus($this->statusBeforeDuplicate($from), $actor);
             }
-
-            $locked->each->touch();
 
             return true;
         }, attempts: 3);

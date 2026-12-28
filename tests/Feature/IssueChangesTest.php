@@ -13,6 +13,9 @@ use App\Actions\Issues\LinkIssues;
 use App\Actions\Issues\ListIssueChanges;
 use App\Actions\Issues\MoveIssue;
 use App\Actions\Issues\RemoveIssueLabels;
+use App\Actions\Issues\SetIssueParent;
+use App\Actions\Issues\TriageIssue;
+use App\Actions\Issues\UnlinkIssues;
 use App\Contracts\Actor;
 use App\Enums\IssueField;
 use App\Enums\IssueLinkType;
@@ -330,6 +333,49 @@ describe('listing', function () {
             ->and($changes->map(fn (IssueStatusChange|IssueChange $change): bool => $change->actor->is($program))->all())
             ->toBe([false, false, true, false, true])
             ->and($hasMore)->toBeFalse();
+    });
+
+    test('a move to or from Duplicate is listed above its link, however it was made', function (Closure $mark, Closure $leave) {
+        $issue = Issue::factory()->inProject($this->project)->create();
+        $original = Issue::factory()->inProject($this->project)->create();
+        $listed = fn (): array => app(ListIssueChanges::class)->handle($issue)['changes']
+            ->map(fn (IssueStatusChange|IssueChange $change): array => $change instanceof IssueStatusChange
+                ? [$change->from_status, $change->to_status]
+                : [$change->old_value, $change->new_value])
+            ->all();
+
+        $mark->call($this, $issue, $original);
+        $marked = [[IssueStatus::Triage, IssueStatus::Duplicate], [null, 'Duplicate of HUB-2']];
+        expect($listed())->toBe($marked);
+
+        $this->travel(1)->minutes();
+        $leave->call($this, $issue, $original);
+        expect($listed())->toBe([[IssueStatus::Duplicate, IssueStatus::Triage], ['Duplicate of HUB-2', null], ...$marked]);
+    })->with([
+        'the issue page' => [fn (Issue $issue, Issue $original) => app(MoveIssue::class)
+            ->handle($this->person, $issue, IssueStatus::Triage, IssueStatus::Duplicate, $original)],
+        'triage' => [fn (Issue $issue, Issue $original) => app(TriageIssue::class)
+            ->handle($this->person, $issue, IssueStatus::Duplicate, $original)],
+        'a link' => [fn (Issue $issue, Issue $original) => app(LinkIssues::class)
+            ->handle($this->person, $issue, IssueLinkType::DuplicateOf, $original)],
+    ])->with([
+        'moved out' => [fn (Issue $issue) => app(MoveIssue::class)
+            ->handle($this->person, $issue, IssueStatus::Duplicate, IssueStatus::Triage)],
+        'link removed' => [fn (Issue $issue, Issue $original) => app(UnlinkIssues::class)
+            ->handle($this->person, $issue, IssueLinkType::DuplicateOf, $original)],
+    ]);
+
+    test('a kept link and parent keep their words when the other issue is renamed', function () {
+        [$issue, $other] = Issue::factory()->count(2)->inProject($this->project)->create();
+        app(LinkIssues::class)->handle($this->person, $issue, IssueLinkType::Blocks, $other);
+        app(SetIssueParent::class)->handle($this->person, $issue, $other);
+
+        app(ChangeIssueTitle::class)->handle($this->person, $other, 'Another title');
+
+        expect(keptChanges($issue))->toBe([
+            [IssueField::Link, null, 'Blocks HUB-2'],
+            [IssueField::Parent, null, 'HUB-2'],
+        ]);
     });
 
     test('edits of the description are listed in their place without their text, but not the one the issue came with', function () {

@@ -3,10 +3,15 @@
 use App\Actions\Issues\ChangeIssueStatus;
 use App\Actions\Issues\CreateIssue;
 use App\Actions\Issues\LinkIssues;
+use App\Actions\Issues\MoveIssue;
+use App\Actions\Issues\ReplaceOriginal;
 use App\Actions\Issues\UnlinkIssues;
+use App\Contracts\Actor;
+use App\Enums\IssueField;
 use App\Enums\IssueLinkType;
 use App\Enums\IssueStatus;
 use App\Models\Issue;
+use App\Models\IssueChange;
 use App\Models\IssueLink;
 use App\Models\Program;
 use App\Models\Project;
@@ -54,6 +59,39 @@ function storedLinks(): array
         ->all();
 }
 
+/**
+ * An issue's kept links added and removed, oldest first, as `[old value, new value]`.
+ *
+ * @return list<array{string|null, string|null}>
+ */
+function keptLinks(Issue $issue): array
+{
+    return $issue->fieldChanges()->where('field', IssueField::Link)->get()
+        ->map(fn (IssueChange $change): array => [$change->old_value, $change->new_value])
+        ->all();
+}
+
+/**
+ * The ids in each query for several issues that ran before the first write.
+ *
+ * @return list<list<int>>
+ */
+function issuesReadTogetherFirst(Closure $change): array
+{
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    $change();
+    DB::disableQueryLog();
+
+    $reads = collect(DB::getQueryLog())->pluck('query')
+        ->takeUntil(fn (string $sql): bool => preg_match('/^(insert|update|delete)/', $sql) === 1)
+        ->map(fn (string $sql): ?string => preg_match('/from "issues" where "issues"."id" in \(([\d, ]+)\) order by "id" asc/', $sql, $found) === 1 ? $found[1] : null)
+        ->filter();
+
+    return $reads->map(fn (string $ids): array => collect(explode(', ', $ids))->map(fn (string $id): int => (int) $id)->sort()->values()->all())
+        ->values()->all();
+}
+
 dataset('link types', IssueLinkType::cases());
 
 test('each type shows from both ends and is one row', function (IssueLinkType $type) {
@@ -65,6 +103,32 @@ test('each type shows from both ends and is one row', function (IssueLinkType $t
         ->and(IssueLink::query()->count())->toBe(1)
         ->and($link->type->isStored())->toBeTrue();
 })->with('link types');
+
+test('a link added and removed is kept on both issues, each from its own end, with who and when', function (IssueLinkType $type, Actor $actor, bool $fromTheOtherEnd) {
+    $this->freezeSecond();
+    [$from, $kind, $to] = $fromTheOtherEnd ? [$this->b, $type->inverse(), $this->a] : [$this->a, $type, $this->b];
+    [$onA, $onB] = ["{$type->label()} CTLN-1", "{$type->inverse()->label()} HUB-1"];
+    $newest = fn (Issue $issue): IssueChange => $issue->fieldChanges()->reorder('id', 'desc')->firstOrFail();
+
+    foreach (['link', 'unlink'] as $step) {
+        $this->travel(1)->hours();
+        $step === 'link'
+            ? app(LinkIssues::class)->handle($actor, $from, $kind, $to)
+            : app(UnlinkIssues::class)->handle($actor, $from, $kind, $to);
+
+        foreach ([$this->a, $this->b] as $issue) {
+            expect($newest($issue)->actor->is($actor))->toBeTrue()
+                ->and($newest($issue)->created_at->equalTo(now()))->toBeTrue()
+                ->and($issue->fresh()->updated_at->equalTo(now()))->toBeTrue();
+        }
+    }
+
+    expect(keptLinks($this->a))->toBe([[null, $onA], [$onA, null]])
+        ->and(keptLinks($this->b))->toBe([[null, $onB], [$onB, null]]);
+})->with('link types')->with([
+    'a person' => [fn (): Actor => User::factory()->create()],
+    'a program' => [fn (): Actor => Program::factory()->create()],
+])->with(['from the same end' => false, 'from the other end' => true]);
 
 test('each type can be removed from either end, and is then gone from both', function (IssueLinkType $type, bool $fromTheOtherEnd) {
     ($this->link)($this->a, $type, $this->b);
@@ -240,6 +304,101 @@ describe('duplicates', function () {
             ->and(storedLinks())->toBe($links)
             ->and($c->fresh()->status)->toBe(IssueStatus::Triage);
     });
+
+    test('replacing an original is kept as a removal and then an addition, on each issue it touches', function () {
+        $program = Program::factory()->create();
+        $c = ($this->make)();
+        ($this->link)($this->a, IssueLinkType::DuplicateOf, $this->b);
+        IssueChange::query()->delete();
+        $this->travel(1)->hours();
+
+        app(LinkIssues::class)->handle($program, $this->a, IssueLinkType::DuplicateOf, $c);
+
+        expect(keptLinks($this->a))->toBe([['Duplicate of CTLN-1', null], [null, 'Duplicate of HUB-2']])
+            ->and(keptLinks($this->b))->toBe([['Duplicated by HUB-1', null]])
+            ->and(keptLinks($c))->toBe([[null, 'Duplicated by HUB-1']])
+            ->and(IssueChange::query()->get()->every(fn (IssueChange $change): bool => $change->actor->is($program)))->toBeTrue();
+    });
+
+    test('moving out of Duplicate keeps the removed link on both issues, at the time of the move', function () {
+        $this->freezeSecond();
+        $program = Program::factory()->create();
+        ($this->link)($this->a, IssueLinkType::DuplicateOf, $this->b);
+        IssueChange::query()->delete();
+        $this->travel(1)->hours();
+
+        app(ChangeIssueStatus::class)->handle($program, $this->a, IssueStatus::Todo);
+
+        expect(keptLinks($this->a))->toBe([['Duplicate of CTLN-1', null]])
+            ->and(keptLinks($this->b))->toBe([['Duplicated by HUB-1', null]])
+            ->and(IssueChange::query()->get()->every(
+                fn (IssueChange $change): bool => $change->actor->is($program) && $change->created_at->equalTo(now()),
+            ))->toBeTrue();
+    });
+
+    test('a repeat, a missing link and a refusal keep nothing, and a refused replacement leaves the original', function () {
+        ($this->link)($this->a, IssueLinkType::DuplicateOf, $this->b);
+        $c = ($this->make)();
+        ($this->link)($c, IssueLinkType::DuplicateOf, $this->a);
+        $links = storedLinks();
+        $kept = IssueChange::query()->count();
+
+        ($this->link)($this->b, IssueLinkType::DuplicatedBy, $this->a);
+        ($this->unlink)($this->a, IssueLinkType::Blocks, $this->b);
+
+        expect(refusal(fn () => ($this->link)($this->a, IssueLinkType::Related, $this->a)))->toHaveKey('link')
+            ->and(refusal(fn () => ($this->link)($this->a, IssueLinkType::DuplicateOf, $c)))->toHaveKey('link')
+            ->and(storedLinks())->toBe($links)
+            ->and(IssueChange::query()->count())->toBe($kept);
+    });
+
+    test('replacing an original from a page needs the issue to be in Duplicate still, whatever the model says', function () {
+        $c = ($this->make)();
+        ($this->link)($this->a, IssueLinkType::DuplicateOf, $this->b);
+        $shown = $this->a->fresh();
+
+        $repeat = app(ReplaceOriginal::class)->handle($this->person, $shown, $this->b);
+        $link = app(ReplaceOriginal::class)->handle($this->person, $shown, $c);
+        expect([$repeat->wasRecentlyCreated, $link->wasRecentlyCreated])->toBe([false, true])
+            ->and(storedLinks())->toBe([[$this->a->id, 'duplicate_of', $c->id]]);
+
+        app(ChangeIssueStatus::class)->handle($this->person, $this->a, IssueStatus::Done);
+        $kept = IssueChange::query()->count();
+
+        expect($shown->status)->toBe(IssueStatus::Duplicate)
+            ->and(refusal(fn () => app(ReplaceOriginal::class)->handle($this->person, $shown, $this->b)))
+            ->toBe(['status' => ["HUB-1 is already in Done, so it wasn't moved."]])
+            ->and($this->a->fresh()->status)->toBe(IssueStatus::Done)
+            ->and(storedLinks())->toBe([])
+            ->and(IssueChange::query()->count())->toBe($kept);
+    });
+
+    // SQLite takes no row locks, so this shows only that the rows to lock are asked for in one query, before any change.
+    test('the current original is locked together with the other issues', function (Closure $change, array $names) {
+        $c = ($this->make)();
+        ($this->link)($c, IssueLinkType::DuplicateOf, $this->b);
+        $ids = ['a' => $this->a->id, 'b' => $this->b->id, 'c' => $c->id];
+
+        $reads = issuesReadTogetherFirst(fn () => $change->call($this, $c));
+
+        expect($reads[0])->toBe(array_values(array_intersect_key($ids, array_flip($names))));
+    })->with([
+        'replacing it' => [function (Issue $c) {
+            app(LinkIssues::class)->handle($this->person, $c, IssueLinkType::DuplicateOf, $this->a);
+        }, ['a', 'b', 'c']],
+        'replacing it from the other end' => [function (Issue $c) {
+            app(LinkIssues::class)->handle($this->person, $this->a, IssueLinkType::DuplicatedBy, $c);
+        }, ['a', 'b', 'c']],
+        'replacing it from a page' => [function (Issue $c) {
+            app(ReplaceOriginal::class)->handle($this->person, $c, $this->a);
+        }, ['a', 'b', 'c']],
+        'moving out of Duplicate' => [function (Issue $c) {
+            app(ChangeIssueStatus::class)->handle($this->person, $c, IssueStatus::Todo);
+        }, ['b', 'c']],
+        'moving out of Duplicate from a page' => [function (Issue $c) {
+            app(MoveIssue::class)->handle($this->person, $c, IssueStatus::Duplicate, IssueStatus::Todo);
+        }, ['b', 'c']],
+    ]);
 
     test('a chain is allowed', function () {
         $c = ($this->make)();

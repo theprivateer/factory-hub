@@ -5,10 +5,13 @@ use App\Actions\Issues\ChangeIssueStatus;
 use App\Actions\Issues\CreateIssue;
 use App\Actions\Issues\RemoveIssueLabels;
 use App\Actions\Issues\SetIssueParent;
+use App\Contracts\Actor;
+use App\Enums\IssueField;
 use App\Enums\IssuePriority;
 use App\Enums\IssueStatus;
 use App\Models\Initiative;
 use App\Models\Issue;
+use App\Models\IssueChange;
 use App\Models\Label;
 use App\Models\LabelGroup;
 use App\Models\Program;
@@ -392,8 +395,9 @@ describe('parents', function () {
     test("an issue can't be its own parent", function () {
         $issue = makeIssue($this->project, $this->person);
 
-        expect(refusal(fn () => app(SetIssueParent::class)->handle($issue, $issue)))
-            ->toBe(['parent' => ["An issue can't be its own parent."]]);
+        expect(refusal(fn () => app(SetIssueParent::class)->handle($this->person, $issue, $issue)))
+            ->toBe(['parent' => ["An issue can't be its own parent."]])
+            ->and(IssueChange::query()->count())->toBe(0);
     });
 
     test("an issue can't be put under its child or its grandchild", function () {
@@ -401,23 +405,62 @@ describe('parents', function () {
         $child = makeIssue($this->project, $this->person, 'Child', ['parent' => $top]);
         $grandchild = makeIssue($this->project, $this->person, 'Grandchild', ['parent' => $child]);
 
-        expect(refusal(fn () => app(SetIssueParent::class)->handle($top, $child)))
+        expect(refusal(fn () => app(SetIssueParent::class)->handle($this->person, $top, $child)))
             ->toBe(['parent' => ["HUB-2 is under HUB-1, so it can't be its parent."]])
-            ->and(refusal(fn () => app(SetIssueParent::class)->handle($top, $grandchild)))
+            ->and(refusal(fn () => app(SetIssueParent::class)->handle($this->person, $top, $grandchild)))
             ->toBe(['parent' => ["HUB-3 is under HUB-1, so it can't be its parent."]])
-            ->and($top->fresh()->parent_id)->toBeNull();
+            ->and($top->fresh()->parent_id)->toBeNull()
+            ->and(IssueChange::query()->count())->toBe(0);
     });
 
     test('a parent can be in another project, and null clears it', function () {
         $issue = makeIssue($this->project, $this->person);
         $elsewhere = makeIssue(Project::factory()->create(), $this->person);
 
-        app(SetIssueParent::class)->handle($issue, $elsewhere);
+        app(SetIssueParent::class)->handle($this->person, $issue, $elsewhere);
 
         expect($issue->fresh()->parent_id)->toBe($elsewhere->id);
 
-        app(SetIssueParent::class)->handle($issue, null);
+        app(SetIssueParent::class)->handle($this->person, $issue, null);
 
         expect($issue->fresh()->parent_id)->toBeNull();
+    });
+
+    test('setting, changing and clearing a parent are kept on the sub-issue only, with who and when', function (Actor $actor) {
+        $this->freezeSecond();
+        [$issue, $first, $second] = [
+            makeIssue($this->project, $this->person),
+            makeIssue($this->project, $this->person),
+            makeIssue($this->project, $this->person),
+        ];
+
+        foreach ([$first, $second, null] as $parent) {
+            $this->travel(1)->hours();
+            app(SetIssueParent::class)->handle($actor, $issue, $parent);
+            expect($issue->fieldChanges()->reorder('id', 'desc')->first()->created_at->equalTo($issue->fresh()->updated_at))->toBeTrue();
+        }
+
+        $kept = IssueChange::query()->orderBy('id')->get();
+        expect($kept->map(fn (IssueChange $change): array => [$change->issue_id, $change->field, $change->old_value, $change->new_value])->all())->toBe([
+            [$issue->id, IssueField::Parent, null, 'HUB-2'],
+            [$issue->id, IssueField::Parent, 'HUB-2', 'HUB-3'],
+            [$issue->id, IssueField::Parent, 'HUB-3', null],
+        ])->and($kept->every(fn (IssueChange $change): bool => $change->actor->is($actor)))->toBeTrue();
+    })->with([
+        'a person' => [fn (): Actor => User::factory()->create()],
+        'a program' => [fn (): Actor => Program::factory()->create()],
+    ]);
+
+    test('the parent it already has, one it starts with, and no parent again keep nothing', function () {
+        $parent = makeIssue($this->project, $this->person);
+        $child = makeIssue($this->project, $this->person, 'Child', ['parent' => $parent]);
+        $updated = $child->fresh()->updated_at;
+
+        $this->travel(1)->hours();
+        app(SetIssueParent::class)->handle($this->person, $child, $parent);
+        app(SetIssueParent::class)->handle($this->person, $parent, null);
+
+        expect(IssueChange::query()->count())->toBe(0)
+            ->and($child->fresh()->updated_at->equalTo($updated))->toBeTrue();
     });
 });
