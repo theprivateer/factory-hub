@@ -611,6 +611,17 @@ test('a full page of comments made of ids fits in the memory a web request has, 
         ->and($result->output())->toBe('10 formatted, 40 as written, '.(10 * LinkIssueIdentifiers::MAX_LINKS).' issue links');
 });
 
+test('a page of many short comments made of ids fits in the memory a web request has, with 5,000 links in all', function (array $arguments, string $shown) {
+    $result = Process::run([PHP_BINARY, '-d', 'memory_limit=128M', base_path('tests/Fixtures/render-comments.php'), DB::connection()->getDatabaseName(), 'short-ids', ...$arguments]);
+
+    expect($result->successful())->toBeTrue(Str::limit($result->output().$result->errorOutput(), 1_000))
+        ->and($result->output())->toBe($shown);
+})->with([
+    'the comments' => [[], '50 formatted, 0 as written, 5000 issue links'],
+    // The description is formatted too, with its own 500.
+    'the whole issue page' => [['page'], '51 formatted, 0 as written, 5500 issue links'],
+]);
+
 test('the sample shows both kinds of section', function () {
     $page = renderedPage(file_get_contents(base_path('tests/Fixtures/sample.md')));
 
@@ -715,7 +726,7 @@ describe('issue ids', function () {
         'the text of a link' => ['[see HUB-1 now](https://example.com/page)'],
         'the text of a link, in italics' => ['[see *HUB-1* now](/somewhere)'],
         'a bare address' => ['https://example.com/issue/HUB-1'],
-        'an address that is not a link' => ['[https://example.com/issue/HUB-1/paint'],
+        'a bare address with the id after =' => ['https://example.com/?issue=HUB-1'],
         'an address in angle brackets' => ['<https://example.com/?issue=HUB-1>'],
         'the description of an image of Hub\'s' => ['![HUB-1](/a.png)'],
         'the description of an image from elsewhere' => ['![the HUB-1 gate](https://example.com/a.png)'],
@@ -755,12 +766,20 @@ describe('issue ids', function () {
             ->and(queriesMade(fn () => renderMarkdown(str_pad('HUB-1', RenderMarkdown::MAX_BYTES + 1, ' word'))))->toBe(0);
     });
 
+    // The description's ids aren't links either way, but they mustn't count towards the limit.
+    test('ids in an image description take none of a text\'s links', function () {
+        mentionable();
+
+        expect(issueLinks('!['.str_repeat('HUB-1 ', LinkIssueIdentifiers::MAX_LINKS).'](/a.png) HUB-1'))->toBe(['HUB-1']);
+    });
+
+    // The real id is what gets the ids looked up, so the pattern is tried on the other.
     test('what only looks like an id of an issue stays text', function (string $markdown) {
         mentionable();
 
-        $page = renderedPage($markdown);
+        $page = renderedPage("{$markdown}\n\nHUB-1");
 
-        expect($page->querySelectorAll('a[title]'))->toHaveCount(0);
+        expect($page->querySelectorAll('a[title]'))->toHaveCount(1);
     })->with([
         'a missing issue' => ['HUB-2'],
         'UTF-8' => ['UTF-8'],
@@ -773,6 +792,7 @@ describe('issue ids', function () {
         'a branch name' => ['feature/HUB-1-gate'],
         'a file' => ['docs/HUB-1.md'],
         'after a letter' => ['XHUB-1'],
+        'after a small letter' => ['xHUB-1'],
         'after an accented letter' => ['éHUB-1'],
         'after a digit' => ['2HUB-1'],
         'after an underscore' => ['a_HUB-1'],

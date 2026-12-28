@@ -20,6 +20,7 @@ use App\Models\LabelGroup;
 use App\Models\Program;
 use App\Models\Project;
 use App\Models\User;
+use Dom\Element;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
@@ -1054,6 +1055,29 @@ test('comments that mention issues are looked up together, however many there ar
     $add(18);
 
     expect($queries())->toBe($two);
+});
+
+test('a page of comments links 5,000 ids at most, in page order, on every render and in its comments alone', function () {
+    $identifier = $this->issue->identifier();
+    // Nine comments use 4,500, at 500 each, and the tenth 300 more, which leaves the eleventh 200.
+    foreach ([...array_fill(0, 9, 600), 300, 600] as $ids) {
+        Comment::factory()->for($this->issue)->by($this->person)->create(['body' => str_repeat("{$identifier} ", $ids)]);
+    }
+    $linksInEach = fn (Testable $page): array => array_map(
+        fn (Element $comment): int => $comment->querySelectorAll('.markdown a[title]')->length,
+        iterator_to_array(issueDocument($page)->querySelectorAll('section li'), false),
+    );
+    $expected = [...array_fill(0, 9, 500), 300, 200];
+
+    $page = Livewire::test('issue-comments', ['issue' => $this->issue]);
+    expect($linksInEach($page))->toBe($expected);
+
+    expect($linksInEach($page->call('$refresh')))->toBe($expected);
+
+    $page->set('body', "And {$identifier}.")->call('add')->assertHasNoErrors();
+    expect($linksInEach($page))->toBe([...$expected, 0]);
+
+    expect(app(RenderMarkdown::class)->handle($identifier)->toHtml())->toContain('<a ');
 });
 
 test('the number of queries does not grow with the comments, links, sub-issues, labels or changes', function () {

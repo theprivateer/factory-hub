@@ -13,7 +13,8 @@ use League\CommonMark\Node\Node;
  * Turns issue identifiers, such as `HUB-5`, in a parsed document into links to the issues. It works on text alone, so
  * code is left as it is, and so are the text of a link (an address too) and an image's description.
  *
- * Make one for each text: it counts its links, up to MAX_LINKS, across the text's sections.
+ * Make one for each text: it counts its links, up to MAX_LINKS, across the text's sections. A page with many texts
+ * gives them one LinkAllowance to share too.
  */
 class LinkIssueIdentifiers
 {
@@ -35,7 +36,7 @@ class LinkIssueIdentifiers
     /**
      * @param  array<string, Issue>  $issues  by identifier, from FindMentionedIssues
      */
-    public function __construct(private array $issues) {}
+    public function __construct(private array $issues, private ?LinkAllowance $allowance = null) {}
 
     public function __invoke(DocumentParsedEvent $event): void
     {
@@ -74,7 +75,7 @@ class LinkIssueIdentifiers
 
     private function link(Text $node): void
     {
-        if ($this->links >= self::MAX_LINKS) {
+        if ($this->isFull()) {
             return;
         }
 
@@ -96,7 +97,10 @@ class LinkIssueIdentifiers
             $parts[] = $this->linkTo($this->issues[$identifier], $identifier);
             $from = $offset + strlen($identifier);
 
-            if (++$this->links >= self::MAX_LINKS) {
+            $this->links++;
+            $this->allowance?->use();
+
+            if ($this->isFull()) {
                 break;
             }
         }
@@ -114,6 +118,11 @@ class LinkIssueIdentifiers
         }
 
         $node->detach();
+    }
+
+    private function isFull(): bool
+    {
+        return $this->links >= self::MAX_LINKS || $this->allowance?->isUsedUp();
     }
 
     private function linkTo(Issue $issue, string $identifier): Link

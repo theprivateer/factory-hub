@@ -2,6 +2,7 @@
 
 use App\Actions\Issues\AddComment;
 use App\Actions\Issues\FindMentionedIssues;
+use App\Actions\Markdown\LinkAllowance;
 use App\Actions\Markdown\RenderMarkdown;
 use App\Models\Comment;
 use App\Models\Issue;
@@ -25,6 +26,12 @@ new class extends Component
      * page of long comments can't use up the request's memory.
      */
     public const int FORMATTED_BYTES = 500 * 1024;
+
+    /**
+     * The most issue links in all the comments on a page, given out in page order. Many comments of nothing but ids, each
+     * within its own limit, would otherwise make a page too big for the request's memory.
+     */
+    public const int MAX_LINKS = 5_000;
 
     /**
      * How long after a comment is added a press on the emptied box is taken as the second of a double click.
@@ -170,12 +177,21 @@ new class extends Component
 
         return app(FindMentionedIssues::class)->handle($bodies);
     }
+
+    /**
+     * A new one for each render, since every render formats every comment again.
+     */
+    protected function linkAllowance(): LinkAllowance
+    {
+        return new LinkAllowance(self::MAX_LINKS);
+    }
 };
 ?>
 
 <section class="space-y-4" aria-labelledby="comments">
     @php($formattedIds = $this->formattedIds())
     @php($mentionedIssues = $this->mentionedIssues($formattedIds))
+    @php($linkAllowance = $this->linkAllowance())
 
     <flux:heading id="comments" level="2" size="lg" tabindex="-1">{{ __('Comments') }}</flux:heading>
 
@@ -192,7 +208,7 @@ new class extends Component
 
                     {{-- Left alone by updates, which would close a section someone has opened. A comment never changes. --}}
                     <div wire:ignore wire:key="comment-{{ $comment->id }}-body">
-                        <x-markdown :content="$comment->body" :as-written="! in_array($comment->id, $formattedIds, true)" :issues="$mentionedIssues" />
+                        <x-markdown :content="$comment->body" :as-written="! in_array($comment->id, $formattedIds, true)" :issues="$mentionedIssues" :link-allowance="$linkAllowance" />
                     </div>
                 </li>
             @endforeach

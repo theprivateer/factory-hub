@@ -56,11 +56,12 @@ class RenderMarkdown
      * `$asWritten` leaves the text unformatted whatever its length, for a page that has formatted as much as it can.
      *
      * `$issues` are the ones the text could mention, from FindMentionedIssues, for a page that looks them up once for
-     * all its texts. Left null, they're looked up here.
+     * all its texts. Left null, they're looked up here. Such a page also limits the links in all of them together, with
+     * one `$linkAllowance`.
      *
      * @param  array<string, Issue>|null  $issues
      */
-    public function handle(?string $markdown, bool $asWritten = false, ?array $issues = null): HtmlString
+    public function handle(?string $markdown, bool $asWritten = false, ?array $issues = null, ?LinkAllowance $linkAllowance = null): HtmlString
     {
         $markdown ??= '';
 
@@ -77,7 +78,7 @@ class RenderMarkdown
         $issues ??= $this->findMentionedIssues->handle([$markdown]);
 
         if ($issues !== []) {
-            $converter->getEnvironment()->addEventListener(DocumentParsedEvent::class, new LinkIssueIdentifiers($issues));
+            $converter->getEnvironment()->addEventListener(DocumentParsedEvent::class, new LinkIssueIdentifiers($issues, $linkAllowance));
         }
 
         $html = $this->render($pieces, $converter);
