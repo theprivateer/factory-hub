@@ -83,7 +83,7 @@ test('Admin opens with its heading, its title and its sections', function () {
     $response = $this->actingAs(User::factory()->admin()->create())->get('/admin')->assertOk();
 
     expect(shownTexts($response->getContent(), 'h1'))->toBe(['Admin'])
-        ->and(shownTexts($response->getContent(), 'main h2, [data-flux-main] h2'))->toBe(['People', 'Programs'])
+        ->and(shownTexts($response->getContent(), 'main h2, [data-flux-main] h2'))->toBe(['People', 'Programs', 'Connections'])
         ->and(issueDocument($response->getContent())->title)->toBe('Admin - '.config('app.name'));
 });
 

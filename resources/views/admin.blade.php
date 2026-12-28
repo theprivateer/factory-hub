@@ -5,5 +5,6 @@
 
         <livewire:admin-people />
         <livewire:admin-programs />
+        <livewire:admin-connections />
     </div>
 </x-layouts::app>
