@@ -20,6 +20,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 /**
  * An issue: numbered in its project (HUB-5), with a reporter (the person it came from; there's no assignee), a status,
@@ -282,6 +283,22 @@ class Issue extends Model
             ->lockForUpdate()
             ->get()
             ->keyBy(fn (self $issue): int => $issue->id);
+    }
+
+    /**
+     * Refuse a change when the issue has left the status it was shown in, so an out-of-date page can't undo a move.
+     *
+     * Call it inside a transaction, on the row lockTogether() gave.
+     *
+     * @throws ValidationException with `status`
+     */
+    public function ensureStillIn(IssueStatus $shown): void
+    {
+        if ($this->status !== $shown) {
+            throw ValidationException::withMessages([
+                'status' => "{$this->identifier()} is already in {$this->status->label()}, so it wasn't moved.",
+            ]);
+        }
     }
 
     /**

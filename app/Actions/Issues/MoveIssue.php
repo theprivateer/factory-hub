@@ -42,11 +42,7 @@ class MoveIssue
 
             $current = $locked->get($issue->id) ?? throw (new ModelNotFoundException)->setModel(Issue::class, [$issue->id]);
 
-            if ($current->status !== $from) {
-                throw ValidationException::withMessages([
-                    'status' => "{$current->identifier()} is already in {$current->status->label()}, so it wasn't moved.",
-                ]);
-            }
+            $current->ensureStillIn($from);
 
             if ($original !== null) {
                 $this->linkIssues->handle($actor, $current, IssueLinkType::DuplicateOf, $original);

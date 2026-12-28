@@ -5,9 +5,10 @@
 <section {{ $attributes->class('space-y-2') }}>
     <flux:heading level="2">{{ $heading }}</flux:heading>
 
-    {{-- The rows move up when one goes, so the second click of a double click could remove the next. It goes no further. --}}
+    {{-- The rows move up when one goes, so the second click of a double click could remove the next. It goes no further.
+         Only on the buttons: wire:navigate needs every click on a title, or the browser follows the link itself. --}}
     <ul
-        @if ($remove !== null) x-on:click.capture="if ($event.detail > 1) $event.stopPropagation()" @endif
+        @if ($remove !== null) x-on:click.capture="if ($event.detail > 1 && $event.target.closest('button')) $event.stopPropagation()" @endif
         class="divide-y divide-zinc-200 dark:divide-zinc-700"
     >
         @foreach ($issues as $issue)

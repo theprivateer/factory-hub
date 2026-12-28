@@ -5,6 +5,7 @@ use App\Actions\Issues\ChangeIssueStatus;
 use App\Actions\Issues\ChangeIssueTitle;
 use App\Actions\Issues\CreateIssue;
 use App\Actions\Issues\LinkIssues;
+use App\Actions\Issues\SetIssueParent;
 use App\Actions\Markdown\RenderMarkdown;
 use App\Enums\IssueLinkType;
 use App\Enums\IssuePriority;
@@ -19,6 +20,7 @@ use App\Models\LabelGroup;
 use App\Models\Program;
 use App\Models\Project;
 use App\Models\User;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -367,11 +369,21 @@ describe('status', function () {
 });
 
 /**
+ * Press "Add a link" on the page as it was last shown, sending what its button sends.
+ */
+function openLinkBox(Testable $page): Testable
+{
+    preg_match_all("/'(\w+)'/", issueDocument($page)->querySelector('#add-link')->getAttribute('wire:click'), $sent);
+
+    return $page->call('openLink', ...$sent[1]);
+}
+
+/**
  * Choose a kind and an issue in the link box, leaving "Add link" to press.
  */
 function fillLinkBox(Testable $page, IssueLinkType $type, Issue $other, ?string $search = null): Testable
 {
-    return $page->call('openLink')->call('chooseLinkType', $type->value)
+    return openLinkBox($page)->call('chooseLinkType', $type->value)
         ->set('search', $search ?? $other->identifier())->set('originalId', (string) $other->id);
 }
 
@@ -405,7 +417,7 @@ describe('links', function () {
     ])->with(['by id' => 'hub-2', 'by title' => 'the hinge']);
 
     test('the box starts empty on the kind, which is a menu, and says what a duplicate link will do', function () {
-        $page = issuePage()->call('openLink')->assertDispatched('modal-show')->assertSet('linkType', IssueLinkType::Related);
+        $page = openLinkBox(issuePage())->assertDispatched('modal-show')->assertSet('linkType', IssueLinkType::Related);
         expect(issueDocument($page)->querySelector('#link-kind')->hasAttribute('autofocus'))->toBeTrue()
             ->and(issueDocument($page)->querySelector('#link-note')->getAttribute('aria-live'))->toBe('polite')
             ->and(shownTexts($page, '#link-note'))->toBe(['']);
@@ -445,7 +457,7 @@ describe('links', function () {
     });
 
     test('nothing chosen, or an issue not in the results, is refused in the box', function (string $search) {
-        issuePage()->call('openLink')->set('search', $search)->set('originalId', (string) $this->other->id)
+        openLinkBox(issuePage())->set('search', $search)->set('originalId', (string) $this->other->id)
             ->call('addLink')->assertHasErrors('originalId')->assertSee('Say which issue to link.')
             ->assertSet('box', 'link')->assertSet('search', $search)->assertNotDispatched('modal-close');
 
@@ -453,7 +465,7 @@ describe('links', function () {
     })->with(['nothing found' => '', 'another found' => 'fence']);
 
     test("this issue's own id is said to be this issue", function (string $open, string $search) {
-        issuePage()->call($open)->set('search', $search)->assertSee('HUB-1 is this issue.')->assertDontSee('No issues match.')
+        issuePage()->call($open, 'triage')->set('search', $search)->assertSee('HUB-1 is this issue.')->assertDontSee('No issues match.')
             ->set('search', 'HUB-99')->assertSee('No issues match.');
     })->with(['openLink', 'openParent'])->with(['HUB-1', ' hub-1 ']);
 
@@ -501,6 +513,76 @@ describe('links', function () {
             ->and($this->issue->outgoingLinks()->count())->toBe(0);
     })->with([IssueStatus::Triage, IssueStatus::Duplicate]);
 
+    test('a page out of date before the box was opened is refused too, and a second try works', function (IssueStatus $shown) {
+        if ($shown === IssueStatus::Duplicate) {
+            ($this->link)($this->issue, IssueLinkType::DuplicateOf, $this->third);
+        }
+        $page = issuePage();
+        app(ChangeIssueStatus::class)->handle($this->person, $this->issue, IssueStatus::Done);
+
+        fillLinkBox($page, IssueLinkType::DuplicateOf, $this->other)->call('addLink')->assertSet('box', null)->assertDispatched('modal-close');
+
+        expectToast($page, "HUB-1 is already in Done, so it wasn't moved.");
+        expect($this->issue->fresh()->status)->toBe(IssueStatus::Done)
+            ->and($this->issue->outgoingLinks()->count())->toBe(0);
+
+        expectToast(fillLinkBox($page, IssueLinkType::DuplicateOf, $this->other)->call('addLink'), 'HUB-1 moved to Duplicate.');
+        expect($this->issue->fresh()->status)->toBe(IssueStatus::Duplicate);
+    })->with([IssueStatus::Triage, IssueStatus::Duplicate]);
+
+    test('an original given before the box was opened is not replaced from a page that never showed it', function () {
+        $page = issuePage();
+        ($this->link)($this->issue, IssueLinkType::DuplicateOf, $this->third);
+
+        fillLinkBox($page, IssueLinkType::DuplicateOf, $this->other)->call('addLink')->assertSet('box', null);
+
+        expectToast($page, "HUB-1 is already in Duplicate, so it wasn't moved.");
+        expect($this->issue->fresh()->issuesLinkedAs(IssueLinkType::DuplicateOf)->modelKeys())->toBe([$this->third->id]);
+
+        expectToast(fillLinkBox($page, IssueLinkType::DuplicateOf, $this->other)->call('addLink'), 'HUB-1 is now a duplicate of HUB-2, not HUB-3.');
+    });
+
+    test('a box cancelled and opened again goes by the status the page then showed', function () {
+        $page = issuePage();
+        app(ChangeIssueStatus::class)->handle($this->person, $this->issue, IssueStatus::Done);
+
+        // Cancel closes the box in the browser alone, and the page behind it has shown Done since it opened.
+        openLinkBox($page)->assertSet('duplicateFrom', 'triage');
+        fillLinkBox($page, IssueLinkType::DuplicateOf, $this->other)->assertSet('duplicateFrom', 'done');
+
+        expectToast($page->call('addLink'), 'HUB-1 moved to Duplicate.');
+    });
+
+    test('the other kinds are added whatever status the page showed', function (IssueLinkType $type) {
+        $page = issuePage();
+        app(ChangeIssueStatus::class)->handle($this->person, $this->issue, IssueStatus::Done);
+
+        fillLinkBox($page, $type, $this->other)->call('addLink')->assertHasNoErrors();
+
+        expect($this->issue->fresh()->issuesLinkedAs($type)->modelKeys())->toBe([$this->other->id])
+            ->and($this->issue->fresh()->status)->toBe(IssueStatus::Done);
+    })->with([IssueLinkType::Related, IssueLinkType::Blocks, IssueLinkType::BlockedBy, IssueLinkType::DuplicatedBy]);
+
+    test("replacing this issue's original does not undo a move made while it was being added", function () {
+        ($this->link)($this->issue, IssueLinkType::DuplicateOf, $this->third);
+        $page = fillLinkBox(issuePage(), IssueLinkType::DuplicateOf, $this->other);
+
+        // The page reads the original to name it, after it has read the issue and before anything is locked.
+        $moved = false;
+        DB::listen(function (QueryExecuted $query) use (&$moved): void {
+            if (! $moved && str_contains($query->sql, 'from "issue_links"')) {
+                $moved = true;
+                app(ChangeIssueStatus::class)->handle($this->person, $this->issue->fresh(), IssueStatus::Done);
+            }
+        });
+        $page->call('addLink')->assertSet('box', null)->assertDispatched('triage-changed');
+
+        expectToast($page, "HUB-1 is already in Done, so it wasn't moved.");
+        expect($moved)->toBeTrue()
+            ->and($this->issue->fresh()->status)->toBe(IssueStatus::Done)
+            ->and($this->issue->outgoingLinks()->count())->toBe(0);
+    });
+
     test('the other issue is moved from the status it has now', function () {
         $page = fillLinkBox(issuePage(), IssueLinkType::DuplicatedBy, $this->other);
         app(ChangeIssueStatus::class)->handle($this->person, $this->other, IssueStatus::InReview);
@@ -546,9 +628,42 @@ describe('links', function () {
         $page->call('removeLink', 'blocks', $this->other->id)->assertNotDispatched('toast-show');
 
         expect(IssueChange::query()->count())->toBe($kept)
-            ->and(shownTexts($page, 'section li'))->toBe(['HUB-3 Paint the fence Todo'])
-            ->and(issueDocument($page)->querySelector('section ul')->getAttribute('x-on:click.capture'))->toContain('$event.detail > 1');
+            ->and(shownTexts($page, 'section li'))->toBe(['HUB-3 Paint the fence Todo']);
     });
+
+    test('the second click of a double click is stopped on the remove buttons only', function () {
+        ($this->link)($this->issue, IssueLinkType::Blocks, $this->other);
+        Issue::factory()->inProject($this->hub)->create(['parent_id' => $this->issue->id]);
+
+        [$subIssues, $links] = iterator_to_array(issueDocument(issuePage())->querySelectorAll('section ul'));
+
+        expect($links->getAttribute('x-on:click.capture'))
+            ->toBe("if (\$event.detail > 1 && \$event.target.closest('button')) \$event.stopPropagation()")
+            ->and($subIssues->hasAttribute('x-on:click.capture'))->toBeFalse();
+    });
+
+    test('the number of queries to remove a link does not grow with the links', function (IssueLinkType $type) {
+        $this->freezeSecond(); // Touching an issue again in the same second makes no query, so the clock would change the count.
+        $add = fn (int $count) => Issue::factory()->count($count)->inProject($this->hub)->create()
+            ->each(fn (Issue $other) => ($this->link)($this->issue, $type, $other));
+        $queries = function () use ($type): int {
+            $page = issuePage();
+            $linked = $this->issue->fresh()->issuesLinkedAs($type)->last();
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $page->call('removeLink', $type->value, $linked->id);
+            DB::disableQueryLog();
+            expectToast($page, "Link to {$linked->identifier()} removed.");
+
+            return count(DB::getQueryLog());
+        };
+
+        $add(3);
+        $withThree = $queries();
+        $add(10);
+
+        expect($queries())->toBe($withThree);
+    })->with(['stored from this issue' => IssueLinkType::Related, 'stored to this issue' => IssueLinkType::BlockedBy]);
 
     test('two links to one issue have buttons with different names', function () {
         ($this->link)($this->issue, IssueLinkType::Related, $this->other);
@@ -630,6 +745,25 @@ describe('the parent', function () {
             ->and(IssueChange::query()->count())->toBe(0);
     });
 
+    test('one changed since the page was shown is named when removed, and replaced by the last choice', function () {
+        [$shown, $meanwhile, $chosen] = Issue::factory()->count(3)->inProject($this->hub)->create();
+        $set = fn (Issue $parent) => app(SetIssueParent::class)->handle($this->person, $this->issue, $parent);
+        $latest = fn (): array => IssueChange::query()->orderByDesc('id')->first()->only(['old_value', 'new_value']);
+        $set($shown);
+
+        $page = issuePage()->assertSee($shown->title);
+        $set($meanwhile);
+        expectToast($page->call('removeParent'), 'HUB-3 is no longer the parent.');
+        expect($this->issue->fresh()->parent_id)->toBeNull()
+            ->and($latest())->toBe(['old_value' => 'HUB-3', 'new_value' => null]);
+
+        $page->call('openParent')->set('search', 'HUB-4')->set('originalId', (string) $chosen->id);
+        $set($meanwhile);
+        expectToast($page->call('setParent')->assertHasNoErrors(), 'Parent set to HUB-4.');
+        expect($this->issue->fresh()->parent_id)->toBe($chosen->id)
+            ->and($latest())->toBe(['old_value' => 'HUB-3', 'new_value' => 'HUB-4']);
+    });
+
     test('sub-issues have no remove button', function () {
         Issue::factory()->inProject($this->hub)->create(['parent_id' => $this->issue->id]);
 
@@ -655,7 +789,7 @@ describe('forged requests', function () {
         $other = Issue::factory()->inProject($this->hub)->create();
         $call = fn (string $method): array => ['method' => $method, 'params' => [], 'path' => ''];
 
-        issuePage()->call('openLink')
+        openLinkBox(issuePage())
             ->update(calls: [$call('addLink'), $call('addLink')], updates: ['search' => 'HUB-2', 'originalId' => (string) $other->id])->assertOk()
             ->call('openParent')
             ->update(calls: [$call('setParent'), $call('setParent')], updates: ['search' => 'HUB-2', 'originalId' => (string) $other->id])->assertOk();
@@ -672,7 +806,8 @@ describe('forged requests', function () {
         }
 
         $page->call('removeLink', 'blocks', $value)->assertOk()->call('removeLink', $value, $this->issue->id)->assertOk()
-            ->call('openLink')->call('chooseLinkType', $value)->assertOk()->assertSet('linkType', IssueLinkType::Related);
+            ->call('openLink', $value)->assertOk()->assertSet('box', null)->assertNotDispatched('modal-show')
+            ->call('openLink', 'triage')->call('chooseLinkType', $value)->assertOk()->assertSet('linkType', IssueLinkType::Related);
 
         $page->call('move', $value, $value)->assertOk()->call('move', 'triage', $value)->assertOk()->call('move', $value, 'todo')->assertOk();
 
@@ -697,11 +832,11 @@ describe('forged requests', function () {
 
         $methods = [
             'move', 'markDuplicate', 'setPriority', 'setReporter', 'setInitiative', 'addLabel', 'removeLabel',
-            'chooseLinkType', 'addLink', 'removeLink', 'setParent', 'removeParent',
+            'openLink', 'chooseLinkType', 'addLink', 'removeLink', 'setParent', 'removeParent',
         ];
 
         foreach ($methods as $method) {
-            $page->call($method)->assertOk();
+            $page->call($method)->assertOk()->assertSet('box', null);
         }
 
         expect(IssueChange::query()->count() + IssueStatusChange::query()->count())->toBe(0);

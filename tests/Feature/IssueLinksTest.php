@@ -4,6 +4,7 @@ use App\Actions\Issues\ChangeIssueStatus;
 use App\Actions\Issues\CreateIssue;
 use App\Actions\Issues\LinkIssues;
 use App\Actions\Issues\MoveIssue;
+use App\Actions\Issues\ReplaceOriginal;
 use App\Actions\Issues\UnlinkIssues;
 use App\Contracts\Actor;
 use App\Enums\IssueField;
@@ -351,6 +352,27 @@ describe('duplicates', function () {
             ->and(IssueChange::query()->count())->toBe($kept);
     });
 
+    test('replacing an original from a page needs the issue to be in Duplicate still, whatever the model says', function () {
+        $c = ($this->make)();
+        ($this->link)($this->a, IssueLinkType::DuplicateOf, $this->b);
+        $shown = $this->a->fresh();
+
+        $repeat = app(ReplaceOriginal::class)->handle($this->person, $shown, $this->b);
+        $link = app(ReplaceOriginal::class)->handle($this->person, $shown, $c);
+        expect([$repeat->wasRecentlyCreated, $link->wasRecentlyCreated])->toBe([false, true])
+            ->and(storedLinks())->toBe([[$this->a->id, 'duplicate_of', $c->id]]);
+
+        app(ChangeIssueStatus::class)->handle($this->person, $this->a, IssueStatus::Done);
+        $kept = IssueChange::query()->count();
+
+        expect($shown->status)->toBe(IssueStatus::Duplicate)
+            ->and(refusal(fn () => app(ReplaceOriginal::class)->handle($this->person, $shown, $this->b)))
+            ->toBe(['status' => ["HUB-1 is already in Done, so it wasn't moved."]])
+            ->and($this->a->fresh()->status)->toBe(IssueStatus::Done)
+            ->and(storedLinks())->toBe([])
+            ->and(IssueChange::query()->count())->toBe($kept);
+    });
+
     // SQLite takes no row locks, so this shows only that the rows to lock are asked for in one query, before any change.
     test('the current original is locked together with the other issues', function (Closure $change, array $names) {
         $c = ($this->make)();
@@ -366,6 +388,9 @@ describe('duplicates', function () {
         }, ['a', 'b', 'c']],
         'replacing it from the other end' => [function (Issue $c) {
             app(LinkIssues::class)->handle($this->person, $this->a, IssueLinkType::DuplicatedBy, $c);
+        }, ['a', 'b', 'c']],
+        'replacing it from a page' => [function (Issue $c) {
+            app(ReplaceOriginal::class)->handle($this->person, $c, $this->a);
         }, ['a', 'b', 'c']],
         'moving out of Duplicate' => [function (Issue $c) {
             app(ChangeIssueStatus::class)->handle($this->person, $c, IssueStatus::Todo);

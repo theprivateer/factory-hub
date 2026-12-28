@@ -10,6 +10,7 @@ use App\Actions\Issues\LinkIssues;
 use App\Actions\Issues\ListIssueChanges;
 use App\Actions\Issues\MoveIssue;
 use App\Actions\Issues\RemoveIssueLabels;
+use App\Actions\Issues\ReplaceOriginal;
 use App\Actions\Issues\SetIssueParent;
 use App\Actions\Issues\UnlinkIssues;
 use App\Contracts\Actor;
@@ -78,7 +79,7 @@ new class extends Component
     public IssueLinkType $linkType = IssueLinkType::Related;
 
     /**
-     * The status the page showed when the duplicate or link box was opened, while it's open.
+     * The status the page showed when the button that opened the duplicate or link box was pressed, while it's open.
      */
     #[Locked]
     public ?string $duplicateFrom = null;
@@ -307,21 +308,39 @@ new class extends Component
                     : __(':issue moved to :status.', ['issue' => $this->issue->identifier(), 'status' => $to->label()]));
             }
         } catch (ValidationException $e) {
-            if (! isset($e->errors()['status'])) {
-                throw $e;
-            }
-
-            $this->issue->refresh();
-            Flux::toast(variant: 'warning', text: $e->errors()['status'][0]);
+            $this->warnOfStatus($e);
         }
 
         $this->closeBox();
     }
 
-    public function openLink(): void
+    /**
+     * Say why the page's status was out of date, and show the issue as it is now. Any other refusal is thrown again.
+     */
+    private function warnOfStatus(ValidationException $e): void
     {
+        if (! isset($e->errors()['status'])) {
+            throw $e;
+        }
+
+        $this->issue->refresh();
+        Flux::toast(variant: 'warning', text: $e->errors()['status'][0]);
+    }
+
+    /**
+     * Open the link box, keeping the status the page showed. Opening it shows the status as it is now, so the button then
+     * sends that one.
+     */
+    public function openLink(mixed $shown = null): void
+    {
+        $shown = is_string($shown) ? IssueStatus::tryFrom($shown) : null;
+
+        if ($shown === null) {
+            return;
+        }
+
         $this->openBox('link');
-        $this->duplicateFrom = $this->issue->status->value;
+        $this->duplicateFrom = $shown->value;
     }
 
     /**
@@ -356,11 +375,11 @@ new class extends Component
             return;
         }
 
-        // Making this issue a duplicate moves it, so an out-of-date page is refused as it is from the Status menu. Only one
-        // that was a duplicate, and still is, has its original replaced instead.
+        // Making this issue a duplicate moves it, so an out-of-date page is refused as it is from the Status menu. One shown
+        // as a duplicate has its original replaced instead, if it's still one.
         $from = IssueStatus::from($this->duplicateFrom);
 
-        if ($this->linkType === IssueLinkType::DuplicateOf && ($from !== IssueStatus::Duplicate || $this->issue->status !== $from)) {
+        if ($this->linkType === IssueLinkType::DuplicateOf && $from !== IssueStatus::Duplicate) {
             $this->moveIssue($from, IssueStatus::Duplicate, $other);
 
             return;
@@ -378,7 +397,16 @@ new class extends Component
             $this->dispatch('triage-changed');
         }
 
-        $link = app(LinkIssues::class)->handle($this->actor(), $this->issue, $this->linkType, $other);
+        try {
+            $link = $this->linkType === IssueLinkType::DuplicateOf
+                ? app(ReplaceOriginal::class)->handle($this->actor(), $this->issue, $other)
+                : app(LinkIssues::class)->handle($this->actor(), $this->issue, $this->linkType, $other);
+        } catch (ValidationException $e) {
+            $this->warnOfStatus($e);
+            $this->closeBox();
+
+            return;
+        }
 
         if (! $link->wasRecentlyCreated) {
             $this->addError('link', __(':issue already has that link: :kind :other.', [
@@ -420,6 +448,9 @@ new class extends Component
 
         // The button pressed goes with its row, so the focus moves to one that's always there.
         $this->focus('add-link');
+
+        // Loaded together, so the queries don't grow with the links.
+        $this->issue->load(['outgoingLinks.relatedIssue', 'incomingLinks.issue']);
 
         $other = $this->issue->issuesLinkedAs($type)->first(fn (Issue $linked): bool => $linked->id === $otherId);
         $duplicate = match ($type) {
@@ -796,7 +827,7 @@ new class extends Component
         {{-- Always there, for the focus to go to when a row is removed. --}}
         <div class="flex flex-wrap gap-2">
             <flux:button wire:click="openParent" id="set-parent" size="sm">{{ $issue->parent === null ? __('Set parent') : __('Change parent') }}</flux:button>
-            <flux:button wire:click="openLink" id="add-link" size="sm">{{ __('Add a link') }}</flux:button>
+            <flux:button wire:click="openLink('{{ $issue->status->value }}')" id="add-link" size="sm">{{ __('Add a link') }}</flux:button>
         </div>
 
         @if ($issue->parent !== null)
