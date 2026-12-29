@@ -13,7 +13,8 @@ use Symfony\Component\HttpFoundation\Response;
  * pages. A local disk's file is on Hub's address, so Hub sends it itself, with its recorded type, `nosniff`, and a
  * sandbox. PDFs have no sandbox, which would likely stop a browser opening them.
  *
- * Neither answer is cached, so signing out takes effect at once.
+ * Neither answer is cached, so Hub's address refuses at once after signing out. A signed R2 URL already given out
+ * still works until it expires, up to Upload::DOWNLOAD_MINUTES.
  */
 class UploadController extends Controller
 {

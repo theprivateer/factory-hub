@@ -8,8 +8,10 @@ use App\Models\Program;
 use App\Models\Project;
 use App\Models\Upload;
 use App\Models\User;
+use App\Notifications\SignInLink;
 use Dom\Element;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\ClientRepository;
@@ -134,6 +136,27 @@ test('a browser that is signed out is sent to sign in, and then back to the file
     fetchUpload($upload, headers: ['Accept' => 'text/html,application/xhtml+xml,*/*;q=0.8'])
         ->assertRedirect('/login')
         ->assertSessionHas('url.intended', url("/uploads/{$upload->id}"));
+});
+
+test('signing in with the emailed link leads to the file that was opened while signed out', function () {
+    Notification::fake();
+    $person = User::factory()->create(['email' => 'rae@example.com']);
+    $upload = storedUpload();
+    $browser = ['Accept' => 'text/html,application/xhtml+xml,*/*;q=0.8'];
+
+    $this->get("/uploads/{$upload->id}", $browser)->assertRedirect('/login');
+    $this->get('/login', $browser)->assertOk();
+    $this->post('/login', ['email' => 'rae@example.com'], $browser)->assertRedirect('/login');
+
+    $link = Notification::sent($person, SignInLink::class)->sole()->url;
+
+    $this->get($link, $browser)->assertRedirect(url("/uploads/{$upload->id}"));
+
+    // So that only what the browser was left with signs them in.
+    auth()->forgetGuards();
+
+    expect($this->get("/uploads/{$upload->id}", $browser)->assertOk()->streamedContent())->toBe('some bytes');
+    $this->assertAuthenticatedAs($person);
 });
 
 test('anything else that is signed out gets a 401, and leaves no address to go to after signing in', function (?string $accept, ?string $token) {
@@ -276,7 +299,8 @@ test('on R2 the file is fetched by a short-lived signed URL, which carries its t
     parse_str((string) parse_url($location, PHP_URL_QUERY), $query);
 
     expect($location)->toStartWith("https://example.r2.cloudflarestorage.com/test-bucket/{$upload->path}?")
-        ->and($query['X-Amz-Expires'])->toBe('900')
+        // A few seconds short is fine: the signer reads the real clock, which can tick over after the expiry is worked out.
+        ->and((int) $query['X-Amz-Expires'])->toBeBetween(895, 900)
         ->and($query)->toHaveKey('X-Amz-Signature')
         ->and($query['response-content-type'])->toBe(Upload::TYPES[$extension])
         ->and($query['response-content-disposition'])->toStartWith("{$disposition};")
@@ -357,8 +381,9 @@ test('a name comes out of the Markdown as it is, in one image or link', function
     'a pipe' => 'a|b.pdf',
     'a pipe in an image' => 'a|b.png',
     'strikethrough' => '~~a~~.pdf',
-    'a web address' => 'www.example.com.png',
-    'a web address in a link' => 'www.example.com.pdf',
+    // After a space, where a bare address would otherwise become a link.
+    'a web address' => 'see www.a_b.example.com.png',
+    'a web address in a link' => 'see www.a_b.example.com.pdf',
     'an email address' => 'me@example.com.pdf',
     'an issue id' => 'HUB-1.png',
     'an issue id in a link' => 'HUB-1 notes.pdf',
