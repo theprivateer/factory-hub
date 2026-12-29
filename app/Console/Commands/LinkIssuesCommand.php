@@ -4,11 +4,9 @@ namespace App\Console\Commands;
 
 use App\Actions\Issues\LinkIssues;
 use App\Actions\Issues\UnlinkIssues;
-use App\Contracts\Actor;
+use App\Console\Commands\Concerns\FindsRequestedActor;
 use App\Enums\IssueLinkType;
 use App\Models\Issue;
-use App\Models\Program;
-use App\Models\User;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -28,6 +26,8 @@ use Illuminate\Validation\ValidationException;
 #[Description('Link two issues, or remove a link')]
 class LinkIssuesCommand extends Command
 {
+    use FindsRequestedActor;
+
     public function handle(LinkIssues $link, UnlinkIssues $unlink): int
     {
         $issues = [];
@@ -82,40 +82,5 @@ class LinkIssuesCommand extends Command
             : "{$from} and {$to} already have that link: {$type->label()}.");
 
         return self::SUCCESS;
-    }
-
-    /**
-     * Whoever --person or --program names, or null, having said why, when it isn't exactly one of them that exists.
-     */
-    private function requestedActor(): ?Actor
-    {
-        $email = $this->option('person');
-        $programName = $this->option('program');
-
-        if (($email === null) === ($programName === null)) {
-            $this->components->error('Give exactly one of --person or --program.');
-
-            return null;
-        }
-
-        if ($programName !== null) {
-            $programName = trim((string) $programName);
-            $program = Program::findByName($programName);
-
-            if ($program === null) {
-                $this->components->error("There's no program called {$programName}. Create one with program:create first.");
-            }
-
-            return $program;
-        }
-
-        $email = User::normaliseEmail((string) $email);
-        $person = User::query()->where('email', $email)->first();
-
-        if ($person === null) {
-            $this->components->error("There's no person with the email address {$email}.");
-        }
-
-        return $person;
     }
 }

@@ -174,6 +174,76 @@ test('two starts of one file at once share an upload, and the open transaction c
         ->and(Upload::query()->count())->toBe(1);
 });
 
+/**
+ * Run something between a start's lookup of an unfinished upload and what it does next.
+ */
+function afterTheUploadIsLookedUp(Closure $meanwhile): void
+{
+    $done = false;
+    DB::listen(function (QueryExecuted $query) use (&$done, $meanwhile): void {
+        if (! $done && str_starts_with($query->sql, 'select * from "uploads"')) {
+            $done = true;
+            $meanwhile();
+        }
+    });
+}
+
+test('a start that read the upload just before it was finished gives no URL and leaves it alone', function () {
+    $this->travelTo('2026-12-29 09:00:00');
+    $upload = startUpload($this->person)->upload;
+    $this->travel(5)->minutes();
+    afterTheUploadIsLookedUp(fn () => Upload::query()->whereKey($upload->id)->update(['finished_at' => now()]));
+
+    $again = startUpload($this->person);
+
+    expect($again->upload->id)->toBe($upload->id)
+        ->and($again->upload->finished_at)->not->toBeNull()
+        ->and([$again->url, $again->headers, $again->expiresAt])->toBe([null, [], null])
+        ->and($upload->fresh()->expires_at->toDateTimeString())->toBe('2026-12-29 09:15:00');
+});
+
+test('a start that read the upload just before it was deleted starts it afresh', function () {
+    $upload = startUpload($this->person)->upload;
+    afterTheUploadIsLookedUp(fn () => Upload::query()->whereKey($upload->id)->delete());
+
+    $again = startUpload($this->person);
+
+    expect($again->url)->not->toBeNull()
+        ->and($again->upload->id)->not->toBe($upload->id)
+        ->and(Upload::query()->sole()->id)->toBe($again->upload->id);
+});
+
+test('finishing locks the upload, so that two finishes at once take turns', function () {
+    $upload = startUpload($this->person)->upload;
+    sendFile($upload);
+    $locks = [];
+    DB::listen(function (QueryExecuted $query) use (&$locks): void {
+        if (preg_match('/from "uploads".* for update$/', $query->sql) === 1) {
+            $locks[] = $query->sql;
+        }
+    });
+
+    finishUpload($this->person, $upload->id);
+
+    expect($locks)->toHaveCount(1);
+});
+
+test('a finish that is rolled back keeps the file that was sent, and can be done again', function () {
+    $upload = startUpload($this->person)->upload;
+    sendFile($upload);
+
+    expect(fn () => DB::transaction(function () use ($upload): void {
+        finishUpload($this->person, $upload->id);
+
+        throw new RuntimeException('Rolled back.');
+    }))->toThrow(RuntimeException::class, 'Rolled back.');
+
+    Upload::disk()->assertExists($upload->putPath());
+    expect($upload->fresh()->finished_at)->toBeNull()
+        ->and(finishUpload($this->person, $upload->id)->finished_at)->not->toBeNull()
+        ->and(Upload::disk()->allFiles())->toBe([$upload->path]);
+});
+
 test('finishing again changes nothing, and does not look at the file', function () {
     $upload = startUpload($this->person)->upload;
     sendFile($upload);

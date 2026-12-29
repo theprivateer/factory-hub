@@ -66,7 +66,17 @@ class StartUpload
         }
 
         if (! $upload->wasRecentlyCreated) {
-            $upload->update(['expires_at' => $expiresAt]);
+            // Only while it's still unfinished: a finish may have committed since the row was read.
+            $renewed = Upload::query()->whereKey($upload->id)->whereNull('finished_at')->update(['expires_at' => $expiresAt]);
+
+            if ($renewed === 0) {
+                $current = $upload->fresh();
+
+                // With the row gone altogether, this starts it afresh.
+                return $current === null ? $this->handle($actor, $name, $size, $sha256) : new StartedUpload($current);
+            }
+
+            $upload->forceFill(['expires_at' => $expiresAt])->syncOriginalAttribute('expires_at');
         }
 
         return $this->sign($upload, $expiresAt);
