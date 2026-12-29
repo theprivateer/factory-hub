@@ -80,7 +80,7 @@ test('a swap leaves the cursor and the selection where the person had them', () 
     }
 });
 
-test('a name or Markdown with a replacement pattern in it goes in as it is',() => {
+test('a name or Markdown with a replacement pattern in it goes in as it is', () => {
     const [shot] = batchOf('$& $1 $$.png');
 
     finish(shot, "![$& $1 $$ $' $`.png](/uploads/a1)");

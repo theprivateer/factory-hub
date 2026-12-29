@@ -183,6 +183,11 @@ async function send(file, name, { urls, messages, signal, progressed }) {
 }
 
 /**
+ * Files as add() takes them.
+ */
+const asGiven = (files) => [...files].map((file) => ({ file, name: file.name, folder: false }));
+
+/**
  * The files a paste or a drop holds. Read at once, because the browser empties it when the event is over.
  */
 function filesIn(data) {
@@ -193,7 +198,7 @@ function filesIn(data) {
         return { file, name: file?.name ?? entry?.name ?? '', folder: entry?.isDirectory === true };
     }).filter(({ file, folder }) => file !== null || folder);
 
-    return files.length > 0 ? files : [...data.files].map((file) => ({ file, name: file.name, folder: false }));
+    return files.length > 0 ? files : asGiven(data.files);
 }
 
 const holdsFiles = ({ dataTransfer }) => dataTransfer?.types.includes('Files') === true;
@@ -207,7 +212,6 @@ export function fileUploads({ target, free, urls, maxBytes, messages }) {
     const late = new Set(); // Uploads that ended while an input method was composing in the box.
     const said = [];
     let box = null;
-    let place = null; // This box, in the ones on the page.
     let used = false; // Whether the cursor in the box is where someone put it.
     let composing = false;
     let changing = false; // Whether the box is being changed from here, not typed in.
@@ -225,9 +229,11 @@ export function fileUploads({ target, free, urls, maxBytes, messages }) {
         init() {
             box = document.getElementById(target);
             used = document.activeElement === box;
-            place = { settled: (uploads) => this.settled(uploads) };
-            shared.boxes.add(place);
-            this.stops.push(() => shared.boxes.delete(place));
+
+            const onPage = { settled: (uploads) => this.settled(uploads) };
+
+            shared.boxes.add(onPage);
+            this.stops.push(() => shared.boxes.delete(onPage));
 
             this.watchBox();
             this.watchDrops();
@@ -359,7 +365,7 @@ export function fileUploads({ target, free, urls, maxBytes, messages }) {
         },
 
         chosen() {
-            const files = [...this.$refs.files.files].map((file) => ({ file, name: file.name, folder: false }));
+            const files = asGiven(this.$refs.files.files);
 
             // So that the same file can be chosen again.
             this.$refs.files.value = '';
