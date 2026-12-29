@@ -1,9 +1,11 @@
 @props(['initiative'])
 
-{{-- How much of an initiative is done, such as "66% 4 of 6". Load Initiative::progressCounts() first. --}}
+{{-- How much of an initiative is done, such as "66% 4 of 6". Load Initiative::progressCounts() first.
+
+     Relative, or the hidden text is placed outside a table's own scrolling and widens the page. --}}
 @php($percentage = $initiative->progress())
 
-<span {{ $attributes->class('whitespace-nowrap tabular-nums') }}>
+<span {{ $attributes->class('relative whitespace-nowrap tabular-nums') }}>
     @if ($percentage === null)
         <span aria-hidden="true">–</span>
         <span class="sr-only">{{ __('No issues to count') }}</span>

@@ -249,7 +249,8 @@ new class extends Component
                     <flux:table.column>{{ __('Reporter') }}</flux:table.column>
                     <flux:table.column>{{ __('Labels') }}</flux:table.column>
                     <flux:table.column>{{ __('Waiting') }}</flux:table.column>
-                    <flux:table.column><span class="sr-only">{{ __('Actions') }}</span></flux:table.column>
+                    {{-- Relative, or this text is placed outside the table's own scrolling and widens the page. --}}
+                    <flux:table.column class="relative"><span class="sr-only">{{ __('Actions') }}</span></flux:table.column>
                 </flux:table.columns>
 
                 <flux:table.rows>
