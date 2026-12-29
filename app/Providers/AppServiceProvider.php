@@ -2,7 +2,7 @@
 
 namespace App\Providers;
 
-use App\Actions\Connections\AnyLocalPortGrant;
+use App\Actions\Connections\HubCodeGrant;
 use App\Actions\SignIn\RecordSignIn;
 use App\Contracts\Actor;
 use App\Enums\Role;
@@ -40,7 +40,7 @@ class AppServiceProvider extends ServiceProvider
 
         // In place of the same grant, set up as PassportServiceProvider::makeAuthCodeGrant() does.
         $this->app->extend(AuthorizationServer::class, function (AuthorizationServer $server): AuthorizationServer {
-            $grant = new AnyLocalPortGrant(
+            $grant = new HubCodeGrant(
                 $this->app->make(AuthCodeRepository::class),
                 $this->app->make(RefreshTokenRepository::class),
                 CarbonInterval::minutes(10),

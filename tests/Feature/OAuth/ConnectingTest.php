@@ -182,7 +182,7 @@ describe('where the client goes back to', function () {
             'a new line' => "http://localhost:61000/callback\n.example.com",
         ]),
         'Claude on another port' => ['https://claude.ai/api/mcp/auth_callback', 'https://claude.ai:8443/api/mcp/auth_callback'],
-        'Claude, for an app on the computer' => ['https://claude.ai/callback', 'http://localhost:61000/callback'],
+        'Claude, for an app on the computer' => ['https://claude.ai/api/mcp/auth_callback', 'http://localhost:61000/api/mcp/auth_callback'],
     ]);
 
     /**
@@ -289,6 +289,32 @@ describe('the routes', function () {
         swapCode(registeredClient(), $code)->assertBadRequest();
         expect(Token::query()->count())->toBe(0);
     });
+
+    test('its proof has to be made with S256', function (string|array|null $method, bool $allowed) {
+        $client = registeredClient();
+        // What a client would send for either method, so that only the method can be what's refused.
+        $challenges = [[], ['code_challenge' => MCP_VERIFIER]];
+
+        foreach ($challenges as $challenge) {
+            asANewRequest();
+            $answer = $this->actingAs($this->person)->get(approvalUrl($client, ['code_challenge_method' => $method, ...$challenge]));
+
+            if ($allowed) {
+                $answer->assertOk();
+            } else {
+                $answer->assertBadRequest()->assertJsonPath('error', 'invalid_request')->assertHeaderMissing('Location');
+                expect(session()->has('authRequest'))->toBeFalse();
+            }
+        }
+    })->with([
+        'S256' => ['S256', true],
+        'plain' => ['plain', false],
+        'none, which would mean plain' => [null, false],
+        'an empty one' => ['', false],
+        'lower case' => ['s256', false],
+        'a list' => [['S256'], false],
+        'one there is not' => ['S512', false],
+    ]);
 });
 
 describe('the approval page', function () {
@@ -411,6 +437,35 @@ describe('the approval page', function () {
         'a wrong one' => [['auth_token' => 'wrong']],
         'a list' => [['auth_token' => ['wrong']]],
     ]);
+
+    test('Back asks for a new page, whose buttons work', function () {
+        $url = approvalUrl(registeredClient());
+        $token = fn (string $html): string => issueDocument($html)->querySelector('input[name="auth_token"]')->getAttribute('value');
+
+        $first = $this->actingAs($this->person)->get($url)->assertOk()->assertHeader('Cache-Control', 'no-store, private');
+        $this->post('/oauth/authorize', ['auth_token' => $token($first->getContent())])->assertRedirect();
+        $again = $this->get($url)->assertOk();
+
+        $this->post('/oauth/authorize', ['auth_token' => $token($again->getContent())])->assertRedirect();
+    });
+
+    /**
+     * Why the page ignores a second press, which tests/js/send-once.test.js covers.
+     */
+    test('approving twice gives one code, and then an error', function () {
+        $client = registeredClient();
+        $html = $this->actingAs($this->person)->get(approvalUrl($client))->assertOk()->getContent();
+        $page = issueDocument($html);
+        $approve = fn () => $this->post('/oauth/authorize', ['auth_token' => $page->querySelector('input[name="auth_token"]')->getAttribute('value')]);
+
+        $goesTo = $approve()->assertRedirect()->headers->get('Location');
+        $approve()->assertForbidden()->assertHeaderMissing('Location');
+
+        parse_str((string) parse_url($goesTo, PHP_URL_QUERY), $query);
+        expect(AuthCode::query()->count())->toBe(1)
+            ->and($page->querySelectorAll('[data-send-once] form')->length)->toBe(2);
+        swapCode($client, $query['code'])->assertOk();
+    });
 
     test('nobody signed out can approve or cancel', function () {
         $this->post('/oauth/authorize', ['auth_token' => 'x'])->assertRedirect('/login');

@@ -28,9 +28,46 @@ test('an app on the computer, on any port, and Claude can register', function (s
     'http://localhost/callback',
     'http://127.0.0.1:53682/callback',
     'http://[::1]:53682/callback',
+    'http://localhost:61000/another/path?next=1',
     'https://claude.ai/api/mcp/auth_callback',
-    'https://claude.com/api/mcp/auth_callback',
 ]);
+
+test("only Claude's documented address is allowed, not others on its site", function (string $address) {
+    $claude = 'https://claude.ai/api/mcp/auth_callback';
+
+    foreach ([[$address], [$claude, $address], [$address, $claude], ['http://localhost:53682/callback', $address]] as $addresses) {
+        $this->postJson('/oauth/register', ['redirect_uris' => $addresses])
+            ->assertBadRequest()
+            ->assertJsonPath('error', 'invalid_redirect_uri');
+    }
+
+    expect(Client::query()->count())->toBe(0);
+})->with([
+    'claude.com' => 'https://claude.com/api/mcp/auth_callback',
+    'the site itself' => 'https://claude.ai',
+    'its front page' => 'https://claude.ai/',
+    'another path' => 'https://claude.ai/callback',
+    'a path below it' => 'https://claude.ai/api/mcp/auth_callback/more',
+    'a path that starts the same' => 'https://claude.ai/api/mcp/auth_callback2',
+    'a path that leads out of it' => 'https://claude.ai/api/mcp/auth_callback/../other',
+    'a slash' => 'https://claude.ai/api/mcp/auth_callback/',
+    'a query' => 'https://claude.ai/api/mcp/auth_callback?next=1',
+    'an empty query' => 'https://claude.ai/api/mcp/auth_callback?',
+    'a fragment' => 'https://claude.ai/api/mcp/auth_callback#next',
+    'another port' => 'https://claude.ai:8443/api/mcp/auth_callback',
+    'its own port, written out' => 'https://claude.ai:443/api/mcp/auth_callback',
+    'a user' => 'https://someone@claude.ai/api/mcp/auth_callback',
+    'a user and a password' => 'https://someone:secret@claude.ai/api/mcp/auth_callback',
+    'capitals' => 'https://claude.ai/API/mcp/auth_callback',
+    'not encrypted' => 'http://claude.ai/api/mcp/auth_callback',
+    'a name below it' => 'https://www.claude.ai/api/mcp/auth_callback',
+]);
+
+test('several allowed addresses can register together', function () {
+    $addresses = ['https://claude.ai/api/mcp/auth_callback', 'http://localhost:53682/callback'];
+
+    $this->postJson('/oauth/register', ['redirect_uris' => $addresses])->assertCreated()->assertJsonPath('redirect_uris', $addresses);
+});
 
 test('anywhere else is refused', function (array $addresses) {
     $this->post('/oauth/register', ['client_name' => 'Claude Code', 'redirect_uris' => $addresses])

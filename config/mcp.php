@@ -8,9 +8,10 @@ return [
     |--------------------------------------------------------------------------
     |
     | Where an MCP client that registers itself may send people back to, with
-    | the code that connects it: an app on their own computer, on any port,
-    | or Claude's website. Anything else is refused, so that a stranger's
-    | site can't ask to connect. The package's own default allows all.
+    | the code that connects it. The first three are for an app on their own
+    | computer, on any port and path. Anywhere else has to be exactly what's
+    | here, as RegisterClientController checks: not only the same domain.
+    | The last is Claude's website. The package's own default allows all.
     |
     */
 
@@ -18,8 +19,7 @@ return [
         'http://localhost',
         'http://127.0.0.1',
         'http://[::1]',
-        'https://claude.ai',
-        'https://claude.com',
+        'https://claude.ai/api/mcp/auth_callback',
     ],
 
 ];

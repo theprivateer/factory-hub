@@ -169,7 +169,7 @@ function registeredClient(string $address = 'http://localhost:53682/callback', s
 /**
  * Where an MCP client sends a person to approve it.
  *
- * @param  array<string, string|null>  $changes  null leaves a value out
+ * @param  array<string, string|list<string>|null>  $changes  null leaves a value out
  */
 function approvalUrl(Client $client, array $changes = []): string
 {

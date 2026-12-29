@@ -15,6 +15,28 @@ class RegisterClientController extends OAuthRegisterController
     public const int NAME_LENGTH = 60;
 
     /**
+     * The package would allow any address that starts with one in the config.
+     */
+    #[Override]
+    protected function isValidRedirectUri(string $value): bool
+    {
+        return parent::isValidRedirectUri($value)
+            && ($this->isLocalhostUrl($value) || in_array($value, $this->allowedDomains(), true));
+    }
+
+    /**
+     * As they are in the config. The package adds a slash to each, which would refuse the address itself.
+     *
+     * @return array<int, string>
+     */
+    #[Override]
+    protected function allowedDomains(): array
+    {
+        /** @var array<int, string> */
+        return config('mcp.redirect_domains', []);
+    }
+
+    /**
      * For people only: Passport takes a token from a client with no provider under any guard.
      *
      * @param  array<string, mixed>  $validated

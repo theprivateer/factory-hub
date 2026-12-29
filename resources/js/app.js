@@ -1,3 +1,4 @@
+import { sendOnce } from './send-once.js';
 import { fileUploads } from './uploads.js';
 
 /**
@@ -121,6 +122,8 @@ function watchBackAndForward() {
 
 // wire:navigate runs this file again when a new build has renamed it. The first listener is the one ahead of Livewire's.
 window.backAndForward ??= watchBackAndForward();
+
+sendOnce();
 
 document.addEventListener('alpine:init', () => {
     // <x-markdown-editor>. It keeps what's typed from being lost: by closing the box, by leaving the page, or by a save

@@ -20,7 +20,8 @@
         <flux:text>{{ __("The app chose its own name. Connect it only if you've just asked it to.") }}</flux:text>
     </div>
 
-    <div class="flex gap-3">
+    {{-- Passport takes the auth_token once, so a second press would show an error in place of going back to the app. --}}
+    <div class="flex gap-3" data-send-once>
         <form method="POST" action="{{ route('passport.authorizations.deny') }}" class="flex-1">
             @csrf
             @method('DELETE')
