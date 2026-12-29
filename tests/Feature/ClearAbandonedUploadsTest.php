@@ -37,9 +37,9 @@ function leftUnfinished(array $attributes = []): Upload
 /**
  * Put a file on the disk, last written two days ago unless told otherwise.
  */
-function fileWritten(string $path, ?DateTimeInterface $at = null, string $contents = 'some bytes'): string
+function fileWritten(string $path, ?DateTimeInterface $at = null): string
 {
-    Upload::disk()->put($path, $contents);
+    Upload::disk()->put($path, 'some bytes');
     touch(Upload::disk()->path($path), ($at ?? now()->subDays(2))->getTimestamp());
 
     return $path;
