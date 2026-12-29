@@ -47,6 +47,16 @@ class RevokeConnection
             ->select('id');
 
         DB::transaction(function () use ($person, $clientIds): void {
+            // IssueTokenController locks the client too, so a refresh under way finishes first and its new tokens are
+            // seen below, or waits and finds its token revoked. In id order, so two of these can't block each other.
+            (clone $clientIds)
+                ->where(fn (Builder $query) => $query
+                    ->whereIn('id', Token::query()->where('user_id', $person->id)->select('client_id'))
+                    ->orWhereIn('id', AuthCode::query()->where('user_id', $person->id)->select('client_id')))
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
             // By every access token, since a refresh token outlasts the one it came with.
             RefreshToken::query()
                 ->whereIn('access_token_id', Token::query()->where('user_id', $person->id)->whereIn('client_id', $clientIds)->select('id'))

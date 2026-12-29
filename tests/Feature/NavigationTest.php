@@ -63,8 +63,12 @@ test('every page needs a sign-in unless it is listed here', function () {
         'login',
         'login/{token}',
         'up',
+        // Always a 405: an MCP client only posts to it.
+        'mcp',
+        // How an MCP client finds the sign-in, then the approval page, which sends a guest to sign in itself.
+        '.well-known/*',
+        'oauth/authorize',
         // The framework's and packages' own.
-        'oauth/*',
         'storage/*',
         'flux/*',
         'livewire-*',

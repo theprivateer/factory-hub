@@ -6,6 +6,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use League\OAuth2\Server\Exception\OAuthServerException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -25,9 +26,16 @@ return Application::configure(basePath: dirname(__DIR__))
         // for a page is sent to sign in; anything else would save or show the sign-in page as the file, and an image
         // that failed would become where the person lands after signing in. A refused token can't be looked for
         // instead, as Passport blanks the header.
+        //
+        // An MCP client is never sent to sign in either: it needs the 401 that says how.
         $exceptions->shouldRenderJsonWhen(
-            fn (Request $request) => $request->is('api/*')
+            fn (Request $request) => $request->is('api/*', 'mcp', 'oauth/token', 'oauth/register')
                 || $request->expectsJson()
                 || ($request->is('uploads/*') && ! str_contains((string) $request->header('Accept'), 'text/html')),
+        );
+
+        // Passport reports every token it refuses, and an MCP client's runs out each day.
+        $exceptions->dontReportWhen(
+            fn (Throwable $exception) => $exception instanceof OAuthServerException && $exception->getHttpStatusCode() < 500,
         );
     })->create();

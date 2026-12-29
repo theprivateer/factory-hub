@@ -22,7 +22,7 @@ use Livewire\Livewire;
 const CONNECTION_VERIFIER = 'a-verifier-of-more-than-forty-three-characters-for-tests';
 
 beforeEach(function () {
-    // Hub has no approval screen of its own yet. This one gives what the approval has to send back.
+    // In place of Hub's approval page (OAuth/ConnectingTest). This one gives what the approval has to send back.
     Passport::authorizationView(fn (array $parameters) => response()->json(['auth_token' => $parameters['authToken']]));
     Route::middleware('token-auth')->get('/test-api/whoami', fn (): array => []);
 

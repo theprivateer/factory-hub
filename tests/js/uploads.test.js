@@ -287,7 +287,7 @@ test('deleting a placeholder lets the text be saved, and nothing is put in when 
 });
 
 test("a comment's form isn't submitted while a file uploads", async () => {
-    const form = {};
+    const form = { closest: () => null };
     const page = uploader('', { form });
     const submit = () => {
         const event = new Event('submit', { cancelable: true });
