@@ -5,6 +5,7 @@ use App\Enums\IssueStatus;
 use App\Models\Comment;
 use App\Models\Issue;
 use App\Models\Program;
+use App\Models\Upload;
 use App\Models\User;
 
 beforeEach(function () {
@@ -83,6 +84,17 @@ test('a long Markdown body comes back exactly as given', function () {
     $comment = app(AddComment::class)->handle($this->person, $this->issue, $body);
 
     expect($comment->fresh()->body)->toBe($body);
+});
+
+test("an image uploaded into a comment shows on the issue's page", function () {
+    $upload = Upload::factory()->create(['name' => 'gate.png']);
+    app(AddComment::class)->handle($this->person, $this->issue, $upload->markdown());
+
+    $response = $this->actingAs($this->person)->get("/issues/{$this->issue->identifier()}")->assertOk();
+
+    $image = issueDocument($response->getContent())->querySelector('li .markdown img');
+    expect($image?->getAttribute('src'))->toBe("/uploads/{$upload->id}")
+        ->and($image?->getAttribute('alt'))->toBe('gate.png');
 });
 
 test("a comment leaves the issue's status and its status changes alone", function () {

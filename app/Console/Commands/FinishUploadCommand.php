@@ -8,6 +8,7 @@ use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\Console\Output\OutputInterface;
 
 /**
  * Records a file sent to the URL upload:start gave, once it's all there.
@@ -38,6 +39,9 @@ class FinishUploadCommand extends Command
         }
 
         $this->line("Finished upload {$upload->id}.");
+        $this->line('Use it in Markdown as:');
+        // Raw, or the console would take <...> in the file's name for formatting.
+        $this->output->writeln($upload->markdown(), OutputInterface::OUTPUT_RAW);
 
         return self::SUCCESS;
     }

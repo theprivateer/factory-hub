@@ -52,6 +52,9 @@ class StartUploadCommand extends Command
 
         if ($started->url === null) {
             $this->line("Already uploaded as {$started->upload->id}. There's nothing to send.");
+            $this->line('Use it in Markdown as:');
+            // Raw, or the console would take <...> in the file's name for formatting.
+            $this->output->writeln($started->upload->markdown(), OutputInterface::OUTPUT_RAW);
 
             return self::SUCCESS;
         }

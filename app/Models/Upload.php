@@ -13,6 +13,7 @@ use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\HeaderUtils;
 
 /**
  * A file a person or a program has uploaded to the files disk, or has started to. Only one with `finished_at` counts:
@@ -41,7 +42,8 @@ class Upload extends Model
 
     /**
      * The extensions that can be uploaded, and the type each is recorded as. The type comes from here, never from the
-     * client. Contents aren't checked, so anything serving a file has to send this type and `nosniff`.
+     * client. Contents aren't checked, so anything serving a file has to send this type, and `nosniff` when it's served
+     * from Hub's own address (UploadController). Images and PDFs open in the browser; everything else downloads.
      *
      * @var array<string, string>
      */
@@ -65,6 +67,9 @@ class Upload extends Model
 
     /** How long an upload URL lasts, in minutes. */
     public const int URL_MINUTES = 15;
+
+    /** How long a signed download URL lasts, in minutes. */
+    public const int DOWNLOAD_MINUTES = 15;
 
     /**
      * The disk Hub keeps files on.
@@ -90,6 +95,61 @@ class Upload extends Model
     public function putPath(): string
     {
         return self::diskChecksHash() ? $this->path : Str::replaceStart('uploads/', 'incoming/', $this->path);
+    }
+
+    public function isImage(): bool
+    {
+        return str_starts_with($this->mime_type, 'image/');
+    }
+
+    /**
+     * Whether a browser shows the file, rather than downloading it.
+     */
+    public function opensInBrowser(): bool
+    {
+        return $this->isImage() || $this->mime_type === 'application/pdf';
+    }
+
+    /**
+     * The Content-Disposition a download is sent with. Built here because the framework's own fails on some names:
+     * it turns `½` into `1/2`, and a slash is refused. The fallback, for clients that can't read the name itself, is
+     * ASCII with no `%`, as the header requires.
+     */
+    public function contentDisposition(): string
+    {
+        return HeaderUtils::makeDisposition(
+            $this->opensInBrowser() ? HeaderUtils::DISPOSITION_INLINE : HeaderUtils::DISPOSITION_ATTACHMENT,
+            $this->name,
+            (string) preg_replace('/[^\x20-\x7E]|%/u', '_', $this->name),
+        );
+    }
+
+    /**
+     * A short-lived URL that fetches the file straight from its disk, with its recorded type and its name. Null on a
+     * local disk, where Hub sends the file itself.
+     */
+    public function signedUrl(): ?string
+    {
+        if (! self::diskChecksHash()) {
+            return null;
+        }
+
+        return self::disk()->temporaryUrl($this->path, now()->addMinutes(self::DOWNLOAD_MINUTES), [
+            'ResponseContentType' => $this->mime_type,
+            'ResponseContentDisposition' => $this->contentDisposition(),
+        ]);
+    }
+
+    /**
+     * How the file goes into Markdown: an image is shown, anything else is linked. The address has no host, so stored
+     * text works on whatever host Hub is at.
+     */
+    public function markdown(): string
+    {
+        $name = (string) preg_replace('/[`*_\[\]<>&~|]/', '\\\\$0', $this->name);
+        $address = route('uploads.show', $this->id, absolute: false);
+
+        return ($this->isImage() ? '!' : '')."[{$name}]({$address})";
     }
 
     /**
