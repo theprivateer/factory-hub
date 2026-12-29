@@ -4,11 +4,11 @@ namespace App\Console\Commands;
 
 use App\Actions\Uploads\FinishUpload;
 use App\Console\Commands\Concerns\FindsRequestedActor;
+use App\Console\Commands\Concerns\PrintsUploadMarkdown;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 use Illuminate\Validation\ValidationException;
-use Symfony\Component\Console\Output\OutputInterface;
 
 /**
  * Records a file sent to the URL upload:start gave, once it's all there.
@@ -20,7 +20,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 #[Description('Record an uploaded file once it has arrived')]
 class FinishUploadCommand extends Command
 {
-    use FindsRequestedActor;
+    use FindsRequestedActor, PrintsUploadMarkdown;
 
     public function handle(FinishUpload $finish): int
     {
@@ -39,9 +39,7 @@ class FinishUploadCommand extends Command
         }
 
         $this->line("Finished upload {$upload->id}.");
-        $this->line('Use it in Markdown as:');
-        // Raw, or the console would take <...> in the file's name for formatting.
-        $this->output->writeln($upload->markdown(), OutputInterface::OUTPUT_RAW);
+        $this->printMarkdown($upload);
 
         return self::SUCCESS;
     }

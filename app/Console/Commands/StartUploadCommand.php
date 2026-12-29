@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Actions\Uploads\StartUpload;
 use App\Console\Commands\Concerns\FindsRequestedActor;
+use App\Console\Commands\Concerns\PrintsUploadMarkdown;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -23,7 +24,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 #[Description('Start uploading a file, and print the curl command that sends it')]
 class StartUploadCommand extends Command
 {
-    use FindsRequestedActor;
+    use FindsRequestedActor, PrintsUploadMarkdown;
 
     public function handle(StartUpload $start): int
     {
@@ -52,9 +53,7 @@ class StartUploadCommand extends Command
 
         if ($started->url === null) {
             $this->line("Already uploaded as {$started->upload->id}. There's nothing to send.");
-            $this->line('Use it in Markdown as:');
-            // Raw, or the console would take <...> in the file's name for formatting.
-            $this->output->writeln($started->upload->markdown(), OutputInterface::OUTPUT_RAW);
+            $this->printMarkdown($started->upload);
 
             return self::SUCCESS;
         }
