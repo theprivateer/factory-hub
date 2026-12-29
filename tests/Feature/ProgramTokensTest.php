@@ -116,13 +116,13 @@ test('each use of a token is recorded, without touching when it was made', funct
     $this->travelTo(Carbon::parse('2026-12-18 10:00:00'));
     apiCall($token)->assertOk();
 
-    expect(Carbon::parse(storedToken($program, 'Runner')->getAttribute('last_used_at'))->toDateTimeString())->toBe('2026-12-18 10:00:00');
+    expect(storedToken($program, 'Runner')->getAttribute('last_used_at'))->toBe('2026-12-18 10:00:00');
 
     $this->travelTo(Carbon::parse('2026-12-19 08:30:00'));
     mcpCall($token)->assertOk();
 
     $stored = storedToken($program, 'Runner');
-    expect(Carbon::parse($stored->getAttribute('last_used_at'))->toDateTimeString())->toBe('2026-12-19 08:30:00')
+    expect($stored->getAttribute('last_used_at'))->toBe('2026-12-19 08:30:00')
         ->and($stored->updated_at?->toDateTimeString())->toBe($updatedAt?->toDateTimeString());
 });
 
@@ -135,7 +135,7 @@ test("a person's token authenticates as the person through the same group, and i
     apiCall($token)->assertOk()->assertExactJson(['type' => 'user', 'id' => $person->id, 'name' => 'Test User']);
     mcpCall($token)->assertOk()->assertJsonPath('result.structuredContent.type', 'user');
 
-    expect(Carbon::parse(storedToken($person, 'Laptop')->getAttribute('last_used_at'))->toDateTimeString())->toBe('2026-12-18 09:00:00');
+    expect(storedToken($person, 'Laptop')->getAttribute('last_used_at'))->toBe('2026-12-18 09:00:00');
 });
 
 test('a token from a client with no provider is never taken as a program', function () {

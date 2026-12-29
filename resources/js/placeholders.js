@@ -59,13 +59,20 @@ function closesItsOwn(text) {
     return true;
 }
 
-const characters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const characters = Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
 
 /**
  * The start and end of the character a position is in, as someone sees characters: an emoji, or a letter with its accents.
- * Both are the position itself when it's between two.
+ * Both are the position itself when it's between two. A browser without Intl.Segmenter keeps together only the two halves
+ * of a surrogate pair.
  */
 function characterAt(text, position) {
+    if (characters === null) {
+        const inside = text.codePointAt(position - 1) > 0xffff;
+
+        return inside ? { start: position - 1, end: position + 1 } : { start: position, end: position };
+    }
+
     const { index, segment } = characters.segment(text).containing(position) ?? { index: position, segment: '' };
 
     return index === position ? { start: position, end: position } : { start: index, end: index + segment.length };
