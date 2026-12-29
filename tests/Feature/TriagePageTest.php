@@ -113,6 +113,7 @@ test('a row shows the id, title, project, reporter, labels and how long it has w
         iterator_to_array($page->querySelectorAll('[data-flux-row] [data-flux-cell]'), false),
     );
     expect(array_slice($cells, 0, 6))->toBe(['SHED-1', '<script>alert(1)</script>', 'Shed', '<i>Rae</i> Reporter', '<b>Zed</b> Alpha', '3 days'])
+        ->and(trim($page->querySelector('th[data-flux-column]:last-child')->textContent))->toBe('Actions')
         ->and($page->querySelector('[data-flux-row] a')->getAttribute('href'))->toBe(route('issues.show', 'SHED-1'))
         ->and($html)->toContain('background-color: #123ABC')
         ->not->toContain('<script>alert(1)</script>')
