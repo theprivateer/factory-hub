@@ -153,6 +153,165 @@ test('a label that has been written over is kept, but not what is left of ours',
     assert.equal(swapped('[](uploading:a1)|'), '![s](/u)|');
 });
 
+/**
+ * What's kept of a label, with `kept|` where the cursor goes. What's outside the placeholder has to stay as it was.
+ */
+function keptOf(name, label, cursor = label.length) {
+    const [upload] = batchOf(name);
+    const marked = tidied(`it's [${label.slice(0, cursor)}|${label.slice(cursor)}](uploading:a1) here`, [finish(upload, '![s](/u)')]);
+
+    assert.ok(marked.startsWith("it's ![s](/u)") && marked.endsWith(' here'), marked);
+
+    return marked.slice("it's ![s](/u)".length, -' here'.length);
+}
+
+test('a word typed in a label is kept in order, though its letters match the ones beside it', () => {
+    for (const [name, before, typed, after, kept = `${typed}|`] of [
+        ['shot.txt', 'Uploading ', 'see ', 'shot.txt…'],
+        ['shot.txt', 'Uploading ', 'so', 'shot.txt…'],
+        ['shot.txt', '', 'Update ', 'Uploading shot.txt…'],
+        ['shot.txt', 'Uploading ', 'shot big ', 'shot.txt…'],
+        ['shot.txt', 'Uploading shot', 'st', '.txt…'],
+        ['😀.txt', 'Uploading ', '😁 ', '😀.txt…'],
+        ['e\u0301.txt', 'Uploading ', 'e\u0300 ', 'e\u0301.txt…'],
+        // The space could be on either side.
+        ['shot.txt', 'Uploading', ' wing', ' shot.txt…', 'wing| '],
+        // An accent takes the letter it was typed on with it.
+        ['shot.txt', 'Uploading shot', '\u0301', '.txt…', 't\u0301|'],
+        // Typed inside a word, but it could as well have been `st` after it.
+        ['shot.txt', 'Uploading sho', 'ts', 't.txt…', 's|t'],
+        // A full stop is like a space.
+        ['shot.txt', 'Uploading shot.', 'txt.', 'txt…'],
+        ['shot.txt', 'Uploading shot', '.txt', '.txt…', 'txt|.'],
+        ['shot.txt', 'Uploading ', 'see [ this ', 'shot.txt…'],
+    ]) {
+        assert.equal(keptOf(name, before + typed + after, before.length + typed.length), kept);
+    }
+});
+
+test('a word typed over a label is kept, unless what is there is what a deletion leaves', () => {
+    for (const [label, kept] of [
+        ['plan', 'plan'],
+        ['load', 'load'],
+        ['in', 'in'],
+        ['wait…', 'wait…'],
+        ['Uploading hot…', 'hot'],
+        ['Uploading shoe…', 'shoe'],
+        ['Upplaning shot.txt…', 'Upplaning shot.txt…'],
+        // Parts of the label deleted, one at a time.
+        ['Upl.txt…', ''],
+        ['shot.txt…', ''],
+        ['Uploading …', ''],
+        ['Uplng sxt…', 'Uplng sxt…'],
+        // Exactly what a deletion leaves.
+        ['Uploading', ''],
+        ['…', ''],
+        ['Uploading hot.txt…', ''],
+        // Our own letters typed again at an edge.
+        ['Uploading shot!.txt…', '!'],
+        ['Uploading wait…', 'wait'],
+    ]) {
+        assert.equal(keptOf('shot.txt', label), `${kept}|`);
+    }
+
+    // Each is half of one emoji and half of another, so it isn't what's left of ours.
+    assert.equal(keptOf('😀🤁.txt', 'Uploading 😁.txt…'), '😁.txt|');
+
+    // A bracket that's never closed is taken for ours, so the file goes in there. The words round it stay.
+    const [shot] = batchOf('shot.txt');
+
+    assert.equal(tidied('[see [ this](uploading:a1)|', [finish(shot, '![s](/u)')]), '[see ![s](/u) this|');
+});
+
+test('many words, typed at every place in a label and over every part of it, are kept whole', () => {
+    const words = [
+        'see ', ' see', 'so', 's', 'st', 'hot', 'shot', 'shot ', 'shoe', 'Update ', 'Up', 'U', 'plan', 'load', 'in', ' wing', 'ing ',
+        'Uploading ', 'SHOT', 'a photo of ', 'txt', 'x.t', 'wait…', '…', ' ', '😀', '😁 ', '🤁', '👩‍💻', '👩 ', '🇦🇺', 'é', 'e\u0301', 'e\u0300 ',
+        '[ok]', '[s](/t) ',
+    ];
+    const isWord = (character) => /[\p{L}\p{N}\p{M}]/u.test(character ?? '');
+    const edges = (text) => [...new Intl.Segmenter().segment(text)].map(({ index }) => index).concat(text.length);
+    const tally = { spaces: 0, turned: 0, deleted: 0, around: 0, trimmed: 0 };
+
+    for (const name of ['shot.txt', 'see 😀.txt', 'e\u0301👩‍💻🇦🇹']) {
+        const ours = placeholderFor({ id: 'a1', name }).slice(1, -'](uploading:a1)'.length);
+        const places = edges(ours);
+
+        for (const word of words) {
+            for (const from of places) {
+                for (const to of places.filter((place) => place >= from)) {
+                    const label = ours.slice(0, from) + word + ours.slice(to);
+                    const marked = keptOf(name, label, from + word.length);
+                    const kept = marked.replace('|', '');
+                    const about = JSON.stringify({ label, word, kept });
+
+                    assert.ok(kept.isWellFormed(), about);
+
+                    // Every way to read the label as all of ours with something typed in it, as whole characters.
+                    const between = edges(label);
+                    const readings = [];
+
+                    for (let at = 0; at <= ours.length && label.length >= ours.length; at++) {
+                        const end = label.length - (ours.length - at);
+
+                        if (label.startsWith(ours.slice(0, at)) && label.endsWith(ours.slice(at))) {
+                            readings.push(at === end ? '' : label.slice(between.findLast((edge) => edge <= at), between.find((edge) => edge >= end)));
+                        }
+                    }
+
+                    if (kept.includes(word)) {
+                        assert.ok(from !== to || kept === word, about);
+                        assert.ok(from !== to || marked.trimEnd().endsWith('|') || marked === `${word}|`, about);
+                    } else if (from === to && kept.trim() === word.trim()) {
+                        tally.spaces++;
+                    } else if (from === to) {
+                        // Typed inside a word of ours, where it reads as well as another word beside it.
+                        assert.ok(isWord(ours[from - 1]) && isWord(ours[from]) && readings.includes(kept) && readings.includes(word), about);
+                        tally.turned++;
+                    } else if (readings.length > 0) {
+                        // It started or ended with the letters it was typed over, so all of ours is still there.
+                        assert.ok(readings.includes(kept), about);
+                        tally.around++;
+                    } else if (kept === '') {
+                        // It's exactly what a deletion would have left.
+                        assert.ok(between.some((at) => ours.startsWith(label.slice(0, at)) && ours.endsWith(label.slice(at))), about);
+                        tally.deleted++;
+                    } else {
+                        // It started with our opening, or ended with our ellipsis.
+                        assert.equal(kept, label.slice('Uploading '.length).replace(/…$/, ''), about);
+                        assert.ok(from < 'Uploading '.length || word.endsWith('…'), about);
+                        tally.trimmed++;
+                    }
+                }
+            }
+        }
+    }
+
+    // Of more than 20,000. A change here means more or fewer words are kept exactly.
+    assert.deepEqual(tally, { spaces: 8, turned: 22, deleted: 551, around: 291, trimmed: 53 });
+});
+
+test('a word typed beside one that is inside a label stays on its side', () => {
+    const [outer, inner] = alone('shot.txt', 'b.txt');
+    const place = placeholderFor(inner);
+
+    finish(outer, '[s](/s)');
+
+    for (const [label, kept] of [
+        [`Uploading ${place}see shot.txt…`, `${place}see `],
+        [`Uploading see ${place}shot.txt…`, `see ${place}`],
+        [`Uploading sh${place}hehot.txt…`, `${place}heh`],
+        [`Uploading s${place}ee shot.txt…`, `s${place}ee `],
+        [`Upl${place}oading see shot.txt…`, `${place}see `],
+        [`pl${place}an`, `pl${place}an`],
+        [`Upl${place}.txt…`, place],
+    ]) {
+        const [edit] = tidy(`[${label}](uploading:a1)`, [outer], [outer, inner]);
+
+        assert.equal(edit.text, `[s](/s)${kept}`);
+    }
+});
+
 test('one with a broken address or bracket is ordinary text, and so is what is before it', () => {
     const [shot] = batchOf('shot.png');
 

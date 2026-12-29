@@ -59,10 +59,22 @@ function closesItsOwn(text) {
     return true;
 }
 
+const characters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
 /**
- * The part of a label that isn't ours, when all of ours is still there round it. Null when it isn't.
+ * The start and end of the character a position is in, as someone sees characters: an emoji, or a letter with its accents.
+ * Both are the position itself when it's between two.
  */
-function typedInto(label, ours) {
+function characterAt(text, position) {
+    const { index, segment } = characters.segment(text).containing(position) ?? { index: position, segment: '' };
+
+    return index === position ? { start: position, end: position } : { start: index, end: index + segment.length };
+}
+
+/**
+ * How much of a label is a start of ours, and how much is an end of ours. They can overlap.
+ */
+function sharedWith(label, ours) {
     let before = 0;
     let after = 0;
 
@@ -70,42 +82,96 @@ function typedInto(label, ours) {
         before++;
     }
 
-    while (after < ours.length - before && label[label.length - 1 - after] === ours[ours.length - 1 - after]) {
+    while (after < ours.length && label[label.length - 1 - after] === ours[ours.length - 1 - after]) {
         after++;
     }
 
-    if (label.length < ours.length || before + after < ours.length) {
-        return null;
-    }
-
-    const typed = label.slice(before, label.length - after);
-
-    // A bracket or a line far above could otherwise be taken for ours, and what's between them for text typed inside.
-    return closesItsOwn(typed) && (before >= OPENING.length || !typed.includes('\n')) ? { from: before, length: typed.length } : null;
+    return { before, after };
 }
 
 /**
- * The part of a label that isn't ours, when some of ours has been deleted or written over. If that could be anyone's,
- * it's kept.
+ * The part of a label that isn't ours, when all of ours is still there round it. Null when it isn't. `whole` is the label
+ * with what's hidden still in it.
  */
-function writtenOver(label, ours) {
-    if (!closesItsOwn(label) || label.includes('\n')) {
+function typedInto(label, ours, whole) {
+    const { before, after } = sharedWith(label, ours);
+    const length = label.length - ours.length;
+
+    if (length < 0 || before + after < ours.length) {
         return null;
     }
 
-    let matched = 0;
+    const typed = label.slice(before, before + length);
 
-    for (let at = 0; at < ours.length && matched < label.length; at++) {
-        matched += ours[at] === label[matched] ? 1 : 0;
+    // A bracket or a line far above could otherwise be taken for ours, and what's between them for text typed inside.
+    if (!closesItsOwn(typed) || (before < OPENING.length && typed.includes('\n'))) {
+        return null;
     }
 
-    if (matched === label.length) {
-        return { from: 0, length: 0 };
+    return length === 0 ? { from: before, length } : likeliest(label, ours, { first: ours.length - after, last: before, length, whole });
+}
+
+/**
+ * Which part of a label was typed, when it could start anywhere from `first` to `last`. In `Uploading see shot.png…`,
+ * `see `, ` see` and `ee s` all leave our label. The one taken, in this order, has no part of a character in it, wasn't
+ * typed inside a word of ours, has nothing hidden in the middle, doesn't start with a space or a full stop, and starts
+ * first.
+ */
+function likeliest(label, ours, { first, last, length, whole }) {
+    const hidden = [...whole.matchAll(/\0+/g)];
+    let before = 0;
+    const gaps = hidden.map(({ 0: run, index }) => {
+        before += run.length;
+
+        return index + run.length - before;
+    });
+    let best = null;
+
+    for (let at = first; at <= last; at++) {
+        const from = characterAt(label, at).start;
+        const to = characterAt(label, at + length).end;
+        const costs = [
+            to - from - length,
+            /^[\p{L}\p{N}\p{M}]{2}$/u.test(ours.slice(Math.max(at - 1, 0), at + 1)) ? 1 : 0,
+            gaps.some((gap) => gap > from && gap < to) ? 1 : 0,
+            /[\s\p{Po}]/u.test(label[from]) ? 1 : 0,
+        ];
+        const difference = best === null ? -1 : costs.map((cost, index) => cost - best.costs[index]).find((cost) => cost !== 0);
+
+        if (difference < 0) {
+            best = { costs, from, length: to - from };
+        }
     }
 
-    const from = label.startsWith(OPENING) ? OPENING.length : 0;
+    // The same word can start in two places. Only from the first of them is a cursor after either still after it.
+    return gaps.length === 0 && best.length === length
+        ? { from: label.indexOf(label.slice(best.from, best.from + length), first), length }
+        : { from: best.from, length: best.length };
+}
 
-    return { from, length: label.length - from - (label.endsWith('…') ? 1 : 0) };
+/**
+ * The part of a label that isn't ours, when some of ours has been deleted or written over. Only a start of ours and then an
+ * end of ours, which is what one deletion leaves, is taken to be all ours. Anything else could be someone's, so it's kept.
+ */
+function writtenOver(label, ours) {
+    if (label.includes('\n') || !closesItsOwn(label)) {
+        return null;
+    }
+
+    const { before, after } = sharedWith(label, ours);
+    const deleted = ours.length - label.length;
+    const isBetween = (text, position) => characterAt(text, position).start === position;
+
+    for (let at = Math.max(label.length - after, 0); deleted > 0 && at <= before; at++) {
+        if (isBetween(label, at) && isBetween(ours, at) && isBetween(ours, at + deleted)) {
+            return { from: 0, length: 0 };
+        }
+    }
+
+    // Without our opening the `…` could be someone's too.
+    return label.startsWith(OPENING)
+        ? { from: OPENING.length, length: label.length - OPENING.length - (label.endsWith('…') ? 1 : 0) }
+        : { from: 0, length: label.length };
 }
 
 /**
@@ -113,10 +179,20 @@ function writtenOver(label, ours) {
  * hidden (see scan). Null when it has no opening bracket of its own.
  */
 function opening(text, at, ours) {
+    const shown = text.slice(0, at).replaceAll('\0', '');
+
     for (const read of [typedInto, writtenOver]) {
+        let left = shown.length;
+
         for (let open = at - 1; open >= 0; open--) {
+            left -= text[open] === '\0' ? 0 : 1;
+
+            if (text[open] !== '[') {
+                continue;
+            }
+
             const label = text.slice(open + 1, at);
-            const typed = text[open] === '[' ? read(label.replaceAll('\0', ''), ours) : null;
+            const typed = read(shown.slice(left + 1), ours, label);
 
             if (typed !== null) {
                 return { start: open, typed: piecesOf(label, typed, open + 1) };
