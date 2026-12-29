@@ -105,14 +105,8 @@ describe('the whole flow', function () {
 
     test('a client that asks for no scope can use Hub, and one that asks for everything cannot', function () {
         $client = registeredClient();
-        $connect = function (string $scope) use ($client): string {
-            asANewRequest();
-            $page = $this->actingAs($this->person)->get(approvalUrl($client, ['scope' => $scope]))->assertOk();
-            $authToken = issueDocument($page->getContent())->querySelector('input[name="auth_token"]')->getAttribute('value');
-            parse_str(parse_url($this->post('/oauth/authorize', ['auth_token' => $authToken])->headers->get('Location'), PHP_URL_QUERY), $query);
-
-            return swapCode($client, $query['code'])->assertOk()->json('access_token');
-        };
+        $connect = fn (string $scope): string => swapCode($client, codeFor($this->person, $client, changes: ['scope' => $scope]))
+            ->assertOk()->json('access_token');
 
         askHub($connect(''), 'ping')->assertOk();
         askHub($connect('*'), 'ping')->assertForbidden();

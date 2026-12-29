@@ -187,12 +187,14 @@ function approvalUrl(Client $client, array $changes = []): string
 
 /**
  * Open the approval page and press Connect, and give back the code the client is sent.
+ *
+ * @param  array<string, string>  $changes  to what the client asks for, as in approvalUrl()
  */
-function codeFor(User $person, Client $client, ?string $address = null): string
+function codeFor(User $person, Client $client, ?string $address = null, array $changes = []): string
 {
     $address ??= $client->redirect_uris[0];
     asANewRequest();
-    $page = test()->actingAs($person)->get(approvalUrl($client, ['redirect_uri' => $address]))->assertOk();
+    $page = test()->actingAs($person)->get(approvalUrl($client, ['redirect_uri' => $address, ...$changes]))->assertOk();
     $authToken = issueDocument($page->getContent())->querySelector('input[name="auth_token"]')->getAttribute('value');
 
     $goesTo = test()->post('/oauth/authorize', ['auth_token' => $authToken])->assertRedirect()->headers->get('Location');
