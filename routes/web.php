@@ -3,6 +3,8 @@
 use App\Http\Controllers\Auth\SignInController;
 use App\Http\Controllers\Auth\SignInLinkController;
 use App\Http\Controllers\Auth\SignOutController;
+use App\Http\Controllers\FinishUploadController;
+use App\Http\Controllers\StartUploadController;
 use App\Http\Controllers\UploadController;
 use App\Http\Middleware\EnsureTokenFitsActor;
 use App\Http\Middleware\RecordTokenUse;
@@ -43,6 +45,10 @@ Route::middleware('auth')->group(function () {
     Route::livewire('/search', 'pages::search')->name('search');
 
     Route::view('/admin', 'admin')->middleware('can:admin')->name('admin');
+
+    // For uploads.js, on Hub's own pages. Programs don't use these.
+    Route::post('/uploads', StartUploadController::class)->name('uploads.start');
+    Route::post('/uploads/{upload}/finish', FinishUploadController::class)->whereUuid('upload')->name('uploads.finish');
 
     Route::post('/logout', SignOutController::class)->name('logout');
 });
