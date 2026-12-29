@@ -1,5 +1,6 @@
 <?php
 
+use App\Actions\Connections\ClearUnusedClients;
 use App\Actions\Uploads\ClearAbandonedUploads;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -13,3 +14,7 @@ Artisan::command('inspire', function () {
 Schedule::call(fn () => app(ClearAbandonedUploads::class)->handle())
     ->dailyAt('03:00')
     ->name('clear-abandoned-uploads');
+
+Schedule::call(fn () => app(ClearUnusedClients::class)->handle())
+    ->dailyAt('03:15')
+    ->name('clear-unused-clients');

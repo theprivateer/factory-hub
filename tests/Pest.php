@@ -1,10 +1,15 @@
 <?php
 
+use App\Models\User;
 use Dom\Element;
 use Dom\HTMLDocument;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Testing\TestResponse;
 use Illuminate\Validation\ValidationException;
+use Laravel\Passport\Client;
 use Livewire\Features\SupportTesting\Testable;
 use Tests\TestCase;
 
@@ -108,6 +113,137 @@ function shownTexts(Testable|string $page, string $selector): array
 function expectToast(Testable $page, string $text): void
 {
     $page->assertDispatched('toast-show', fn (string $name, array $params): bool => $params['slots']['text'] === $text);
+}
+
+/**
+ * What an MCP client keeps to itself until it swaps its code.
+ */
+const MCP_VERIFIER = 'a-verifier-of-more-than-forty-three-characters-for-mcp-tests';
+
+/**
+ * Leave the last request behind: who was signed in for it, by a session or a token, and what its controllers kept.
+ */
+function asANewRequest(): void
+{
+    foreach (Route::getRoutes()->getRoutes() as $route) {
+        $route->flushController();
+    }
+
+    Auth::forgetGuards();
+    // A token's guard becomes the default one.
+    Auth::shouldUse('web');
+}
+
+/**
+ * Call /mcp as an MCP client does, with a token or none.
+ *
+ * @param  array<string, mixed>  $params
+ * @param  array<string, string>  $headers
+ */
+function askHub(?string $token, string $method, array $params = [], array $headers = []): TestResponse
+{
+    asANewRequest();
+
+    return test()->postJson(
+        '/mcp',
+        ['jsonrpc' => '2.0', 'id' => 1, 'method' => $method, 'params' => (object) $params],
+        [...($token === null ? [] : ['Authorization' => "Bearer {$token}"]), ...$headers],
+    );
+}
+
+function askHubWhoIAm(?string $token): TestResponse
+{
+    return askHub($token, 'tools/call', ['name' => 'whoami', 'arguments' => (object) []]);
+}
+
+/**
+ * An MCP client that has registered itself.
+ */
+function registeredClient(string $address = 'http://localhost:53682/callback', string $name = 'Claude Code'): Client
+{
+    $id = test()->postJson('/oauth/register', ['client_name' => $name, 'redirect_uris' => [$address]])->assertCreated()->json('client_id');
+
+    return Client::query()->findOrFail($id);
+}
+
+/**
+ * Where an MCP client sends a person to approve it.
+ *
+ * @param  array<string, string|null>  $changes  null leaves a value out
+ */
+function approvalUrl(Client $client, array $changes = []): string
+{
+    return url('/oauth/authorize').'?'.http_build_query([
+        'client_id' => $client->id,
+        'redirect_uri' => $client->redirect_uris[0],
+        'response_type' => 'code',
+        'scope' => 'mcp:use',
+        'state' => 'the-state',
+        'code_challenge' => rtrim(strtr(base64_encode(hash('sha256', MCP_VERIFIER, true)), '+/', '-_'), '='),
+        'code_challenge_method' => 'S256',
+        ...$changes,
+    ]);
+}
+
+/**
+ * Open the approval page and press Connect, and give back the code the client is sent.
+ */
+function codeFor(User $person, Client $client, ?string $address = null): string
+{
+    $address ??= $client->redirect_uris[0];
+    asANewRequest();
+    $page = test()->actingAs($person)->get(approvalUrl($client, ['redirect_uri' => $address]))->assertOk();
+    $authToken = issueDocument($page->getContent())->querySelector('input[name="auth_token"]')->getAttribute('value');
+
+    $goesTo = test()->post('/oauth/authorize', ['auth_token' => $authToken])->assertRedirect()->headers->get('Location');
+    parse_str((string) parse_url($goesTo, PHP_URL_QUERY), $query);
+
+    expect($goesTo)->toStartWith("{$address}?")
+        ->and($query['state'])->toBe('the-state');
+
+    return $query['code'];
+}
+
+/**
+ * @param  array<string, mixed>  $changes
+ */
+function swapCode(Client $client, string $code, array $changes = []): TestResponse
+{
+    asANewRequest();
+
+    return test()->post('/oauth/token', [
+        'grant_type' => 'authorization_code',
+        'client_id' => $client->id,
+        'redirect_uri' => $client->redirect_uris[0],
+        'code_verifier' => MCP_VERIFIER,
+        'code' => $code,
+        ...$changes,
+    ]);
+}
+
+/**
+ * @param  array<string, mixed>  $changes
+ */
+function swapRefreshToken(Client $client, string $refreshToken, array $changes = []): TestResponse
+{
+    asANewRequest();
+
+    return test()->post('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'client_id' => $client->id,
+        'refresh_token' => $refreshToken,
+        ...$changes,
+    ]);
+}
+
+/**
+ * Connect a person through a client.
+ *
+ * @return array{access_token: string, refresh_token: string, expires_in: int}
+ */
+function connectedTokens(User $person, Client $client): array
+{
+    return swapCode($client, codeFor($person, $client))->assertOk()->json();
 }
 
 /**
