@@ -1,4 +1,4 @@
-import { apply, find, insert, isOnlyNames, move, pastedName, tidy } from './placeholders.js';
+import { apply, clearOf, insert, isOnlyNames, move, pastedName, placesOf, tidy } from './placeholders.js';
 
 /**
  * How many files are sent at once, on the whole page. Each is held in memory while it's hashed.
@@ -129,7 +129,7 @@ function put(file, { url, headers }, { messages, signal, progressed }) {
             if (request.status >= 200 && request.status < 300) {
                 resolve();
             } else if (request.status === 413) {
-                reject(new Refusal(messages.serverLimit));
+                reject(new Refusal(messages.serverLimit, true));
             } else if (request.status === 403 || request.status === 404) {
                 reject(new Refusal(messages.linkRefused));
             } else {
@@ -402,7 +402,7 @@ export function fileUploads({ target, free, urls, maxBytes, messages }) {
                 return;
             }
 
-            const at = used ? box.selectionEnd : box.value.length;
+            const at = clearOf(box.value, used ? box.selectionEnd : box.value.length, allUploads());
             const batch = [];
 
             files.forEach(({ file, name, folder }) => {
@@ -478,6 +478,7 @@ export function fileUploads({ target, free, urls, maxBytes, messages }) {
                     return;
                 }
 
+                this.keepFocus(line);
                 line.failure = this.failure(line.name, error instanceof Refusal ? error.message : messages.failed);
                 line.again = !error.final;
                 this.announce(line.failure);
@@ -487,6 +488,7 @@ export function fileUploads({ target, free, urls, maxBytes, messages }) {
             }
 
             if (isUnderway(upload)) {
+                this.keepFocus(line);
                 this.drop(line);
                 this.announce(fill(messages.finished, { name: line.name }));
                 settle(upload, 'finished', markdown);
@@ -553,7 +555,7 @@ export function fileUploads({ target, free, urls, maxBytes, messages }) {
          * Swap the placeholders of uploads that have ended. Gives whether there were any.
          */
         tidy(uploads = allUploads()) {
-            const edits = tidy(box.value, uploads.filter((upload) => !isUnderway(upload)));
+            const edits = tidy(box.value, uploads.filter((upload) => !isUnderway(upload)), allUploads());
 
             edits.forEach((edit) => this.change(edit));
 
@@ -613,7 +615,7 @@ export function fileUploads({ target, free, urls, maxBytes, messages }) {
          * The uploads the text is still waiting for.
          */
         awaited() {
-            return allUploads().filter((upload) => isUnderway(upload) && find(box.value, upload).length > 0);
+            return [...new Set(placesOf(box.value, allUploads()).map(({ upload }) => upload))].filter(isUnderway);
         },
 
         /**
@@ -653,6 +655,13 @@ export function fileUploads({ target, free, urls, maxBytes, messages }) {
         // The button for Write is in the editor, and is there when the box is hidden.
         focusBox() {
             (box.getClientRects().length > 0 ? box : this.$refs.write)?.focus();
+        },
+
+        // An upload that ends by itself takes its Cancel button away, and the focus with it.
+        keepFocus(line) {
+            if (document.activeElement?.closest('[data-upload]')?.getAttribute('data-upload') === line.id) {
+                this.focusBox();
+            }
         },
 
         // Emptied first, so that the same message is read aloud again. The button pressed can be a screen away.

@@ -68,7 +68,7 @@
         <p role="status" x-text="status" class="sr-only"></p>
 
         <template x-for="line in lines" x-bind:key="line.id">
-            <div data-upload class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <div x-bind:data-upload="line.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
                 <p
                     x-text="line.failure || line.name"
                     x-bind:class="line.failure ? 'text-red-700 dark:text-red-300' : 'text-zinc-700 dark:text-zinc-200'"

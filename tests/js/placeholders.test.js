@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { apply, find, insert, isOnlyNames, move, pastedName, placeholderFor, tidy } from '../../resources/js/placeholders.js';
+import { apply, clearOf, insert, isOnlyNames, move, pastedName, placeholderFor, placesOf, tidy } from '../../resources/js/placeholders.js';
 
 /**
  * Uploads that went in together, with the ids a1, a2 and so on.
@@ -204,8 +204,171 @@ test('only the uploads given are tidied, and text with an id nobody knows is lef
         tidied(`${placeholderFor(done)} ${placeholderFor(failed)} ${placeholderFor(running)} ${unknown}|`, [done, failed]),
         `${done.markdown}  ${placeholderFor(running)} ${unknown}|`,
     );
-    assert.equal(find(placeholderFor(running), running).length, 1);
-    assert.equal(find(unknown, running).length, 0);
+    assert.equal(placesOf(placeholderFor(running), [running]).length, 1);
+    assert.equal(placesOf(unknown, [running]).length, 0);
+});
+
+/**
+ * Uploads that went in one at a time.
+ */
+const alone = (...names) => names.map((name, at) => {
+    const upload = { id: `a${at + 1}`, name, markdown: null };
+
+    return Object.assign(upload, { batch: [upload] });
+});
+
+/** What Hub makes of a name. */
+const escaped = (name) => name.replace(/[`*_[\]<>&~|]/g, '\\$&');
+
+const ordersOf = (items) => (items.length < 2
+    ? [items]
+    : items.flatMap((item) => ordersOf(items.filter((other) => other !== item)).map((order) => [item, ...order])));
+
+test('one inside another swaps whichever ends first, and the one still going is still found', () => {
+    const [outer, inner] = alone('b.txt', 'a.txt');
+    const text = `x [Uploading b${placeholderFor(inner)}|.txt…](uploading:a1) y`;
+
+    assert.deepEqual(placesOf(text.replace('|', ''), [outer, inner]).map(({ upload }) => upload), [inner, outer]);
+
+    finish(outer, '[b](/b)');
+    const swap = (marked, ended) => {
+        let { text: now, start } = read(marked);
+
+        tidy(now, ended, [outer, inner]).forEach((edit) => {
+            now = apply(now, edit);
+            start = move(start, edit);
+        });
+
+        return `${now.slice(0, start)}|${now.slice(start)}`;
+    };
+
+    assert.equal(swap(text, [outer]), `x [b](/b)${placeholderFor(inner)}| y`);
+
+    finish(inner, '[a](/a)');
+    assert.equal(swap(text, [inner]), 'x [Uploading b[a](/a)|.txt…](uploading:a1) y');
+    assert.equal(swap(text, [outer, inner]), 'x [b](/b)[a](/a)| y');
+});
+
+test('three deep, no order of ending and undoing leaves one behind, loses one still going, or changes the text', () => {
+    // The last two look like placeholders, and would be Markdown that does.
+    for (const names of [['b.txt', 'a.txt', 'c.txt'], ['b].txt', '[Uploading b…](uploading:a1).txt', '](uploading:a2).txt']]) {
+        const outcomes = [[1, 1, 1], [0, 0, 0], [1, 0, 1], [0, 1, 0]];
+        const length = placeholderFor(alone(names[0])[0]).length;
+
+        for (let first = 0; first <= length; first++) {
+            for (let second = 0; second <= length * 2; second += 5) {
+                for (const outcome of outcomes) {
+                    for (const order of ordersOf([0, 1, 2])) {
+                        const uploads = alone(...names);
+                        let text = 'my  words';
+
+                        [3, 3 + first, 3 + second].forEach((position, at) => {
+                            text = apply(text, insert(clearOf(text, Math.min(position, text.length - 6), uploads.slice(0, at)), [uploads[at]]));
+                        });
+
+                        const seen = [text];
+                        const ended = [];
+
+                        order.forEach((at) => {
+                            const upload = uploads[at];
+
+                            if (outcome[at]) {
+                                finish(upload, `[${escaped(upload.name)}](/uploads/${upload.id})`);
+                            }
+
+                            ended.push(upload);
+                            tidy(text, [upload], uploads).forEach((edit) => {
+                                text = apply(text, edit);
+                            });
+                            seen.push(text);
+
+                            const going = uploads.filter((other) => !ended.includes(other));
+                            const found = placesOf(text, uploads).map((place) => place.upload);
+
+                            assert.deepEqual(new Set(found), new Set(going), text);
+                        });
+
+                        // Undone any number of times, and then saved.
+                        seen.forEach((undone) => {
+                            tidy(undone, uploads, uploads).forEach((edit) => {
+                                undone = apply(undone, edit);
+                            });
+
+                            const files = uploads.filter(({ markdown }) => markdown).map(({ markdown }) => markdown);
+                            const words = files.reduce((rest, markdown) => rest.replace(markdown, () => ''), undone);
+
+                            assert.ok(files.every((markdown) => undone.split(markdown).length === 2), undone);
+                            assert.equal(words, 'my  words');
+                        });
+                    }
+                }
+            }
+        }
+    }
+});
+
+test('two in different places in one label are both kept, and so is a cursor in either', () => {
+    const [outer, one, two] = alone('b.txt', '1.txt', '2.txt');
+    const [first, second] = [placeholderFor(one), placeholderFor(two)];
+    const text = `[Upl${first}oading b${second}.txt…](uploading:a1)`;
+
+    finish(outer, '[b](/b)');
+
+    const [edit, ...more] = tidy(text, [outer], [outer, one, two]);
+
+    assert.equal(more.length, 0);
+    assert.equal(apply(text, edit), `[b](/b)${first}${second}`);
+    assert.equal(move(4 + 3, edit), 7 + 3);
+    assert.equal(move(text.indexOf(second) + 3, edit), 7 + first.length + 3);
+});
+
+test('several that went in together inside a label, wherever in it, are found with it', () => {
+    const [outer] = alone('b.txt');
+    const place = placeholderFor(outer);
+
+    for (let at = 1; at <= place.indexOf(']'); at++) {
+        const inside = batchOf('1.txt', '2.txt').map((upload, index) => Object.assign(upload, { id: `c${index}` }));
+        const known = [outer, ...inside];
+        let text = apply(place, insert(at, inside));
+
+        assert.equal(placesOf(text, known).length, 3);
+
+        finish(inside[0]);
+        finish(inside[1]);
+        tidy(text, inside, known).forEach((edit) => {
+            text = apply(text, edit);
+        });
+        assert.deepEqual(placesOf(text, known).map(({ upload }) => upload), [outer]);
+    }
+});
+
+test('Markdown that names each other as placeholders is left as it is', () => {
+    const [one, two] = alone('1.txt', '2.txt');
+
+    finish(one, '[\\[Uploading 2.txt…\\](uploading:a2)](/uploads/1)');
+    finish(two, '[\\[Uploading 1.txt…\\](uploading:a1)](/uploads/2)');
+
+    const both = `${one.markdown} ${two.markdown}`;
+
+    assert.equal(tidied(`${placeholderFor(one)} ${placeholderFor(two)}|`, [one, two]), `${both}|`);
+    assert.deepEqual(tidy(both, [one, two], [one, two]), []);
+});
+
+test("a file doesn't go into another's Markdown or a placeholder's address, but after it", () => {
+    const [done, going] = alone('1.txt', '2.txt');
+    const place = placeholderFor(going);
+
+    finish(done, '[1](/u)');
+
+    const text = `a [1](/u) ${place} b`;
+    const address = text.indexOf('](uploading:');
+
+    assert.equal(clearOf(text, 2, [done, going]), 2);
+    assert.equal(clearOf(text, 5, [done, going]), 9);
+    assert.equal(clearOf(text, 9, [done, going]), 9);
+    assert.equal(clearOf(text, address, [done, going]), address);
+    assert.equal(clearOf(text, address + 1, [done, going]), text.length - 2);
+    assert.equal(clearOf(text, text.length - 1, [done, going]), text.length - 1);
 });
 
 test('a pasted image.png is named for when it was pasted, and nothing else is', () => {

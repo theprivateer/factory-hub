@@ -4,7 +4,7 @@
  *
  * An upload here has an `id` and a `name`; its `markdown` once it has finished; and `batch`, the uploads that went in
  * together, itself included. An edit replaces the text from `start` to `end` with `text`. What someone typed inside a
- * placeholder is kept, and an edit's `kept` says where it was and where it goes, so that a cursor in it can follow.
+ * placeholder is kept, and an edit's `kept` says which pieces those were and where they go, so that a cursor can follow.
  */
 
 const OPENING = 'Uploading ';
@@ -109,37 +109,104 @@ function writtenOver(label, ours) {
 }
 
 /**
- * Where an upload's placeholder is in the text, every copy of it. It's found by its id, wherever it has moved to and
- * whatever has been typed in its label. One whose brackets or address are broken is ordinary text.
+ * Where a label that ends at a position opens, and the pieces in it that aren't ours: what's typed there, and whatever is
+ * hidden (see scan). Null when it has no opening bracket of its own.
  */
-export function find(text, { id, name }) {
-    const ours = labelFor(name);
-    const tail = `${TAIL}${id})`;
-    const places = [];
+function opening(text, at, ours) {
+    for (const read of [typedInto, writtenOver]) {
+        for (let open = at - 1; open >= 0; open--) {
+            const label = text.slice(open + 1, at);
+            const typed = text[open] === '[' ? read(label.replaceAll('\0', ''), ours) : null;
 
-    for (let at = text.indexOf(tail); at !== -1; at = text.indexOf(tail, at + 1)) {
-        const from = at === 0 ? 0 : text.lastIndexOf(TAIL, at - 1) + 1;
-        const openings = [];
-
-        for (let open = at - 1; open >= from; open--) {
-            if (text[open] === '[') {
-                openings.push(open);
-            }
-        }
-
-        for (const read of [typedInto, writtenOver]) {
-            const open = openings.find((opening) => read(text.slice(opening + 1, at), ours) !== null);
-
-            if (open !== undefined) {
-                const typed = read(text.slice(open + 1, at), ours);
-
-                places.push({ start: open, end: at + tail.length, typed: { from: open + 1 + typed.from, length: typed.length } });
-                break;
+            if (typed !== null) {
+                return { start: open, typed: piecesOf(label, typed, open + 1) };
             }
         }
     }
 
-    return places;
+    return null;
+}
+
+/**
+ * What's hidden in a label and what's typed in the rest of it, as pieces of the text the label starts at `offset` in.
+ */
+function piecesOf(label, { from, length }, offset) {
+    const pieces = [];
+    let shown = 0;
+
+    for (let at = 0; at < label.length; at++) {
+        const isHidden = label[at] === '\0';
+
+        if (isHidden || (shown >= from && shown < from + length)) {
+            const last = pieces.at(-1);
+
+            if (last && last.from + last.length === offset + at) {
+                last.length++;
+            } else {
+                pieces.push({ from: offset + at, length: 1 });
+            }
+        }
+
+        shown += isHidden ? 0 : 1;
+    }
+
+    return pieces;
+}
+
+/**
+ * Where the finished files' Markdown is in the text, and where the placeholders are.
+ *
+ * One can be inside another's label. An inner one ends first, so going from left to right it's read first. It's then
+ * hidden, and the label outside it is read as if it weren't there. So is Markdown, since a name in it can look like a
+ * placeholder. What's hidden keeps its length, so every position is one in the text.
+ */
+function scan(text, uploads) {
+    const files = [];
+    const places = [];
+    let shown = text;
+
+    // A null can't be in a label. The line break between two files that went in together is hidden with them.
+    const hide = (start, end) => {
+        shown = `${shown.slice(0, start)}${'\0'.repeat(end - start)}${shown.slice(end)}`.replace(/\0\n(?=\0)/g, '\0\0');
+    };
+
+    new Set(uploads.map(({ markdown }) => markdown).filter(Boolean)).forEach((markdown) => {
+        for (let at = text.indexOf(markdown); at !== -1; at = text.indexOf(markdown, at + markdown.length)) {
+            files.push({ start: at, end: at + markdown.length });
+            hide(at, at + markdown.length);
+        }
+    });
+
+    for (const { 0: tail, 1: id, index: at } of shown.matchAll(/\]\(uploading:([a-z0-9]+)\)/g)) {
+        const upload = uploads.find((known) => known.id === id);
+        const place = upload ? opening(shown, at, labelFor(upload.name)) : null;
+
+        if (place !== null) {
+            places.push({ ...place, upload, address: at, end: at + tail.length });
+            hide(place.start, at + tail.length);
+        }
+    }
+
+    return { files, places };
+}
+
+/**
+ * Where these uploads' placeholders are in the text, every copy of each. They're found by id, wherever they have moved to
+ * and whatever is in their labels, each other included. One whose brackets or address are broken is ordinary text.
+ */
+export function placesOf(text, uploads) {
+    return scan(text, uploads).places;
+}
+
+/**
+ * Where a file can go in for a cursor. Inside a file's Markdown or a placeholder's address it would break them, so it goes
+ * after them.
+ */
+export function clearOf(text, position, uploads) {
+    const { files, places } = scan(text, uploads);
+    const whole = [...files, ...places.map(({ address, end }) => ({ start: address, end }))];
+
+    return whole.find(({ start, end }) => position > start && position < end)?.end ?? position;
 }
 
 export function apply(text, { start, end, text: replacement }) {
@@ -161,7 +228,7 @@ export function move(position, { start, end, text, kept = null }) {
 
     return kept === null
         ? start + text.length
-        : start + kept.at + Math.min(Math.max(position - kept.from, 0), kept.length);
+        : kept.pieces.reduce((to, { from, length }) => to + Math.min(Math.max(position - from, 0), length), start + kept.at);
 }
 
 /**
@@ -175,24 +242,25 @@ function replace(text, { start, end, typed }, markdown) {
     return {
         start,
         end,
-        text: markdown + text.slice(typed.from, typed.from + typed.length),
-        kept: { from: typed.from, at: markdown.length, length: typed.length },
+        text: markdown + typed.map(({ from, length }) => text.slice(from, from + length)).join(''),
+        kept: { at: markdown.length, pieces: typed },
     };
 }
 
 /**
  * Take a placeholder out, with one line break if it's one that was put between it and a file it went in with.
  */
-function remove(text, place, upload) {
+function remove(text, place, places) {
     const edit = replace(text, place, '');
 
     if (place.typed.length > 0) {
         return edit;
     }
 
-    const others = (upload.batch ?? []).filter((other) => other !== upload);
-    const startsAt = (at) => others.some((other) => (other.markdown && text.startsWith(other.markdown, at)) || find(text, other).some(({ start }) => start === at));
-    const endsAt = (at) => others.some((other) => (other.markdown && text.endsWith(other.markdown, at)) || find(text, other).some(({ end }) => end === at));
+    const others = place.upload.batch.filter((other) => other !== place.upload);
+    const beside = places.filter(({ upload }) => others.includes(upload));
+    const startsAt = (at) => beside.some(({ start }) => start === at) || others.some(({ markdown }) => markdown && text.startsWith(markdown, at));
+    const endsAt = (at) => beside.some(({ end }) => end === at) || others.some(({ markdown }) => markdown && text.endsWith(markdown, at));
 
     if (text[place.end] === '\n' && startsAt(place.end + 1)) {
         return { ...edit, end: place.end + 1 };
@@ -208,16 +276,27 @@ function remove(text, place, upload) {
 /**
  * The edits that leave none of these uploads' placeholders: a finished one becomes its Markdown, and any other is taken
  * out. They're in the order to make them, each for the text as the one before leaves it.
+ *
+ * `known` is every upload whose placeholder could be in the text. One of these can be inside theirs, or the reverse.
  */
-export function tidy(text, uploads) {
-    return uploads
-        .flatMap((upload) => find(text, upload).map((place) => ({ place, upload })))
-        .sort((one, other) => other.place.start - one.place.start)
-        .map(({ place, upload }) => {
-            const edit = upload.markdown ? replace(text, place, upload.markdown) : remove(text, place, upload);
+export function tidy(text, uploads, known = uploads.flatMap(({ batch }) => batch)) {
+    const edits = [];
 
-            text = apply(text, edit);
+    // Each edit takes a placeholder away, so there are never more edits than there were placeholders.
+    for (let left = text.split(TAIL).length - 1; left > 0; left--) {
+        const places = placesOf(text, known);
+        const [place] = places.filter(({ upload }) => uploads.includes(upload)).sort((one, other) => other.start - one.start);
 
-            return edit;
-        });
+        if (place === undefined) {
+            break;
+        }
+
+        const { markdown } = place.upload;
+        const edit = markdown ? replace(text, place, markdown) : remove(text, place, places);
+
+        edits.push(edit);
+        text = apply(text, edit);
+    }
+
+    return edits;
 }
