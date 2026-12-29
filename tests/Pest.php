@@ -3,6 +3,7 @@
 use Dom\Element;
 use Dom\HTMLDocument;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Livewire\Features\SupportTesting\Testable;
 use Tests\TestCase;
@@ -47,6 +48,22 @@ expect()->extend('toBeOne', function () {
 | global functions to help you to reduce the number of lines of code in your test files.
 |
 */
+
+/**
+ * Keep files on the R2 disk, with made-up settings. Signing a URL needs no network; give a handler to answer requests.
+ */
+function useR2Disk(?callable $handler = null): void
+{
+    config([
+        'filesystems.files.disk' => 'files_r2',
+        'filesystems.disks.files_r2.key' => 'test-key',
+        'filesystems.disks.files_r2.secret' => 'test-secret',
+        'filesystems.disks.files_r2.bucket' => 'test-bucket',
+        'filesystems.disks.files_r2.endpoint' => 'https://example.r2.cloudflarestorage.com',
+        'filesystems.disks.files_r2.handler' => $handler ?? fn () => throw new RuntimeException('A test made a request to R2.'),
+    ]);
+    Storage::forgetDisk('files_r2');
+}
 
 /**
  * The titles in a page's list, in order.

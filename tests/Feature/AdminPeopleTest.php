@@ -14,6 +14,7 @@ use App\Models\IssueLink;
 use App\Models\IssueStatusChange;
 use App\Models\LoginToken;
 use App\Models\Program;
+use App\Models\Upload;
 use App\Models\User;
 use App\Notifications\SignInLink;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -303,7 +304,8 @@ describe('removing', function () {
         [$issue, $other] = Issue::factory()->count(2)->create();
         $record = $model === Issue::class ? $issue : (new $model)->forceFill([
             ...$values,
-            'issue_id' => $issue->id,
+            // An upload is on no issue.
+            ...($model === Upload::class ? [] : ['issue_id' => $issue->id]),
             ...($model === IssueLink::class ? ['related_issue_id' => $other->id] : []),
         ]);
         $record->setActor($this->member)->save();
@@ -319,6 +321,7 @@ describe('removing', function () {
         'a link' => [IssueLink::class, ['type' => 'blocks']],
         'a comment' => [Comment::class, ['body' => 'Hello']],
         'a version of a description' => [DescriptionVersion::class, ['version' => 9]],
+        'an upload' => [Upload::class, ['name' => 'a.png', 'mime_type' => 'image/png', 'size' => 1, 'sha256' => str_repeat('a', 64), 'path' => 'uploads/a.png', 'expires_at' => '2026-12-29 09:00:00']],
     ]);
 
     test('every table with an actor is looked in', function () {

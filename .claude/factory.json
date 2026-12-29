@@ -21,7 +21,7 @@
         "database": {
           "connection": "pgsql",
           "seed": "DatabaseSeeder",
-          "commands": ["issue:create", "issue:list", "issue:link", "issue:links", "linear:check-branch-names"]
+          "commands": ["issue:create", "issue:list", "issue:link", "issue:links", "linear:check-branch-names", "upload:start", "upload:finish"]
         }
       }
     }
