@@ -17,8 +17,8 @@ use Symfony\Component\HttpFoundation\HeaderUtils;
 
 /**
  * A file a person or a program has uploaded to the files disk, or has started to. Only one with `finished_at` counts:
- * until then nothing says the file has arrived. Written by StartUpload and FinishUpload only, and an abandoned one is
- * deleted by ClearAbandonedUploads.
+ * until then nothing says the file has arrived. Written by StartUpload, FinishUpload and StoreBase64File only, and an
+ * abandoned one is deleted by ClearAbandonedUploads.
  *
  * The file is stored at `path`, which is named for the id. The name it was given is kept only here.
  *
@@ -65,6 +65,9 @@ class Upload extends Model
 
     /** The largest file that can be uploaded: 25 MB. */
     public const int MAX_BYTES = 25 * 1024 * 1024;
+
+    /** The largest file that can be sent as base64, measured once decoded: 5 MB. */
+    public const int BASE64_MAX_BYTES = 5 * 1024 * 1024;
 
     /** How long an upload URL lasts, in minutes. */
     public const int URL_MINUTES = 15;
