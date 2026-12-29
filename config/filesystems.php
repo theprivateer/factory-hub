@@ -38,6 +38,33 @@ return [
             'report' => false,
         ],
 
+        // Hub's files on this server. The app serves its own signed upload and download URLs. It has no visibility
+        // setting, as "public" would let anyone download without a signature.
+        'files' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private/files'),
+            'serve' => true,
+            'url' => rtrim((string) env('APP_URL', 'http://localhost'), '/').'/files',
+            'throw' => true,
+            'report' => false,
+        ],
+
+        // Hub's files in a private R2 bucket, reached only through signed URLs. The endpoint belongs to the account,
+        // so it isn't named for this disk.
+        'files_r2' => [
+            'driver' => 's3',
+            'key' => env('FILES_R2_ACCESS_KEY_ID'),
+            'secret' => env('FILES_R2_SECRET_ACCESS_KEY'),
+            'region' => 'auto',
+            'bucket' => env('FILES_R2_BUCKET'),
+            'endpoint' => env('R2_ENDPOINT'),
+            'use_path_style_endpoint' => true,
+            'request_checksum_calculation' => 'when_required',
+            'response_checksum_validation' => 'when_required',
+            'throw' => true,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),
@@ -60,6 +87,20 @@ return [
             'report' => false,
         ],
 
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Files
+    |--------------------------------------------------------------------------
+    |
+    | The disk Hub keeps files on: "files" on this server, or "files_r2" in R2.
+    | An empty setting means "files", not the default disk above.
+    |
+    */
+
+    'files' => [
+        'disk' => env('FILES_DISK') ?: 'files',
     ],
 
     /*

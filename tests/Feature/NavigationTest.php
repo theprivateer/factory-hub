@@ -68,6 +68,8 @@ test('every page needs a sign-in unless it is listed here', function () {
         'storage/*',
         'flux/*',
         'livewire-*',
+        // Hub's files: the signed URL is the protection, so curl can fetch one without signing in.
+        'files/{path}',
     ];
 
     $unprotected = collect(Route::getRoutes()->getRoutes())
