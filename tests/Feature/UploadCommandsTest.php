@@ -107,6 +107,20 @@ test('a command that cannot say who is uploading, or has no file it allows, fail
     'a kind not allowed' => [['--person' => 'rae@example.com', 'file' => 'page.html'], 'ending in'],
 ]);
 
+test('both commands print the Markdown for a finished file, with its name as it is', function () {
+    $file = "{$this->folder}/<info>shot.png";
+    File::put($file, 'some bytes');
+    runUploadCommand('upload:start', ['file' => $file, '--person' => 'rae@example.com']);
+    $upload = Upload::query()->sole();
+    Upload::disk()->put($upload->putPath(), 'some bytes');
+    $markdown = "![\\<info\\>shot.png](/uploads/{$upload->id})\n";
+
+    [, $finished] = runUploadCommand('upload:finish', ['upload' => $upload->id, '--person' => 'rae@example.com']);
+    [, $again] = runUploadCommand('upload:start', ['file' => $file, '--person' => 'rae@example.com']);
+
+    expect($finished)->toContain($markdown)->and($again)->toContain($markdown);
+});
+
 test('upload:finish needs exactly one of --person and --program', function (array $arguments) {
     $upload = Upload::factory()->unfinished()->by($this->person)->create();
 

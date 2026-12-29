@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Actions\Uploads\FinishUpload;
 use App\Console\Commands\Concerns\FindsRequestedActor;
+use App\Console\Commands\Concerns\PrintsUploadMarkdown;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -19,7 +20,7 @@ use Illuminate\Validation\ValidationException;
 #[Description('Record an uploaded file once it has arrived')]
 class FinishUploadCommand extends Command
 {
-    use FindsRequestedActor;
+    use FindsRequestedActor, PrintsUploadMarkdown;
 
     public function handle(FinishUpload $finish): int
     {
@@ -38,6 +39,7 @@ class FinishUploadCommand extends Command
         }
 
         $this->line("Finished upload {$upload->id}.");
+        $this->printMarkdown($upload);
 
         return self::SUCCESS;
     }

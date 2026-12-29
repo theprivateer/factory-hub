@@ -19,6 +19,7 @@ use App\Models\Label;
 use App\Models\LabelGroup;
 use App\Models\Program;
 use App\Models\Project;
+use App\Models\Upload;
 use App\Models\User;
 use Dom\Element;
 use Illuminate\Database\Events\QueryExecuted;
@@ -74,6 +75,17 @@ test('a description too long to format is shown as it was written', function () 
     $response = $this->get("/issues/{$issue->identifier()}")->assertOk()->assertSee('This text is too long to format');
 
     expect(issueDocument($response->getContent())->querySelector('.markdown .as-written')->textContent)->toBe($description);
+});
+
+test('an image uploaded into the description shows on the page', function () {
+    $upload = Upload::factory()->create(['name' => 'gate.png']);
+    $issue = Issue::factory()->inProject($this->hub)->create(['description' => "Before:\n\n{$upload->markdown()}"]);
+
+    $response = $this->get("/issues/{$issue->identifier()}")->assertOk();
+
+    $image = issueDocument($response->getContent())->querySelector('.markdown img');
+    expect($image?->getAttribute('src'))->toBe("/uploads/{$upload->id}")
+        ->and($image?->getAttribute('alt'))->toBe('gate.png');
 });
 
 test('an issue that does not exist is a 404', function (string $identifier) {

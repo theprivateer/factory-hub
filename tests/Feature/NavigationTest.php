@@ -74,7 +74,9 @@ test('every page needs a sign-in unless it is listed here', function () {
 
     $unprotected = collect(Route::getRoutes()->getRoutes())
         ->filter(fn (RegisteredRoute $route): bool => in_array('GET', $route->methods(), true))
-        ->reject(fn (RegisteredRoute $route): bool => in_array('auth', $route->gatherMiddleware(), true))
+        // `auth:…` names the guards, and needs a sign-in just the same.
+        ->reject(fn (RegisteredRoute $route): bool => collect($route->gatherMiddleware())
+            ->contains(fn (mixed $middleware): bool => $middleware === 'auth' || str_starts_with((string) $middleware, 'auth:')))
         ->map(fn (RegisteredRoute $route): string => $route->uri())
         ->reject(fn (string $uri): bool => str($uri)->is($open));
 

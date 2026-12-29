@@ -42,7 +42,8 @@
     /* Only without an alignment of its own, which this would override. */
     .markdown :is(th, td):not([align]) { @apply text-start; }
     .markdown hr { @apply border-zinc-200 dark:border-zinc-700; }
-    .markdown img { @apply inline max-w-full; }
+    /* The height limit (40rem) keeps a phone screenshot from filling the page. Proportions are kept. */
+    .markdown img { @apply inline max-h-160 max-w-full; }
     .markdown details { @apply rounded-lg border border-zinc-200 px-4 py-2 dark:border-zinc-700; }
     .markdown details[open] { @apply pb-4; }
     .markdown summary { @apply cursor-pointer rounded font-medium text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 dark:text-white; }

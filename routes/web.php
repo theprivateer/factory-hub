@@ -3,6 +3,9 @@
 use App\Http\Controllers\Auth\SignInController;
 use App\Http\Controllers\Auth\SignInLinkController;
 use App\Http\Controllers\Auth\SignOutController;
+use App\Http\Controllers\UploadController;
+use App\Http\Middleware\EnsureTokenFitsActor;
+use App\Http\Middleware\RecordTokenUse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Route;
 
@@ -14,6 +17,13 @@ Route::middleware('guest')->group(function () {
 });
 
 Route::get('/login/{token}', SignInLinkController::class)->name('login.link');
+
+// A file, for a person signed in or with a token, or a program with one. So it isn't in the `auth` group below. Only a
+// UUID reaches it, since Postgres fails on anything else.
+Route::get('/uploads/{upload}', UploadController::class)
+    ->middleware(['auth:web,api,program', EnsureTokenFitsActor::class, RecordTokenUse::class])
+    ->whereUuid('upload')
+    ->name('uploads.show');
 
 Route::middleware('auth')->group(function () {
     Route::get('/', fn (): RedirectResponse => to_route('triage'))->name('home');
