@@ -215,7 +215,7 @@ test('a word typed over a label is kept, unless what is there is what a deletion
     }
 
     // Each is half of one emoji and half of another, so it isn't what's left of ours.
-    assert.equal(keptOf('😀🤁.txt', 'Uploading 😁.txt…'), '😁.txt|');
+    assert.equal(keptOf('😀🈁.txt', 'Uploading 😁.txt…'), '😁.txt|');
 
     // A bracket that's never closed is taken for ours, so the file goes in there. The words round it stay.
     const [shot] = batchOf('shot.txt');
