@@ -243,8 +243,11 @@ test('a file that R2 refuses leaves the upload unfinished, to be sent again', fu
     config(['filesystems.disks.files_r2.throw' => $throws]);
     Storage::forgetDisk('files_r2');
 
-    expect(fn () => storeAsBase64($this->person))
-        ->toThrow($throws ? UnableToWriteFile::class : RuntimeException::class);
+    // UnableToWriteFile is a RuntimeException too, so only the message shows which of the two it was.
+    expect(fn () => storeAsBase64($this->person))->toThrow(
+        $throws ? UnableToWriteFile::class : RuntimeException::class,
+        $throws ? null : "The file couldn't be written to the disk.",
+    );
 
     $left = Upload::query()->sole();
     expect($left->finished_at)->toBeNull();
