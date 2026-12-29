@@ -99,6 +99,12 @@ test('an expired URL is refused', function () {
     $this->get($download)->assertForbidden();
     $this->call('PUT', $upload, content: 'changed')->assertForbidden();
 
+    // Nor can it be revived by moving its expiry later, as the signature covers that too.
+    $later = fn (string $url): string => preg_replace('/expires=\d+/', 'expires='.now()->addHour()->getTimestamp(), $url);
+
+    $this->get($later($download))->assertForbidden();
+    $this->call('PUT', $later($upload), content: 'changed')->assertForbidden();
+
     expect(storedFiles())->toBe(['a.txt' => 'first']);
 });
 
