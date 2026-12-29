@@ -49,6 +49,11 @@
     .markdown summary { @apply cursor-pointer rounded font-medium text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 dark:text-white; }
 }
 
+/* A box that files are being dragged over (see uploads.js). */
+@layer components {
+    [data-dropping] { @apply outline-2 outline-offset-2 outline-blue-500; }
+}
+
 /* Two texts compared (see CompareTexts and <x-text-comparison>). A line is a bare <div>, since there can be thousands. */
 @layer components {
     .comparison { @apply overflow-hidden rounded-lg border border-zinc-200 py-1 font-mono text-xs leading-5 wrap-anywhere text-zinc-700 dark:border-zinc-700 dark:text-zinc-300; }

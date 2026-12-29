@@ -1,3 +1,5 @@
+import { fileUploads } from './uploads.js';
+
 /**
  * Copy text without the clipboard API, by selecting it in a hidden field. Gives whether it worked. With a box open, the
  * field goes in it, because nothing outside an open box can be selected.
@@ -191,7 +193,8 @@ document.addEventListener('alpine:init', () => {
         watchRequests() {
             this.stops.push(
                 this.$wire.intercept(({ action, onFinish }) => {
-                    if (free.includes(action.name)) {
+                    // Cancelled already, such as for a file still uploading, it won't finish.
+                    if (action.isCancelled() || free.includes(action.name)) {
                         return;
                     }
 
@@ -283,6 +286,9 @@ document.addEventListener('alpine:init', () => {
             elements.find((element) => element && this.$root.contains(element) && element.getClientRects().length > 0)?.focus();
         },
     }));
+
+    // <x-file-uploads>
+    window.Alpine.data('fileUploads', fileUploads);
 
     // The box in Admin that a program's token is made and shown in, once. The token goes straight from the server's answer
     // onto the page. It isn't kept in this data, or in a property of Livewire's, which both outlive the box.

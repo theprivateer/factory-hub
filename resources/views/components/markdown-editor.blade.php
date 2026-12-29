@@ -13,14 +13,15 @@
      A page where more is written than one text can say so:
      - `also` names other properties that are typed in, to guard as the text is. Their fields go in the slot, each with
        x-bind:readonly="readOnly()".
-     - `free` names actions, besides write and preview, that leave the text alone, so it can still be typed in while they run.
+     - `free` names actions, besides write and preview, that leave the text alone, so it can still be typed in while they run,
+       and they needn't wait for a file to upload.
      - `closable` as false is for a box that is the page: there's no discard, and leaving the page is what asks.
      - `messages` replaces any of the messages below. --}}
 <div
     x-data="markdownEditor(@js([
         'model' => $model,
         'also' => $also,
-        'free' => ['write', 'preview', ...$free],
+        'free' => ['write', 'preview', '$refresh', ...$free],
         'closable' => $closable,
         'signInUrl' => route('login'),
         'messages' => [
@@ -69,6 +70,8 @@
             @endif
         </div>
     @endif
+
+    <x-file-uploads :for="$id" :free="['write', 'preview', 'discard', '$refresh', ...$free]" :$previewing />
 
     @if ($actions !== null)
         <div class="flex flex-wrap gap-2">

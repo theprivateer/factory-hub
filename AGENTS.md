@@ -12,7 +12,7 @@ GitHub Actions' `tests` workflow is switched off for this repository, as it is f
 npm run build && composer ci:check
 ```
 
-`composer ci:check` is Pint in test mode, PHPStan and the whole Pest suite. Run it on the commit being pushed, not an earlier one. Say in the reply what was run and how it went. If something fails that isn't from the change being pushed, say so rather than pushing anyway. To turn CI back on, enable the workflow under the repository's Actions tab (it's `.github/workflows/tests.yml`), after adding the Flux Pro credentials as secrets, the way Caitlin's workflow uses them.
+`composer ci:check` is Pint in test mode, PHPStan, the JavaScript tests (`npm test`, which runs `tests/js` with Node's own test runner) and the whole Pest suite. Run it on the commit being pushed, not an earlier one. Say in the reply what was run and how it went. If something fails that isn't from the change being pushed, say so rather than pushing anyway. To turn CI back on, enable the workflow under the repository's Actions tab (it's `.github/workflows/tests.yml`), after adding the Flux Pro credentials as secrets, the way Caitlin's workflow uses them.
 
 <laravel-boost-guidelines>
 === foundation rules ===

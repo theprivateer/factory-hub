@@ -226,7 +226,7 @@ describe('an out-of-date edit', function () {
         expect(shownTexts($page, '#saved-name, #saved-summary'))->toBe(['Their <i>name</i>', 'No summary'])
             ->and(shownTexts($page, '.removed > div'))->toBe(['Dig **here**.', 'Water it.'])
             ->and(shownTexts($page, '.added > div'))->toBe(['Dig **there**.', 'Plant it.'])
-            ->and(shownTexts($page, 'button'))->toBe(['Save mine over it', 'Discard mine', 'Write', 'Preview', 'Keep editing', 'Discard']);
+            ->and(shownTexts($page, 'button'))->toBe(['Save mine over it', 'Discard mine', 'Write', 'Preview', 'Attach files', 'Keep editing', 'Discard']);
 
         $this->travel(2)->seconds();
         $page->call('save')->assertSet('closed', false);
@@ -329,7 +329,7 @@ describe('what the browser goes by', function () {
         preg_match("/JSON\.parse\('(.*)'\)/s", $editor->getAttribute('x-data'), $json);
 
         expect(json_decode(json_decode('"'.$json[1].'"'), true))
-            ->toMatchArray(['model' => 'text', 'also' => ['name', 'summary'], 'free' => ['write', 'preview'], 'closable' => true])
+            ->toMatchArray(['model' => 'text', 'also' => ['name', 'summary'], 'free' => ['write', 'preview', '$refresh'], 'closable' => true])
             ->and($editor->hasAttribute('x-on:keydown.escape'))->toBeTrue();
 
         foreach (['name', 'summary', 'description'] as $field) {

@@ -146,7 +146,7 @@ describe('an out-of-date edit', function () {
         expect(keptTexts($this->issue))->toHaveCount(2)
             ->and(shownTexts($page, '.removed > div'))->toBe(['Oil it.'])
             ->and(shownTexts($page, '.added > div'))->toBe(['Paint it.'])
-            ->and(shownTexts($page, 'button'))->toBe(['Save mine over version 2', 'Discard mine', 'Write', 'Preview', 'Keep editing', 'Discard']);
+            ->and(shownTexts($page, 'button'))->toBe(['Save mine over version 2', 'Discard mine', 'Write', 'Preview', 'Attach files', 'Keep editing', 'Discard']);
 
         // The second press of a double click on Save.
         $page->call('save');

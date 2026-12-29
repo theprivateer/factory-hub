@@ -222,8 +222,8 @@ new class extends Component
     <form wire:submit="add" class="space-y-3">
         <flux:textarea wire:model="body" id="comment-body" :label="__('Add a comment')" rows="4" />
 
-        <div class="flex justify-end">
+        <x-file-uploads for="comment-body" :free="['gotoPage', 'previousPage', 'nextPage']">
             <flux:button type="submit" variant="primary">{{ __('Comment') }}</flux:button>
-        </div>
+        </x-file-uploads>
     </form>
 </section>
