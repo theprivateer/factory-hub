@@ -17,7 +17,8 @@ use Symfony\Component\HttpFoundation\HeaderUtils;
 
 /**
  * A file a person or a program has uploaded to the files disk, or has started to. Only one with `finished_at` counts:
- * until then nothing says the file has arrived. Written by StartUpload and FinishUpload only.
+ * until then nothing says the file has arrived. Written by StartUpload and FinishUpload only, and an abandoned one is
+ * deleted by ClearAbandonedUploads.
  *
  * The file is stored at `path`, which is named for the id. The name it was given is kept only here.
  *
@@ -67,6 +68,9 @@ class Upload extends Model
 
     /** How long an upload URL lasts, in minutes. */
     public const int URL_MINUTES = 15;
+
+    /** How long after its URL expires an unfinished upload is abandoned, in days. */
+    public const int ABANDONED_DAYS = 1;
 
     /** How long a signed download URL lasts, in minutes. */
     public const int DOWNLOAD_MINUTES = 15;
