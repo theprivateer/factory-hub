@@ -117,15 +117,19 @@ test('each upload is locked while it is deleted, so that a finish or a start wai
     leftUnfinished();
     leftUnfinished();
     $locks = [];
-    DB::listen(function (QueryExecuted $query) use (&$locks): void {
+    $levels = [];
+    DB::listen(function (QueryExecuted $query) use (&$locks, &$levels): void {
         if (preg_match('/from "uploads".* for update$/', $query->sql) === 1) {
             $locks[] = $query->sql;
+            $levels[] = DB::transactionLevel();
         }
     });
+    // The tests run in a transaction of their own, and a lock taken only in that one would be let go at once.
+    $outside = DB::transactionLevel();
 
     clearAbandoned();
 
-    expect($locks)->toHaveCount(2)
+    expect($levels)->toBe([$outside + 1, $outside + 1])
         ->and($locks[0])->toContain('"finished_at" is null', '"expires_at" <= ?');
 });
 
@@ -216,17 +220,19 @@ test('on R2 the file is deleted before its record, and nothing else is asked for
     $requests = [];
     $abandoned = null;
     useR2Disk(function (CommandInterface $command) use (&$requests, &$abandoned) {
-        $requests[] = [$command->getName(), $command['Key'], $abandoned->fresh() !== null];
+        $requests[] = [$command->getName(), $command['Key'], $abandoned->fresh() !== null, DB::transactionLevel()];
 
         return Create::promiseFor(new Result);
     });
     $abandoned = leftUnfinished();
     $recent = leftUnfinished(['expires_at' => now()->subHour()]);
     $finished = Upload::factory()->create(['expires_at' => now()->subYear()]);
+    $outside = DB::transactionLevel();
 
     clearAbandoned();
 
-    expect($requests)->toBe([['DeleteObject', $abandoned->path, true]])
+    // One more transaction than outside: the row's lock is still held as its file is deleted.
+    expect($requests)->toBe([['DeleteObject', $abandoned->path, true, $outside + 1]])
         ->and(Upload::query()->pluck('id')->all())->toEqualCanonicalizing([$recent->id, $finished->id]);
 });
 
