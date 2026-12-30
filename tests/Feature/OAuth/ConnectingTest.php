@@ -340,6 +340,13 @@ describe('the approval page', function () {
         ['https://claude.ai/api/mcp/auth_callback', "You'll go back to claude.ai."],
     ]);
 
+    test('it tells an admin that the app can also add people', function () {
+        $admin = User::factory()->admin()->create();
+
+        expect(approvalText($this->actingAs($admin)->get(approvalUrl(registeredClient()))->assertOk()->getContent()))
+            ->toContain("Hub records what it does under your name. You're an admin, so it can also add people to Hub, who can then sign in. You'll go back to");
+    });
+
     test('it names the port that was asked for, and the only address when none was', function () {
         $client = registeredClient('http://localhost:53682/callback');
         $this->actingAs($this->person);

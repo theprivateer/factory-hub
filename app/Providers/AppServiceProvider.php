@@ -102,7 +102,8 @@ class AppServiceProvider extends ServiceProvider
     }
 
     /**
-     * `admin` is for what only an admin sees and opens: the Admin page and its link in the sidebar.
+     * `admin` is for what only an admin sees and opens: the Admin page and its link in the sidebar, and the
+     * approval page's sentence about adding people.
      */
     protected function configureGates(): void
     {

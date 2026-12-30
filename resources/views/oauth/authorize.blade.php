@@ -16,6 +16,9 @@
     <div class="space-y-3 wrap-anywhere">
         <flux:text><bdi>{{ $client->name }}</bdi> is asking to use Hub as you, {{ $user->name }} ({{ $user->email }}).</flux:text>
         <flux:text>{{ __('It will be able to see everything you can, and to create and change issues, initiatives and comments. Hub records what it does under your name.') }}</flux:text>
+        @can('admin')
+            <flux:text>{{ __("You're an admin, so it can also add people to Hub, who can then sign in.") }}</flux:text>
+        @endcan
         <flux:text>{{ $onThisComputer ? __("You'll go back to an app on this computer (:address).", ['address' => $address]) : __("You'll go back to :address.", ['address' => $address]) }}</flux:text>
         <flux:text>{{ __("The app chose its own name. Connect it only if you've just asked it to.") }}</flux:text>
     </div>

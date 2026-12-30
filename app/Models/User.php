@@ -142,6 +142,17 @@ class User extends Authenticatable implements Actor, OAuthenticatable
     }
 
     /**
+     * Whether the person is an admin now, whatever this model was loaded with. They're locked, so they stay one until the
+     * transaction ends.
+     *
+     * Call it inside a transaction.
+     */
+    public function isStillAdmin(): bool
+    {
+        return self::query()->whereKey($this->getKey())->sharedLock()->first()?->role === Role::Admin;
+    }
+
+    /**
      * Whether the person is the actor of anything: an issue, a change, a link, a comment, a description's version or an
      * upload. The columns have no foreign key, so removing them would leave history with nobody's name on it.
      */

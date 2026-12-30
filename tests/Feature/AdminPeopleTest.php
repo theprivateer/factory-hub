@@ -106,6 +106,11 @@ describe('adding', function () {
             ->and(linkSentTo('rae@example.com'))->not->toBeNull();
     });
 
+    test('the role box says what only an admin can do', function () {
+        peopleSection()->call('openAdd')
+            ->assertSee("Only an admin can open this page, or add people through an app they've connected. Everything else is the same for both.");
+    });
+
     test('a new person is a member unless they are made an admin', function () {
         peopleSection()->call('openAdd')->set('name', 'Rae')->set('email', 'rae@example.com')->call('save')->assertHasNoErrors();
 

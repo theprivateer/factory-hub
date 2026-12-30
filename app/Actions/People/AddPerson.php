@@ -18,7 +18,7 @@ class AddPerson
     /**
      * @throws ValidationException
      */
-    public function handle(string $name, string $email, Role $role): User
+    public function handle(#[\SensitiveParameter] string $name, #[\SensitiveParameter] string $email, Role $role): User
     {
         $details = $this->validate->handle($name, $email);
 

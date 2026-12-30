@@ -18,7 +18,30 @@ class ValidatePerson
      *
      * @throws ValidationException
      */
-    public function handle(string $name, string $email, ?User $person = null): array
+    public function handle(#[\SensitiveParameter] string $name, #[\SensitiveParameter] string $email, ?User $person = null): array
+    {
+        $details = $this->clean($name, $email);
+
+        $taken = User::query()
+            ->where('email', $details['email'])
+            ->when($person !== null, fn ($query) => $query->whereKeyNot($person?->getKey()))
+            ->exists();
+
+        if ($taken) {
+            throw $this->taken($details['email']);
+        }
+
+        return $details;
+    }
+
+    /**
+     * Everything but whether the address is taken. No refusal repeats what was given.
+     *
+     * @return array{name: string, email: string} as they're stored
+     *
+     * @throws ValidationException
+     */
+    public function clean(#[\SensitiveParameter] string $name, #[\SensitiveParameter] string $email): array
     {
         $details = [
             'name' => trim(str_replace("\0", '', $name)),
@@ -29,15 +52,6 @@ class ValidatePerson
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'string', 'email', 'max:255'],
         ])->validate();
-
-        $taken = User::query()
-            ->where('email', $details['email'])
-            ->when($person !== null, fn ($query) => $query->whereKeyNot($person?->getKey()))
-            ->exists();
-
-        if ($taken) {
-            throw $this->taken($details['email']);
-        }
 
         return $details;
     }

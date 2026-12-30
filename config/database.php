@@ -97,6 +97,8 @@ return [
             'prefix_indexes' => true,
             'search_path' => 'public',
             'sslmode' => env('DB_SSLMODE', 'prefer'),
+            // Errors are logged, and the values can be people's addresses.
+            'mask_bindings_in_exception_messages' => true,
         ],
 
         'sqlsrv' => [
