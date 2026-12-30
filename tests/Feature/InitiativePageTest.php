@@ -1,14 +1,19 @@
 <?php
 
 use App\Actions\Initiatives\ChangeInitiativeStatus;
+use App\Actions\Initiatives\CreateInitiative;
 use App\Actions\Initiatives\UpdateInitiative;
+use App\Contracts\Actor;
 use App\Enums\InitiativeStatus;
 use App\Enums\IssuePriority;
 use App\Enums\IssueStatus;
 use App\Models\Initiative;
+use App\Models\InitiativeChange;
 use App\Models\Issue;
+use App\Models\Program;
 use App\Models\Project;
 use App\Models\User;
+use Database\Factories\InitiativeFactory;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
@@ -21,9 +26,11 @@ beforeEach(function () {
         'summary' => 'Tidy <i>it</i>.',
         'description' => "Dig **here**.\n\nPlant it.",
     ]);
-    $this->actingAs(User::factory()->create());
+    $this->person = User::factory()->create(['name' => 'Ada Member']);
+    $this->actingAs($this->person);
 
     $this->editElsewhere = fn (array $texts) => app(UpdateInitiative::class)->handle(
+        $this->person,
         $this->initiative->refresh(),
         $this->initiative->textFingerprint(),
         ...[...$this->initiative->only(['name', 'summary', 'description']), ...$texts],
@@ -110,6 +117,106 @@ describe('the page', function () {
     });
 });
 
+describe('who made it and what has changed', function () {
+    beforeEach(function () {
+        $this->program = Program::factory()->create(['name' => 'Robin Robot']);
+        $this->made = app(CreateInitiative::class)->handle($this->program, $this->hub, 'Roof', 'Fix it.', description: "Climb.\nOld end.");
+    });
+
+    test('it says who made it and when, under the status', function (Closure $actor, string $shown) {
+        $initiative = Initiative::factory()->inProject($this->hub)
+            ->when($actor->call($this), fn (InitiativeFactory $factory, Actor $actor) => $factory->by($actor))
+            ->create(['name' => 'Shed', 'created_at' => now()->subDays(12)]);
+
+        $html = $this->get("/initiatives/{$initiative->id}")->assertOk()->getContent();
+
+        expect(shownTexts($html, '#created-by'))->toBe([$shown])
+            ->and(shownTexts($html, '#created-by time'))->toBe(['1 week ago'])
+            ->and(shownTexts($html, '#created-by i'))->toBe([]);
+    })->with([
+        'a person' => [fn () => User::factory()->create(['name' => 'Rae <i>Member</i>']), 'Created by Rae <i>Member</i> · 1 week ago'],
+        'a program' => [fn () => $this->program, 'Created by Robin Robot Program · 1 week ago'],
+        'nobody known' => [fn () => null, "Created 1 week ago. Who created it isn't known."],
+    ]);
+
+    test('the history and the changes come after the issues, and neither is read until it is opened', function () {
+        DB::enableQueryLog();
+        $html = $this->get("/initiatives/{$this->made->id}")->assertOk()->assertSeeInOrder(['No issues.', 'Description history', 'Changes'])->getContent();
+        DB::disableQueryLog();
+
+        $read = collect(DB::getQueryLog())->pluck('query')->filter(fn (string $query): bool => preg_match('/description_versions|initiative_changes/', $query) === 1);
+        expect($read)->toBeEmpty()
+            ->and(shownTexts($html, '#toggle-changes[aria-expanded="false"], #toggle-description-history[aria-expanded="false"]'))
+            ->toBe(['Description history', 'Changes']);
+    });
+
+    test('the changes open and close, newest first, with their HTML as text', function () {
+        $page = initiativePage($this->made)->call('toggleChanges')->assertSee('No changes yet.');
+        $this->travel(1)->minutes();
+        $page->call('setStatus', 'in_progress');
+        $this->travel(1)->minutes();
+        app(UpdateInitiative::class)->handle($this->program, $this->made->refresh(), $this->made->textFingerprint(), '<i>Tiles</i>', null, 'Two.');
+        $page->call('$refresh');
+
+        expect(array_map(fn (string $row): string => preg_replace('/ · .*$/', '', $row), shownTexts($page, 'section ul li')))->toBe([
+            'Robin Robot Program changed the summary from “Fix it.” to “none”',
+            'Robin Robot Program changed the name from “Roof” to “<i>Tiles</i>”',
+            'Robin Robot Program edited the description (version 2)',
+            'Ada Member changed the status from “Backlog” to “In Progress”',
+        ])
+            ->and(shownTexts($page, 'section li time'))->toHaveCount(4)
+            ->and(shownTexts($page, 'section li i'))->toBe([])
+            ->and(issueDocument($page)->querySelector('#toggle-changes')->getAttribute('aria-expanded'))->toBe('true');
+
+        $page->call('toggleChanges')->assertDontSee('edited the description');
+    });
+
+    test('it says when there are more changes than are shown', function () {
+        InitiativeChange::query()->insert(array_map(fn (int $number): array => [
+            'initiative_id' => $this->made->id, 'field' => 'name', 'new_value' => "Name {$number}",
+            'actor_type' => 'user', 'actor_id' => $this->person->id, 'created_at' => now(),
+        ], range(1, 101)));
+
+        $page = initiativePage($this->made)->call('toggleChanges')->assertSee('Only the newest 100 changes are shown.');
+        expect(shownTexts($page, 'section li'))->toHaveCount(100);
+    });
+
+    test('saving keeps who is signed in, and tells the history only of a new description', function () {
+        initiativeEditor($this->made)->set('name', 'Tiles')->call('save')->assertDispatched('initiative-closed')->assertNotDispatched('description-saved');
+        initiativeEditor($this->made)->set('text', 'Two.')->call('save')->assertDispatched('initiative-closed')->assertDispatched('description-saved');
+
+        expect($this->made->fieldChanges()->sole()->actor->is($this->person))->toBeTrue()
+            ->and($this->made->latestDescriptionVersion()->sole()->actor->is($this->person))->toBeTrue();
+    });
+
+    test('closing tells the history of a description someone else saved meanwhile', function (string $close) {
+        $page = initiativeEditor($this->made);
+        app(UpdateInitiative::class)->handle($this->program, $this->made->refresh(), $this->made->textFingerprint(), 'Roof', 'Fix it.', 'Theirs.');
+
+        $page->call($close)->assertSet('closed', true)->assertDispatched('description-saved');
+    })->with(['save', 'discard']);
+
+    test('it runs the same number of queries however many changes and versions there are, by whoever', function () {
+        $queries = function (int $add): int {
+            foreach (range(1, $add) as $number) {
+                foreach ([User::factory()->create(), Program::factory()->create()] as $actor) {
+                    app(UpdateInitiative::class)->handle($actor, $this->made->refresh(), $this->made->textFingerprint(), fake()->unique()->sentence(), null, fake()->unique()->sentence());
+                }
+            }
+
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            initiativePage($this->made->fresh())->call('toggleChanges');
+            DB::disableQueryLog();
+
+            return count(DB::getQueryLog());
+        };
+        $withTwo = $queries(1);
+
+        expect($withTwo)->toBeGreaterThan(0)->and($queries(10))->toBe($withTwo);
+    });
+});
+
 describe('the status', function () {
     test('the menu saves it and says so, and the issues never change it', function () {
         Issue::factory()->inProject($this->hub)->withStatus(IssueStatus::Done)->create(['initiative_id' => $this->initiative->id]);
@@ -158,7 +265,7 @@ describe('opening and closing the editor', function () {
 
     test('the browser cannot set what the page keeps', function (string $property, mixed $value) {
         expect(fn () => initiativePage($this->initiative)->set($property, $value))->toThrow(CannotUpdateLockedPropertyException::class);
-    })->with([['editing', true], ['initiative', 1]]);
+    })->with([['editing', true], ['initiative', 1], ['showingChanges', true]]);
 });
 
 describe('saving', function () {
@@ -315,7 +422,7 @@ describe('an out-of-date edit', function () {
 
     test('a status changed meanwhile neither refuses the save nor is undone', function () {
         $page = initiativeEditor($this->initiative)->set('text', 'Mine.');
-        app(ChangeInitiativeStatus::class)->handle($this->initiative, InitiativeStatus::Completed);
+        app(ChangeInitiativeStatus::class)->handle($this->person, $this->initiative, InitiativeStatus::Completed);
 
         $page->call('save')->assertSet('closed', true);
         expect($this->initiative->fresh())->description->toBe('Mine.')->status->toBe(InitiativeStatus::Completed);
@@ -371,6 +478,6 @@ describe('forged requests to the editor', function () {
     test('the browser cannot set what it keeps', function (string $property, mixed $value) {
         expect(fn () => initiativeEditor($this->initiative)->set($property, $value))->toThrow(CannotUpdateLockedPropertyException::class);
     })->with([
-        ['initiative', 1], ['opened', 'x'], ['newer', null], ['newer.name', 'x'], ['newerShownAt', 0], ['previewing', true], ['closed', true],
+        ['initiative', 1], ['opened', 'x'], ['version', 1], ['newer', null], ['newer.name', 'x'], ['newerShownAt', 0], ['previewing', true], ['closed', true],
     ]);
 });

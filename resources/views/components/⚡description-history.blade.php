@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\DescriptionVersion;
+use App\Models\Initiative;
 use App\Models\Issue;
 use Illuminate\Database\Eloquent\Collection;
 use Livewire\Attributes\Computed;
@@ -9,17 +10,20 @@ use Livewire\Attributes\On;
 use Livewire\Component;
 
 /**
- * The versions of an issue's description, newest first, and above them either a comparison of two or one of them as it
- * was. Nothing is read until it's opened, and only the texts shown are ever loaded.
+ * The versions of the description of an issue or an initiative, newest first, and above them either a comparison of two or
+ * one of them as it was. Nothing is read until it's opened, and only the texts shown are ever loaded.
  *
- * What the browser sends is untrusted: the methods take anything, and use only the number of one of this issue's versions.
+ * What the browser sends is untrusted: the methods take anything, and use only the number of one of its versions.
  */
 new class extends Component
 {
     public const int PER_PAGE = 50;
 
+    /**
+     * What the description is of. It isn't named after either, so the page's address never fills it in.
+     */
     #[Locked]
-    public Issue $issue;
+    public Issue|Initiative $described;
 
     #[Locked]
     public bool $open = false;
@@ -122,7 +126,7 @@ new class extends Component
     }
 
     /**
-     * Whether it's the number of one of this issue's versions. One past what the column holds would be an error in
+     * Whether it's the number of one of the description's versions. One past what the column holds would be an error in
      * Postgres.
      *
      * @phpstan-assert-if-true int $version
@@ -133,7 +137,7 @@ new class extends Component
             && is_int($version)
             && $version > 0
             && $version <= Issue::NUMBER_MAX
-            && $this->issue->descriptionVersions()->where('version', $version)->exists();
+            && $this->described->descriptionVersions()->where('version', $version)->exists();
     }
 
     /**
@@ -152,7 +156,7 @@ new class extends Component
     #[Computed]
     public function versions(): Collection
     {
-        return $this->issue->descriptionVersions()->withoutText()->with('actor')->reorder('version', 'desc')->limit($this->limit)->get();
+        return $this->described->descriptionVersions()->withoutText()->with('actor')->reorder('version', 'desc')->limit($this->limit)->get();
     }
 
     /**
@@ -208,7 +212,7 @@ new class extends Component
 
                 {{-- Left alone by updates, which would close a section someone has opened. A version never changes. --}}
                 <div wire:ignore wire:key="version-{{ $viewing }}" class="rounded-lg border border-zinc-200 p-4 dark:border-zinc-700">
-                    @if (($body = $issue->descriptionAt($viewing)) === null)
+                    @if (($body = $described->descriptionAt($viewing)) === null)
                         <flux:text>{{ __('No description.') }}</flux:text>
                     @else
                         <x-markdown :content="$body" />
@@ -222,7 +226,7 @@ new class extends Component
                 </flux:heading>
 
                 <div wire:ignore wire:key="compare-{{ min($from, $to) }}-{{ max($from, $to) }}">
-                    <x-text-comparison :old="$issue->descriptionAt(min($from, $to))" :new="$issue->descriptionAt(max($from, $to))" />
+                    <x-text-comparison :old="$described->descriptionAt(min($from, $to))" :new="$described->descriptionAt(max($from, $to))" />
                 </div>
             </div>
         @endif
@@ -237,7 +241,7 @@ new class extends Component
                             <flux:badge size="sm" color="zinc">{{ __('Current') }}</flux:badge>
                         @endif
 
-                        <x-actor-name :actor="$version->actor" />
+                        <x-actor-name :actor="$version->actor" :unknown="__('Author not known')" />
                         <x-time-ago :time="$version->created_at" class="text-zinc-500 dark:text-zinc-400" />
                     </div>
 

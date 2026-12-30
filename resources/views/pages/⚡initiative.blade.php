@@ -1,12 +1,16 @@
 <?php
 
 use App\Actions\Initiatives\ChangeInitiativeStatus;
+use App\Actions\Initiatives\ListInitiativeChanges;
 use App\Actions\Issues\ListInitiativeIssues;
 use App\Enums\InitiativeStatus;
+use App\Models\DescriptionVersion;
 use App\Models\Initiative;
+use App\Models\InitiativeChange;
 use App\Models\Issue;
 use Flux\Flux;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
@@ -15,8 +19,8 @@ use Livewire\Component;
 use Livewire\WithPagination;
 
 /**
- * One initiative: its status, how much of it is done, its description and its issues. The status is changed in place; the
- * rest is edited in a component of its own.
+ * One initiative: its status, how much of it is done, who made it, its description, its issues and what has changed on it.
+ * The status is changed in place; the rest is edited in a component of its own, and the description's history is another.
  *
  * What the browser sends is untrusted. The methods take anything, and use only a value that's one of those the page
  * offers.
@@ -30,6 +34,9 @@ new class extends Component
 
     #[Locked]
     public bool $editing = false;
+
+    #[Locked]
+    public bool $showingChanges = false;
 
     public function edit(): void
     {
@@ -58,9 +65,30 @@ new class extends Component
             return;
         }
 
-        app(ChangeInitiativeStatus::class)->handle($this->initiative, $status);
+        app(ChangeInitiativeStatus::class)->handle(auth()->user(), $this->initiative, $status);
 
         Flux::toast(variant: 'success', text: __('Status changed to :status.', ['status' => $status->label()]));
+    }
+
+    public function toggleChanges(): void
+    {
+        $this->showingChanges = ! $this->showingChanges;
+    }
+
+    /**
+     * What happened in a change, after the name of whoever made it.
+     */
+    protected function describe(InitiativeChange|DescriptionVersion $change): string
+    {
+        if ($change instanceof DescriptionVersion) {
+            return __('edited the description (version :version)', ['version' => $change->version]);
+        }
+
+        return __('changed the :field from “:old” to “:new”', [
+            'field' => Str::lower($change->field->label()),
+            'old' => $change->old_value ?? __('none'),
+            'new' => $change->new_value ?? __('none'),
+        ]);
     }
 
     /**
@@ -92,7 +120,7 @@ new class extends Component
 
     public function render(): View
     {
-        $this->initiative->load('project')->loadCount(Initiative::progressCounts());
+        $this->initiative->load(['project', 'actor'])->loadCount(Initiative::progressCounts());
 
         return $this->view()->title($this->initiative->name);
     }
@@ -136,6 +164,16 @@ new class extends Component
                 <flux:button wire:key="edit" wire:click="edit" id="edit-initiative" size="sm" variant="ghost" icon="pencil-square">{{ __('Edit') }}</flux:button>
             @endif
         </div>
+
+        <div id="created-by" class="text-sm wrap-anywhere text-zinc-500 dark:text-zinc-400">
+            @if ($initiative->actor === null)
+                {{ __('Created') }} <x-time-ago :time="$initiative->created_at" />. {{ __("Who created it isn't known.") }}
+            @else
+                {{ __('Created by') }} <x-actor-name :actor="$initiative->actor" />
+                <span aria-hidden="true">·</span>
+                <x-time-ago :time="$initiative->created_at" />
+            @endif
+        </div>
     </div>
 
     @if ($editing)
@@ -161,4 +199,10 @@ new class extends Component
             @endif
         @endif
     </div>
+
+    <livewire:description-history :described="$initiative" key="description-history" />
+
+    @php(['changes' => $changes, 'hasMore' => $hasMore] = $showingChanges ? app(ListInitiativeChanges::class)->handle($initiative) : ['changes' => collect(), 'hasMore' => false])
+
+    <x-change-list :open="$showingChanges" :changes="$changes" :has-more="$hasMore" :limit="ListInitiativeChanges::LIMIT" :describe="$this->describe(...)" />
 </div>

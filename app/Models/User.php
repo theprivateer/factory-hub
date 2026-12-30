@@ -55,6 +55,8 @@ class User extends Authenticatable implements Actor, OAuthenticatable
         IssueChange::class,
         IssueLink::class,
         Comment::class,
+        Initiative::class,
+        InitiativeChange::class,
         DescriptionVersion::class,
         Upload::class,
     ];
@@ -153,8 +155,9 @@ class User extends Authenticatable implements Actor, OAuthenticatable
     }
 
     /**
-     * Whether the person is the actor of anything: an issue, a change, a link, a comment, a description's version or an
-     * upload. The columns have no foreign key, so removing them would leave history with nobody's name on it.
+     * Whether the person is the actor of anything: an issue, an initiative, a change to either, a link, a comment, a
+     * description's version or an upload. The columns have no foreign key, so removing them would leave history with
+     * nobody's name on it.
      */
     public function hasMadeAnything(): bool
     {

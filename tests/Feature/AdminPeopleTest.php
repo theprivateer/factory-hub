@@ -8,6 +8,8 @@ use App\Enums\IssueStatus;
 use App\Enums\Role;
 use App\Models\Comment;
 use App\Models\DescriptionVersion;
+use App\Models\Initiative;
+use App\Models\InitiativeChange;
 use App\Models\Issue;
 use App\Models\IssueChange;
 use App\Models\IssueLink;
@@ -303,16 +305,24 @@ describe('removing', function () {
             ->toBe(['person' => ["Max Member can't be removed, because they're the reporter of 2 issues."]]);
     });
 
-    test('a person on the history of anything stays, and so do their tokens', function (string $model, array $values) {
+    test('a person on the history of anything stays, and so do their tokens', function (string $model, array $values, bool $ofInitiative = false) {
         app(ClientRepository::class)->createPersonalAccessGrantClient('Hub people', 'users');
         $this->member->createToken('Laptop');
         [$issue, $other] = Issue::factory()->count(2)->create();
-        $record = $model === Issue::class ? $issue : (new $model)->forceFill([
-            ...$values,
-            // An upload is on no issue.
-            ...($model === Upload::class ? [] : ['issue_id' => $issue->id]),
-            ...($model === IssueLink::class ? ['related_issue_id' => $other->id] : []),
-        ]);
+        $initiative = Initiative::factory()->create();
+        $record = match ($model) {
+            Issue::class => $issue,
+            Initiative::class => $initiative,
+            default => (new $model)->forceFill([
+                ...$values,
+                ...match (true) {
+                    $model === Upload::class => [],
+                    $model === InitiativeChange::class, $ofInitiative => ['initiative_id' => $initiative->id],
+                    default => ['issue_id' => $issue->id],
+                },
+                ...($model === IssueLink::class ? ['related_issue_id' => $other->id] : []),
+            ]),
+        };
         $record->setActor($this->member)->save();
 
         expect(refusal(fn () => app(RemovePerson::class)->handle($this->admin, $this->member)))
@@ -326,6 +336,9 @@ describe('removing', function () {
         'a link' => [IssueLink::class, ['type' => 'blocks']],
         'a comment' => [Comment::class, ['body' => 'Hello']],
         'a version of a description' => [DescriptionVersion::class, ['version' => 9]],
+        'an initiative' => [Initiative::class, []],
+        'a change to an initiative' => [InitiativeChange::class, ['field' => 'name', 'new_value' => 'New']],
+        "a version of an initiative's description" => [DescriptionVersion::class, ['version' => 9], true],
         'an upload' => [Upload::class, ['name' => 'a.png', 'mime_type' => 'image/png', 'size' => 1, 'sha256' => str_repeat('a', 64), 'path' => 'uploads/a.png', 'expires_at' => '2026-12-29 09:00:00']],
     ]);
 

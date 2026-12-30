@@ -11,8 +11,8 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * Removes a person from Hub, for an admin. It's for someone added by mistake or who never did anything: the reporter of an
- * issue, whatever its status, and anyone on an issue's history are refused, so that both keep their names. Nobody can
- * remove themselves, so there's always an admin left (see User::lockForAdmin()).
+ * issue, whatever its status, and anyone on the history of an issue, an initiative or an upload are refused, so that all of
+ * them keep their names. Nobody can remove themselves, so there's always an admin left (see User::lockForAdmin()).
  *
  * Their sessions, sign-in links and tokens all stop at once. Someone who has already gone is left at that.
  */

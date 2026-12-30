@@ -163,7 +163,7 @@ new class extends Component
         }
 
         try {
-            $initiative = app(CreateInitiative::class)->handle($project, $this->name, $this->summary, $this->status, $this->text);
+            $initiative = app(CreateInitiative::class)->handle(auth()->user(), $project, $this->name, $this->summary, $this->status, $this->text);
         } catch (ValidationException $e) {
             $this->refuse($e->errors());
 

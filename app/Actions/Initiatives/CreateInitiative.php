@@ -2,6 +2,7 @@
 
 namespace App\Actions\Initiatives;
 
+use App\Contracts\Actor;
 use App\Enums\InitiativeStatus;
 use App\Models\Initiative;
 use App\Models\Project;
@@ -12,6 +13,9 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * Makes an initiative in a project. Its name is unique in the project, ignoring case, and its summary is one line.
+ *
+ * The actor is whoever makes it, a person or a program. They're kept on the initiative and on version 1 of its
+ * description, which it gets even with none.
  */
 class CreateInitiative
 {
@@ -19,6 +23,7 @@ class CreateInitiative
      * @throws ValidationException
      */
     public function handle(
+        Actor $actor,
         Project $project,
         string $name,
         ?string $summary = null,
@@ -47,11 +52,12 @@ class CreateInitiative
 
         $validator->validate();
 
-        $initiative = new Initiative([...$texts, 'status' => $status]);
+        $initiative = new Initiative(['name' => $texts['name'], 'summary' => $texts['summary'], 'status' => $status]);
         $initiative->project()->associate($project);
+        $initiative->setActor($actor);
 
         try {
-            DB::transaction(fn () => $initiative->save());
+            DB::transaction(fn () => $initiative->recordDescription($texts['description'], $actor));
         } catch (UniqueConstraintViolationException) {
             // Another was given the name since it was checked. Postgres answers nothing more in a transaction that failed,
             // so this has to be outside it.

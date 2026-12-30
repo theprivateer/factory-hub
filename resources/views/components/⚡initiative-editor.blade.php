@@ -46,8 +46,15 @@ new class extends Component
     public string $opened = '';
 
     /**
-     * The texts saved by someone else, once a save has been refused. They're kept because no versions are, so what's
-     * shown stays what "Save mine over it" names.
+     * The version of the description they were opened at, to tell whether the page's history is out of date on closing.
+     * It isn't used to save.
+     */
+    #[Locked]
+    public int $version = 0;
+
+    /**
+     * The texts saved by someone else, once a save has been refused. They're kept here because only the description has
+     * versions, so what's shown stays what "Save mine over it" names.
      *
      * @var array{name: string, summary: string|null, description: string|null}|null
      */
@@ -87,10 +94,12 @@ new class extends Component
     public $text = '';
 
     /**
-     * Take the texts and their fingerprint from one row, read afresh: the page may have been open for a while.
+     * Take the texts and their fingerprint from one row, read afresh: the page may have been open for a while. The version
+     * is read first, so an edit saved in between is taken as new and the history is told of it.
      */
     public function mount(): void
     {
+        $this->version = $this->initiative->currentDescriptionVersion();
         $this->initiative = $this->latest();
         $this->name = $this->initiative->name;
         $this->summary = $this->initiative->summary ?? '';
@@ -185,7 +194,7 @@ new class extends Component
         $this->resetValidation();
 
         try {
-            app(UpdateInitiative::class)->handle($this->initiative, $fingerprint, $this->name, $this->summary, $this->text);
+            app(UpdateInitiative::class)->handle(auth()->user(), $this->initiative, $fingerprint, $this->name, $this->summary, $this->text);
         } catch (ValidationException $e) {
             if (isset($e->errors()['initiative'])) {
                 $this->showNewer();
@@ -230,10 +239,18 @@ new class extends Component
         }
     }
 
+    /**
+     * The page then shows the newest description, so the history is told whenever that isn't the version opened, whoever
+     * saved it.
+     */
     private function close(): void
     {
         $this->closed = true;
         $this->dispatch('initiative-closed');
+
+        if ($this->initiative->currentDescriptionVersion() > $this->version) {
+            $this->dispatch('description-saved');
+        }
     }
 
     /**
