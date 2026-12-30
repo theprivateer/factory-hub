@@ -36,7 +36,7 @@ class IssueResource extends JsonResource
         $links = [];
 
         foreach (IssueLinkType::cases() as $type) {
-            $links[$type->value] = $issue->issuesLinkedAs($type)->map($this->summary(...))->values()->all();
+            $links[$type->value] = IssueSummaryResource::collection($issue->issuesLinkedAs($type))->resolve();
         }
 
         return [
@@ -58,8 +58,8 @@ class IssueResource extends JsonResource
                 'status' => $initiative->status->label(),
                 'url' => route('initiatives.show', $initiative->id),
             ],
-            'parent' => $issue->parent === null ? null : $this->summary($issue->parent),
-            'sub_issues' => $issue->children->map($this->summary(...))->values()->all(),
+            'parent' => $issue->parent === null ? null : (new IssueSummaryResource($issue->parent))->resolve(),
+            'sub_issues' => IssueSummaryResource::collection($issue->children)->resolve(),
             'links' => $links,
             // Null, not [], until Hub keeps them: an empty list would say there are none.
             'pull_requests' => null,
@@ -71,13 +71,5 @@ class IssueResource extends JsonResource
             'started_at' => $issue->started_at?->toIso8601ZuluString(),
             'completed_at' => $issue->completed_at?->toIso8601ZuluString(),
         ];
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function summary(Issue $issue): array
-    {
-        return (new IssueSummaryResource($issue))->resolve();
     }
 }

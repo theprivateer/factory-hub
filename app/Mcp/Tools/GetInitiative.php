@@ -7,7 +7,6 @@ use App\Actions\Uploads\FindMentionedUploads;
 use App\Http\Resources\InitiativeResource;
 use App\Http\Resources\IssueSummaryResource;
 use App\Models\Initiative;
-use App\Models\Issue;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -48,12 +47,12 @@ class GetInitiative extends HubTool
         $number = $this->cursor($request);
 
         $page = app(ListInitiativeIssues::class)->handle($initiative, self::ISSUES_PER_PAGE, $number ?? 1);
-        $next = $this->nextCursor($page->hasMorePages() ? $page->currentPage() + 1 : null);
+        $next = $this->nextPageCursor($page);
         $more = $next === null ? '' : self::MORE;
 
         $issues = [
             'issue_total' => $page->total(),
-            'issues' => array_map(fn (Issue $issue): array => (new IssueSummaryResource($issue))->resolve(), $page->items()),
+            'issues' => IssueSummaryResource::collection($page->items())->resolve(),
             'next_cursor' => $next,
         ];
 

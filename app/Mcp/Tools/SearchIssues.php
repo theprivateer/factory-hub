@@ -5,7 +5,6 @@ namespace App\Mcp\Tools;
 use App\Actions\Issues\SearchIssues as SearchEveryIssue;
 use App\Enums\IssueStatus;
 use App\Http\Resources\IssueSummaryResource;
-use App\Models\Issue;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -31,7 +30,7 @@ class SearchIssues extends HubTool
             'query' => $schema->string()->description('The words to search for, or an issue\'s id.')->required(),
             'project' => $schema->string()->description("A project's key, such as HUB, for its issues only."),
             'statuses' => $schema->array()
-                ->items($schema->string()->enum(array_map(fn (IssueStatus $status): string => $status->label(), IssueStatus::cases())))
+                ->items($schema->string()->enum($this->statusNames(IssueStatus::cases())))
                 ->description('Only these statuses. Without it, every status is searched, finished ones too.'),
             'cursor' => $schema->string()->description('next_cursor from the last page, for the next one.'),
         ];
@@ -55,7 +54,7 @@ class SearchIssues extends HubTool
             $page = $search->handle($query, $project, $statuses, self::PER_PAGE, $number);
             $results = $page->items();
             $total = $page->total();
-            $next = $this->nextCursor($page->hasMorePages() ? $page->currentPage() + 1 : null);
+            $next = $this->nextPageCursor($page);
         }
 
         $said = "\"{$this->repeated($query)}\"";
@@ -68,7 +67,7 @@ class SearchIssues extends HubTool
         return $this->reply($summary.($next === null ? '' : self::MORE), [
             'query' => $query,
             'total' => $total,
-            'results' => array_map(fn (Issue $issue): array => (new IssueSummaryResource($issue))->resolve(), $results),
+            'results' => IssueSummaryResource::collection($results)->resolve(),
             'next_cursor' => $next,
         ]);
     }

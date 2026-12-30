@@ -8,6 +8,8 @@ use App\Enums\IssueStatus;
 use App\Mcp\Cursor;
 use App\Models\Issue;
 use App\Models\Project;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -135,6 +137,15 @@ abstract class HubTool extends Tool
     }
 
     /**
+     * @param  list<IssueStatus|InitiativeStatus>  $cases
+     * @return list<string>
+     */
+    protected function statusNames(array $cases): array
+    {
+        return array_map(fn (IssueStatus|InitiativeStatus $status): string => $status->label(), $cases);
+    }
+
+    /**
      * The statuses named in `statuses`. None when it wasn't given.
      *
      * @template TStatus of IssueStatus|InitiativeStatus
@@ -147,7 +158,7 @@ abstract class HubTool extends Tool
     protected function statuses(Request $request, array $cases): array
     {
         $given = $request->get('statuses') ?? [];
-        $names = implode(', ', array_map(fn (IssueStatus|InitiativeStatus $status): string => $status->label(), $cases));
+        $names = implode(', ', $this->statusNames($cases));
 
         if (! is_array($given) || ! array_is_list($given)) {
             throw $this->refusal("statuses is a list of names. The statuses are {$names}.");
@@ -177,6 +188,16 @@ abstract class HubTool extends Tool
     protected function nextCursor(?int $number): ?string
     {
         return $number === null ? null : Cursor::write($this->name(), $number);
+    }
+
+    /**
+     * The cursor for the page after a paginator's, or null on its last.
+     *
+     * @param  LengthAwarePaginator<int, covariant Model>  $page
+     */
+    protected function nextPageCursor(LengthAwarePaginator $page): ?string
+    {
+        return $this->nextCursor($page->hasMorePages() ? $page->currentPage() + 1 : null);
     }
 
     /**

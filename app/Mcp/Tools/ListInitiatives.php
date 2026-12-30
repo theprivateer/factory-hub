@@ -5,7 +5,6 @@ namespace App\Mcp\Tools;
 use App\Actions\Initiatives\ListInitiatives as ListProjectInitiatives;
 use App\Enums\InitiativeStatus;
 use App\Http\Resources\InitiativeSummaryResource;
-use App\Models\Initiative;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\ResponseFactory;
@@ -26,7 +25,7 @@ class ListInitiatives extends HubTool
         return [
             'project' => $schema->string()->description("A project's key, such as HUB, for its initiatives only."),
             'statuses' => $schema->array()
-                ->items($schema->string()->enum(array_map(fn (InitiativeStatus $status): string => $status->label(), InitiativeStatus::cases())))
+                ->items($schema->string()->enum($this->statusNames(InitiativeStatus::cases())))
                 ->description('Only these statuses.'),
             'cursor' => $schema->string()->description('next_cursor from the last page, for the next one.'),
         ];
@@ -37,13 +36,13 @@ class ListInitiatives extends HubTool
         $project = $this->project($request);
         $statuses = $this->statuses($request, InitiativeStatus::cases());
         $page = app(ListProjectInitiatives::class)->handle($statuses, $project, page: $this->cursor($request) ?? 1);
-        $next = $this->nextCursor($page->hasMorePages() ? $page->currentPage() + 1 : null);
+        $next = $this->nextPageCursor($page);
 
         return $this->reply(
             $this->counted($page->total(), 'initiative').'.'.($next === null ? '' : self::MORE),
             [
                 'total' => $page->total(),
-                'initiatives' => array_map(fn (Initiative $initiative): array => (new InitiativeSummaryResource($initiative))->resolve(), $page->items()),
+                'initiatives' => InitiativeSummaryResource::collection($page->items())->resolve(),
                 'next_cursor' => $next,
             ],
         );
