@@ -80,6 +80,25 @@ test('a file sent as base64 is stored and served like any upload', function () {
     expect($served->streamedContent())->toBe($bytes);
 });
 
+test('a file whose size is not the one given is refused with both, and saves nothing', function () {
+    $errors = refusal(fn () => app(StoreBase64File::class)->handle($this->person, 'note.txt', base64_encode('hello'), size: 6));
+
+    expect($errors)->toBe(['size' => ['The size given is 6 bytes, but the content decodes to 5. Encode the file again and send all of it.']])
+        ->and(Upload::query()->count())->toBe(0)
+        ->and(app(StoreBase64File::class)->handle($this->person, 'note.txt', base64_encode('hello'), size: 5)->finished_at)->not->toBeNull();
+});
+
+test('an image has to be whole only when asked, and only when its name says it is one', function () {
+    $broken = base64_encode("\x89PNG\r\n\x1a\ncut");
+    $errors = refusal(fn () => app(StoreBase64File::class)->handle($this->person, 'shot.png', $broken, wholeImage: true));
+
+    expect($errors)->toBe(['content' => ['This image is broken or cut short. Encode it again and send all of it.']])
+        ->and(Upload::query()->count())->toBe(0)
+        ->and(Upload::disk()->allFiles())->toBe([])
+        ->and(app(StoreBase64File::class)->handle($this->person, 'shot.png', $broken)->finished_at)->not->toBeNull()
+        ->and(app(StoreBase64File::class)->handle($this->person, 'note.txt', $broken, wholeImage: true)->finished_at)->not->toBeNull();
+});
+
 test('a program can send a file as base64', function () {
     $program = Program::factory()->create();
 

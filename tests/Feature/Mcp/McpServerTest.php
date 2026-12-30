@@ -153,9 +153,10 @@ test('every reading tool is listed as changing nothing, and three may give a lon
     expect($tools->keys()->all())->toBe([
         'whoami', 'list_projects', 'list_labels', 'get_issue', 'list_comments', 'list_initiatives', 'get_initiative', 'search_issues', 'list_issues', 'get_file',
         'create_issue', 'update_issue', 'edit_description', 'add_comment', 'create_initiative', 'update_initiative',
+        'start_upload', 'finish_upload', 'upload_file',
     ])
         ->and($tools->reject(fn (array $tool): bool => $tool['annotations']['readOnlyHint'] === true)->keys()->all())
-        ->toBe(['create_issue', 'update_issue', 'edit_description', 'add_comment', 'create_initiative', 'update_initiative'])
+        ->toBe(['create_issue', 'update_issue', 'edit_description', 'add_comment', 'create_initiative', 'update_initiative', 'start_upload', 'finish_upload', 'upload_file'])
         ->and($tools->map(fn (array $tool): ?int => $tool['_meta']['anthropic/maxResultSizeChars'] ?? null)->filter()->all())
         ->toBe(['get_issue' => 200000, 'list_comments' => 200000, 'get_initiative' => 200000])
         ->and($tools['search_issues']['inputSchema']['properties']['statuses']['items']['enum'])->toContain('In Progress')
@@ -179,7 +180,13 @@ test('the tools that change things say what they may do, and what their argument
         ->and($tools['create_initiative']['inputSchema']['required'])->toBe(['project', 'name'])
         ->and($tools['create_initiative']['inputSchema']['properties']['status']['enum'])->toContain('Planned')
         ->and($tools['update_initiative']['inputSchema']['required'])->toBe(['id'])
-        ->and($tools['edit_description']['inputSchema']['required'])->toBe(['action', 'text']);
+        ->and($tools['edit_description']['inputSchema']['required'])->toBe(['action', 'text'])
+        ->and($hints('start_upload'))->toBe($adds)
+        ->and($hints('finish_upload'))->toBe([...$adds, 'idempotentHint' => true])
+        ->and($hints('upload_file'))->toBe([...$adds, 'idempotentHint' => true])
+        ->and($tools['start_upload']['inputSchema']['required'])->toBe(['name', 'size', 'sha256'])
+        ->and($tools['finish_upload']['inputSchema']['required'])->toBe(['id'])
+        ->and($tools['upload_file']['inputSchema']['required'])->toBe(['name', 'content']);
 
     $create = $tools['create_issue']['inputSchema'];
     expect($create['required'])->toBe(['project', 'title'])

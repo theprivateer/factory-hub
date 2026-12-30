@@ -8,14 +8,13 @@ use App\Console\Commands\Concerns\PrintsUploadMarkdown;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
-use Illuminate\Support\ProcessUtils;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * Starts uploading a file from the terminal and prints the curl command that sends it, for Phil or a script before the
- * API and MCP server exist. Then finish with upload:finish.
+ * Starts uploading a file from the terminal and prints the curl command that sends it, for Phil or a script. Then finish
+ * with upload:finish. The MCP server's start_upload tool does the same.
  */
 #[Signature('upload:start
     {file : The path of the file to upload}
@@ -58,19 +57,10 @@ class StartUploadCommand extends Command
             return self::SUCCESS;
         }
 
-        // -g, or curl would read [ ] and { } in the file's path as patterns.
-        $curl = ['curl', '-g', '-fT', ProcessUtils::escapeArgument($file)];
-
-        foreach ($started->headers as $name => $value) {
-            array_push($curl, '-H', ProcessUtils::escapeArgument("{$name}: {$value}"));
-        }
-
-        $curl[] = ProcessUtils::escapeArgument($started->url);
-
         $this->line("Upload {$started->upload->id}");
         $this->line("Send the file before {$started->expiresAt?->toIso8601String()}:");
         // Raw, or the console would take <...> in the file's path for formatting.
-        $this->output->writeln(implode(' ', $curl), OutputInterface::OUTPUT_RAW);
+        $this->output->writeln((string) $started->command($file), OutputInterface::OUTPUT_RAW);
         $this->line('Then run upload:finish with the id.');
 
         return self::SUCCESS;

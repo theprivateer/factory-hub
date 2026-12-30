@@ -6,6 +6,7 @@ use App\Mcp\Tools\AddComment;
 use App\Mcp\Tools\CreateInitiative;
 use App\Mcp\Tools\CreateIssue;
 use App\Mcp\Tools\EditDescription;
+use App\Mcp\Tools\FinishUpload;
 use App\Mcp\Tools\GetFile;
 use App\Mcp\Tools\GetInitiative;
 use App\Mcp\Tools\GetIssue;
@@ -15,8 +16,10 @@ use App\Mcp\Tools\ListIssues;
 use App\Mcp\Tools\ListLabels;
 use App\Mcp\Tools\ListProjects;
 use App\Mcp\Tools\SearchIssues;
+use App\Mcp\Tools\StartUpload;
 use App\Mcp\Tools\UpdateInitiative;
 use App\Mcp\Tools\UpdateIssue;
+use App\Mcp\Tools\UploadFile;
 use App\Mcp\Tools\WhoAmI;
 use Laravel\Mcp\Server;
 use Laravel\Mcp\Server\Attributes\Name;
@@ -42,6 +45,8 @@ class HubServer extends Server
         You act as whoever connected, and Hub records what you change under their name. `whoami` says who that is. A program working for someone is still the one that made the change: that person is the issue's reporter.
 
         To find an issue by what it's about, use `search_issues`. With its id, use `get_issue`, then `list_comments` if it has any. To list issues by project, status, label, parent, initiative or date, use `list_issues`. `list_projects` gives the projects' keys and the statuses, `list_labels` what each label is for, and `list_initiatives` and `get_initiative` the initiatives. `get_file` shows an image and gives a link to download any file.
+
+        To add a file, upload it first, then put the Markdown you get back in a description or comment. With a shell, use `start_upload`, run its command, then `finish_upload`. Without one, `upload_file` takes a small file as base64. Upload only what you were asked to.
 
         When a reply has a `next_cursor`, there's more: call again with it as `cursor`. Times are in UTC.
 
@@ -70,6 +75,9 @@ class HubServer extends Server
         AddComment::class,
         CreateInitiative::class,
         UpdateInitiative::class,
+        StartUpload::class,
+        FinishUpload::class,
+        UploadFile::class,
     ];
 
     /**
