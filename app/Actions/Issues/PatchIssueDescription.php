@@ -46,21 +46,33 @@ class PatchIssueDescription
             throw ValidationException::withMessages(['description' => "Give the text to replace: it can't be empty."]);
         }
 
-        $count = $this->countMatches($description, $old);
+        return substr_replace($description, $new, $this->positionOf($description, $old), strlen($old));
+    }
+
+    /**
+     * Where a text that isn't empty starts in a description, in bytes. It has to be there exactly once.
+     *
+     * @param  string  $called  what the messages call the text
+     *
+     * @throws ValidationException with `description`
+     */
+    public function positionOf(string $description, string $text, string $called = 'The text to replace'): int
+    {
+        $count = $this->countMatches($description, $text);
 
         if ($count === 0) {
             throw ValidationException::withMessages([
-                'description' => "The text to replace isn't in the description. It has to match exactly, spaces and line breaks included.",
+                'description' => "{$called} isn't in the description. It has to match exactly, spaces and line breaks included.",
             ]);
         }
 
         if ($count > 1) {
             throw ValidationException::withMessages([
-                'description' => "The text to replace appears {$count} times in the description. Include more of the text around it, so it appears once.",
+                'description' => "{$called} appears {$count} times in the description. Include more of the text around it, so it appears once.",
             ]);
         }
 
-        return substr_replace($description, $new, (int) strpos($description, $old), strlen($old));
+        return (int) strpos($description, $text);
     }
 
     /**

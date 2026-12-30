@@ -145,15 +145,17 @@ test('whoami is listed as changing nothing', function () {
         ->assertJsonPath('result.tools.0.annotations.readOnlyHint', true);
 });
 
-test('every tool is listed as changing nothing, and three may give a long result', function () {
+test('every reading tool is listed as changing nothing, and three may give a long result', function () {
     $token = app(CreateProgramToken::class)->handle(Program::factory()->create(), 'Runner');
 
     $tools = collect(askHub($token, 'tools/list')->assertOk()->json('result.tools'))->keyBy('name');
 
     expect($tools->keys()->all())->toBe([
         'whoami', 'list_projects', 'list_labels', 'get_issue', 'list_comments', 'list_initiatives', 'get_initiative', 'search_issues', 'list_issues', 'get_file',
+        'update_issue', 'edit_description', 'add_comment',
     ])
-        ->and($tools->every(fn (array $tool): bool => $tool['annotations']['readOnlyHint'] === true))->toBeTrue()
+        ->and($tools->reject(fn (array $tool): bool => $tool['annotations']['readOnlyHint'] === true)->keys()->all())
+        ->toBe(['update_issue', 'edit_description', 'add_comment'])
         ->and($tools->map(fn (array $tool): ?int => $tool['_meta']['anthropic/maxResultSizeChars'] ?? null)->filter()->all())
         ->toBe(['get_issue' => 200000, 'list_comments' => 200000, 'get_initiative' => 200000])
         ->and($tools['search_issues']['inputSchema']['properties']['statuses']['items']['enum'])->toContain('In Progress')
@@ -161,4 +163,23 @@ test('every tool is listed as changing nothing, and three may give a long result
         ->and($tools['list_issues']['inputSchema']['properties']['statuses']['items']['enum'])->toContain('In Progress')
         ->and($tools['list_issues']['inputSchema']['properties']['status_types']['items']['enum'])->toContain('started')
         ->and($tools['list_issues']['inputSchema']['properties']['sort']['enum'])->toBe(['oldest', 'newest', 'priority']);
+});
+
+test('the tools that change things say what they may do, and what their arguments take', function () {
+    $tools = collect(askHub(mcpToken(), 'tools/list')->assertOk()->json('result.tools'))->keyBy('name');
+    $hints = fn (string $tool): array => array_diff_key($tools[$tool]['annotations'], ['title' => true]);
+    $adds = ['readOnlyHint' => false, 'destructiveHint' => false, 'idempotentHint' => false, 'openWorldHint' => false];
+
+    expect($hints('update_issue'))->toBe([...$adds, 'destructiveHint' => true])
+        ->and($hints('edit_description'))->toBe([...$adds, 'destructiveHint' => true])
+        ->and($hints('add_comment'))->toBe($adds);
+
+    $update = $tools['update_issue']['inputSchema'];
+    expect($update['required'])->toBe(['id'])
+        ->and($update['properties']['priority']['enum'])->toBe(['None', 'Urgent', 'High', 'Medium', 'Low', 'No priority'])
+        ->and(array_keys($update['properties']['add_links']['properties']))->toBe(['blocks', 'blocked_by', 'related'])
+        ->and($update['properties']['add_links']['additionalProperties'])->toBeFalse()
+        ->and($update['properties']['comment']['description'])->toContain('within 10 minutes')
+        ->and($tools['edit_description']['inputSchema']['properties']['action']['enum'])
+        ->toBe(['append', 'insert_before', 'insert_after', 'replace_text', 'replace_all']);
 });

@@ -105,6 +105,37 @@ test('list_issues makes no more queries for twenty issues or ids than for one, a
     expect($reading)->toBe([]);
 });
 
+test('update_issue makes no more queries on an issue with twenty links, labels and comments than with one', function () {
+    $issue = Issue::factory()->inProject($this->project)->create();
+    $add = function () use ($issue): void {
+        foreach ([IssueLinkType::Related, IssueLinkType::Blocks, IssueLinkType::BlockedBy, IssueLinkType::DuplicatedBy] as $type) {
+            linkTo($issue, $type, Issue::factory()->create());
+        }
+
+        $issue->labels()->attach(Label::factory()->inGroup(LabelGroup::factory()->create())->create());
+        Comment::factory()->for($issue)->by(Program::query()->sole())->create();
+    };
+    // Each call is a change, which queriesFor()'s second call wouldn't be.
+    $queries = function (string $status): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        expect(toolData($this->token, 'update_issue', ['id' => 'HUB-1', 'status' => $status, 'comment' => "Now {$status}."])['changes'])->toHaveCount(2);
+        DB::disableQueryLog();
+
+        return count(DB::getQueryLog());
+    };
+
+    $add();
+    $queries('Todo');
+    $one = $queries('In Progress');
+
+    foreach (range(2, 20) as $i) {
+        $add();
+    }
+
+    expect($queries('In Review'))->toBe($one);
+});
+
 test('a status named more than once is bound once', function (string $tool, array $once, array $repeated) {
     expect(queriesFor($this->token, $tool, $repeated))->toBe(queriesFor($this->token, $tool, $once));
 })->with([

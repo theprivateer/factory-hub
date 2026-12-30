@@ -4,10 +4,13 @@ namespace App\Mcp\Tools;
 
 use App\Actions\Projects\ListProjectsWithTriageCounts;
 use App\Enums\InitiativeStatus;
+use App\Enums\IssueLinkType;
+use App\Enums\IssuePriority;
 use App\Enums\IssueStatus;
 use App\Mcp\Cursor;
 use App\Models\Initiative;
 use App\Models\Issue;
+use App\Models\Label;
 use App\Models\Project;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Model;
@@ -33,14 +36,34 @@ abstract class HubTool extends Tool
     protected const string MORE = ' There are more: call again with next_cursor as cursor.';
 
     /**
+     * The longest text a tool takes, in characters: as much as search reads.
+     */
+    protected const int MAX_TEXT = 100_000;
+
+    /**
+     * How many issues one argument can link.
+     */
+    protected const int MAX_LINKS = 20;
+
+    /**
+     * A refusal from a tool that changes things, its own or an action's, also says that nothing was changed.
+     *
      * @throws ValidationException
      */
     public function handle(Request $request): ResponseFactory
     {
-        // laravel/mcp ignores them, so a model would take unfiltered results as filtered.
-        $this->refuseUnknownArguments($request);
+        try {
+            // laravel/mcp ignores them, so a model would take unfiltered results as filtered.
+            $this->refuseUnknownArguments($request);
 
-        return $this->answer($request);
+            return $this->answer($request);
+        } catch (ValidationException $refusal) {
+            if (($this->annotations()['readOnlyHint'] ?? false) === true) {
+                throw $refusal;
+            }
+
+            throw $this->refusal(collect($refusal->errors())->flatten()->push('Nothing was changed.')->implode(' '));
+        }
     }
 
     /**
@@ -102,8 +125,12 @@ abstract class HubTool extends Tool
 
         $id = $this->issueId($given);
 
-        return Issue::findByIdentifier($id)
-            ?? throw $this->refusal("There's no issue {$this->repeated(Str::upper($id))}. Use search_issues to find it by its words.");
+        return Issue::findByIdentifier($id) ?? throw $this->noIssue($id);
+    }
+
+    private function noIssue(string $id): ValidationException
+    {
+        return $this->refusal("There's no issue {$this->repeated(Str::upper($id))}. Use search_issues to find it by its words.");
     }
 
     /**
@@ -120,6 +147,147 @@ abstract class HubTool extends Tool
         }
 
         return $id;
+    }
+
+    /**
+     * An issue's id as Hub writes it: in capitals, and without leading zeros, so hub-012 is HUB-12.
+     *
+     * @throws ValidationException
+     */
+    protected function identifier(mixed $given): string
+    {
+        return (string) preg_replace('/-0+(?=[0-9])/', '-', Str::upper($this->issueId($given)));
+    }
+
+    /**
+     * The links in an argument, an object of lists of issue ids by the kind of link. Each issue has only its id, number
+     * and project. None when it wasn't given.
+     *
+     * @return list<array{type: IssueLinkType, issue: Issue}>
+     *
+     * @throws ValidationException
+     */
+    protected function links(Request $request, string $argument): array
+    {
+        $given = $request->get($argument) ?? [];
+        $takes = 'It takes blocks, blocked_by and related.';
+
+        // An empty object arrives as an empty list.
+        if (! is_array($given) || ($given !== [] && array_is_list($given))) {
+            throw $this->refusal("{$argument} is an object, such as {\"blocked_by\": [\"HUB-12\"]}. {$takes}");
+        }
+
+        $named = [];
+
+        foreach ($given as $key => $ids) {
+            $type = IssueLinkType::tryFrom((string) $key);
+
+            if ($type === IssueLinkType::DuplicateOf || $type === IssueLinkType::DuplicatedBy) {
+                throw $this->refusal("{$argument} doesn't take {$type->value}. To mark a duplicate, call update_issue on the duplicate with duplicate_of. To undo it, give the duplicate another status.");
+            }
+
+            if ($type === null) {
+                throw $this->refusal("There's no \"{$this->repeated((string) $key)}\" in {$argument}. {$takes}");
+            }
+
+            $ids ??= [];
+
+            if (! is_array($ids) || ! array_is_list($ids)) {
+                throw $this->refusal("{$type->value} in {$argument} is a list of issue ids, such as [\"HUB-12\"].");
+            }
+
+            foreach ($ids as $id) {
+                $named[] = ['type' => $type, 'id' => $this->identifier($id)];
+            }
+        }
+
+        if (count($named) > self::MAX_LINKS) {
+            throw $this->refusal("{$argument} takes ".self::MAX_LINKS.' issues at most. Give the rest in another call.');
+        }
+
+        $issues = Issue::findManyByIdentifier(array_column($named, 'id'), ['id', 'project_id', 'number']);
+
+        return array_map(fn (array $link): array => [
+            'type' => $link['type'],
+            'issue' => $issues->get($link['id']) ?? throw $this->noIssue($link['id']),
+        ], $named);
+    }
+
+    /**
+     * The text in an argument, exactly as given. Null when it wasn't.
+     *
+     * @throws ValidationException
+     */
+    protected function givenText(Request $request, string $argument): ?string
+    {
+        $given = $request->get($argument);
+
+        if ($given === null) {
+            return null;
+        }
+
+        if (! is_string($given)) {
+            throw $this->refusal("{$argument} has to be text.");
+        }
+
+        if (mb_strlen($given) > self::MAX_TEXT) {
+            throw $this->refusal("{$argument} can be ".number_format(self::MAX_TEXT).' characters at most. Shorten it.');
+        }
+
+        return $given;
+    }
+
+    /**
+     * The labels named in an argument, retired ones too. One that doesn't exist is refused, so that a mistake in
+     * list_issues' `without_labels` never gives issues that should be left out.
+     *
+     * @return list<Label>
+     *
+     * @throws ValidationException
+     */
+    protected function namedLabels(Request $request, string $argument, int $most): array
+    {
+        $given = $request->get($argument) ?? [];
+
+        if (! is_array($given) || ! array_is_list($given)) {
+            throw $this->refusal("{$argument} is a list of label names. Use list_labels to see them.");
+        }
+
+        if (count($given) > $most) {
+            throw $this->refusal("{$argument} takes {$most} label names at most. Give each label once, and fewer of them.");
+        }
+
+        return array_map(function (mixed $name): Label {
+            // Postgres refuses a null byte.
+            $label = is_string($name) && ! str_contains($name, "\0") ? Label::findByName($name) : null;
+
+            return $label ?? throw $this->refusal("There's no label \"{$this->repeated($name)}\". Use list_labels to see them.");
+        }, $given);
+    }
+
+    /**
+     * The priority named in `priority`. Null when it wasn't given.
+     *
+     * @throws ValidationException
+     */
+    protected function priority(Request $request): ?IssuePriority
+    {
+        $given = $request->get('priority');
+
+        if ($given === null) {
+            return null;
+        }
+
+        foreach (IssuePriority::cases() as $priority) {
+            // None is also taken as get_issue gives it, "No priority".
+            if (in_array($given, [$priority->name, $priority->label()], true)) {
+                return $priority;
+            }
+        }
+
+        $names = implode(', ', array_column(IssuePriority::cases(), 'name'));
+
+        throw $this->refusal("\"{$this->repeated($given)}\" isn't a priority. The priorities are {$names}.");
     }
 
     /**
@@ -201,18 +369,31 @@ abstract class HubTool extends Tool
             throw $this->refusal("statuses is a list of names. The statuses are {$names}.");
         }
 
-        $named = array_map(function (mixed $name) use ($cases, $names): IssueStatus|InitiativeStatus {
-            foreach ($cases as $status) {
-                if ($status->label() === $name) {
-                    return $status;
-                }
-            }
-
-            throw $this->refusal("\"{$this->repeated($name)}\" isn't a status. The statuses are {$names}.");
-        }, $given);
+        $named = array_map(fn (mixed $name): IssueStatus|InitiativeStatus => $this->statusNamed($name, $cases), $given);
 
         // Each is a value bound in the query, and Postgres takes only so many.
         return array_values(array_filter($cases, fn (IssueStatus|InitiativeStatus $status): bool => in_array($status, $named, true)));
+    }
+
+    /**
+     * @template TStatus of IssueStatus|InitiativeStatus
+     *
+     * @param  list<TStatus>  $cases
+     * @return TStatus
+     *
+     * @throws ValidationException
+     */
+    protected function statusNamed(mixed $name, array $cases): IssueStatus|InitiativeStatus
+    {
+        foreach ($cases as $status) {
+            if ($status->label() === $name) {
+                return $status;
+            }
+        }
+
+        $names = implode(', ', $this->statusNames($cases));
+
+        throw $this->refusal("\"{$this->repeated($name)}\" isn't a status. The statuses are {$names}.");
     }
 
     /**

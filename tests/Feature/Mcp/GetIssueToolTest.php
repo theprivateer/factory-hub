@@ -1,6 +1,8 @@
 <?php
 
 use App\Actions\Issues\AddComment;
+use App\Actions\Issues\ChangeIssueDescription;
+use App\Actions\Issues\CreateIssue;
 use App\Actions\Issues\LinkIssues;
 use App\Enums\IssueLinkType;
 use App\Enums\IssuePriority;
@@ -72,6 +74,7 @@ test('an issue comes with every field filled, for a program and for a person', f
         'project' => ['key' => 'HUB', 'name' => 'Hub'],
         'title' => 'The kettle leaks',
         'description' => $description,
+        'description_version' => 0,
         'status' => 'In Progress',
         'status_type' => 'started',
         'priority' => 'High',
@@ -120,6 +123,7 @@ test('an issue with nothing filled in has every field, empty', function () {
             'project' => ['key' => 'HUB', 'name' => 'Hub'],
             'title' => 'Bare',
             'description' => null,
+            'description_version' => 0,
             'status' => 'Triage',
             'status_type' => 'triage',
             'priority' => 'No priority',
@@ -201,6 +205,25 @@ test('text comes back exactly as it is stored', function () {
         ->and($result['structuredContent']['title'])->toBe($title)
         ->and($result['content'][1]['text'])->toContain('🎉 café —', 'a/b', '<b>x</b>', '&amp;')
         ->and(json_decode($result['content'][1]['text'], true)['description'])->toBe($description);
+});
+
+test("the description, its version and its files are all the latest version's", function () {
+    $ada = User::factory()->create();
+    [$old, $new] = Upload::factory()->count(2)->create();
+    $issue = app(CreateIssue::class)->handle($ada, $this->project, $ada, 'Leaks', "Old /uploads/{$old->id}");
+    $read = fn (): array => toolData($this->token, 'get_issue', ['id' => 'HUB-1']);
+
+    expect($read()['description_version'])->toBe(1);
+
+    app(ChangeIssueDescription::class)->handle($ada, $issue, 1, "New /uploads/{$new->id}");
+    // As if the issue had been read just before that edit, and its version just after.
+    Issue::query()->toBase()->update(['description' => "Old /uploads/{$old->id}"]);
+
+    expect($read())->toMatchArray(['description' => "New /uploads/{$new->id}", 'description_version' => 2])
+        ->and(array_column($read()['files'], 'id'))->toBe([$new->id]);
+
+    app(ChangeIssueDescription::class)->handle($ada, $issue, 2, null);
+    expect($read())->toMatchArray(['description' => null, 'description_version' => 3, 'files' => []]);
 });
 
 test('updated_at moves when a comment is added', function () {
