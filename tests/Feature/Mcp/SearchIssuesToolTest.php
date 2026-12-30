@@ -75,8 +75,15 @@ test('no match says so, with the query cut in the text', function () {
         ->and($result['structuredContent'])->toBe(['query' => $query, 'total' => 0, 'results' => [], 'next_cursor' => null]);
 });
 
-test('results come 25 at a time', function () {
-    Issue::factory()->inProject($this->project)->count(26)->create(['title' => 'Kettle']);
+test('results come 25 at a time, in the order the action gives', function () {
+    // Matches in titles and in descriptions, made at times out of step with their ids.
+    foreach (range(0, 25) as $i) {
+        Issue::factory()->inProject($this->project)->create([
+            'title' => $i % 3 === 0 ? 'Kettle' : 'Plain',
+            'description' => $i % 3 === 0 ? 'Plain' : 'A kettle',
+            'created_at' => now()->subMinutes(($i * 7) % 26),
+        ]);
+    }
 
     $first = toolData($this->token, 'search_issues', ['query' => 'kettle']);
     $second = toolData($this->token, 'search_issues', ['query' => 'kettle', 'cursor' => $first['next_cursor']]);
@@ -85,8 +92,9 @@ test('results come 25 at a time', function () {
         ->and($second['results'])->toHaveCount(1)
         ->and($second['total'])->toBe(26)
         ->and($second['next_cursor'])->toBeNull()
-        ->and(array_column([...$first['results'], ...$second['results']], 'id'))->toHaveCount(26)->each->toBeString()
-        ->and(array_unique(array_column([...$first['results'], ...$second['results']], 'id')))->toHaveCount(26);
+        ->and(array_column([...$first['results'], ...$second['results']], 'id'))->toBe(
+            collect(app(SearchIssues::class)->handle('kettle', perPage: 100)->items())->map(fn (Issue $issue): string => $issue->identifier())->all(),
+        );
 });
 
 test('a blank query and one over 200 characters are refused, and 200 is not', function () {

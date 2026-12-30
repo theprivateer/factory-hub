@@ -78,6 +78,21 @@ test('get_issue makes no more queries for twenty of everything than for one, and
     expect($wholeIssues)->toHaveCount(1);
 });
 
+test('initiative lists read no description', function (string $tool, array $arguments, string $table) {
+    $initiative = Initiative::factory()->inProject($this->project)->create(['id' => 1]);
+    Issue::factory()->inProject($this->project)->create(['initiative_id' => $initiative->id]);
+
+    $whole = array_values(array_filter(
+        queriesFor($this->token, $tool, $arguments),
+        fn (string $query): bool => preg_match("/^select (\\* from \"{$table}\"|\"{$table}\"\\.\\*)/", $query) === 1,
+    ));
+
+    expect($whole)->toBe([]);
+})->with([
+    "get_initiative's issues" => ['get_initiative', ['id' => 1], 'issues'],
+    'list_initiatives' => ['list_initiatives', [], 'initiatives'],
+]);
+
 test('lists make no more queries for twenty than for one', function (string $tool, array $arguments, string $listed, Closure $add) {
     // For the tools that read one thing's list.
     Issue::factory()->inProject($this->project)->create(['title' => 'Plain']);

@@ -142,6 +142,19 @@ test('an issue with nothing filled in has every field, empty', function () {
         ]);
 });
 
+test('a finished issue says when it was done', function () {
+    $issue = Issue::factory()->inProject($this->project)->create();
+
+    $this->travelTo('2026-12-29 17:30:05');
+    $issue->recordStatus(IssueStatus::Done, User::factory()->create());
+
+    expect(toolData($this->token, 'get_issue', ['id' => 'HUB-1']))->toMatchArray([
+        'status' => 'Done',
+        'status_type' => 'completed',
+        'completed_at' => '2026-12-29T17:30:05Z',
+    ]);
+});
+
 test('all five kinds of link show from both ends, and a parent from its sub-issue', function () {
     $actor = User::factory()->create();
     [$a, $related, $blocked, $blocker, $original, $copy] = Issue::factory()->inProject($this->project)->count(6)->create();

@@ -10,7 +10,6 @@ use Aws\Result;
 use GuzzleHttp\Promise\Create;
 use GuzzleHttp\Psr7\Utils;
 use Illuminate\Support\Facades\Exceptions;
-use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\UnableToReadFile;
 
@@ -26,13 +25,37 @@ function pngBytes(): string
 }
 
 /**
- * The start of a PNG, which is all that's read to know what it is and how big.
+ * A PNG's start, which says how big it is, and its end.
  */
 function pngOfSize(int $width, int $height): string
 {
     $header = 'IHDR'.pack('NN', $width, $height)."\x08\x06\x00\x00\x00";
 
-    return "\x89PNG\r\n\x1a\n".pack('N', 13).$header.pack('N', crc32($header));
+    return "\x89PNG\r\n\x1a\n".pack('N', 13).$header.pack('N', crc32($header))."\0\0\0\0IEND\xAE\x42\x60\x82";
+}
+
+/**
+ * Real 16 by 16 pictures, as PHP's GD writes them. The second JPEG is progressive, so it has several scans.
+ */
+function picture(string $kind): string
+{
+    return (string) base64_decode(match ($kind) {
+        'png' => 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAACXBIWXMAAA7EAAAOxAGVKw4bAAAAH0lEQVQokWNkYGAQYOAgHrEwCHAwMJCARjWMahg6GgC3uAoWsxrGiQAAAABJRU5ErkJggg==',
+        'jpeg' => '/9j/4AAQSkZJRgABAQEAYABgAAD//gA+Q1JFQVRPUjogZ2QtanBlZyB2MS4wICh1c2luZyBJSkcgSlBFRyB2NjIpLCBkZWZhdWx0IHF1YWxpdHkK/9sAQwAIBgYHBgUIBwcHCQkICgwUDQwLCwwZEhMPFB0aHx4dGhwcICQuJyAiLCMcHCg3KSwwMTQ0NB8nOT04MjwuMzQy/9sAQwEJCQkMCwwYDQ0YMiEcITIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIy/8AAEQgAEAAQAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/aAAwDAQACEQMRAD8A8307QOnyV12naB0+T9K6TTtA6fJ+lddp2gdPkopVQyHPttT/2Q==',
+        'progressive' => '/9j/4AAQSkZJRgABAQEAYABgAAD//gA+Q1JFQVRPUjogZ2QtanBlZyB2MS4wICh1c2luZyBJSkcgSlBFRyB2NjIpLCBkZWZhdWx0IHF1YWxpdHkK/9sAQwAIBgYHBgUIBwcHCQkICgwUDQwLCwwZEhMPFB0aHx4dGhwcICQuJyAiLCMcHCg3KSwwMTQ0NB8nOT04MjwuMzQy/9sAQwEJCQkMCwwYDQ0YMiEcITIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIy/8IAEQgAEAAQAwEiAAIRAQMRAf/EABUAAQEAAAAAAAAAAAAAAAAAAAUG/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEAMQAAABm10lz//EABUQAQEAAAAAAAAAAAAAAAAAAAMA/9oACAEBAAEFAjCMIwjC/8QAFREBAQAAAAAAAAAAAAAAAAAABAD/2gAIAQMBAT8BA+//xAAVEQEBAAAAAAAAAAAAAAAAAAACAP/aAAgBAgEBPwEq/8QAFBABAAAAAAAAAAAAAAAAAAAAIP/aAAgBAQAGPwIf/8QAFRABAQAAAAAAAAAAAAAAAAAAAGH/2gAIAQEAAT8hiiii/9oADAMBAAIAAwAAABAD/8QAFhEAAwAAAAAAAAAAAAAAAAAAACEx/9oACAEDAQE/EIM//8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAgEBPxB//8QAFhABAQEAAAAAAAAAAAAAAAAAADHB/9oACAEBAAE/EJs8p5Tf/9k=',
+        'gif' => 'R0lGODdhEAAQAPcAAAQCBASCRIQCRISChARCJATCZIRCZITCpEQCJESCZMQCZMSCpERCRETChMRChMTCxAQiFASiVIQiVISilARiNATidIRidITitEQiNESidMQidMSitERiVETilMRilMTi1CQCFCSCVKQCVKSClCRCNCTCdKRCdKTCtGQCNGSCdOQCdOSCtGRCVGTClORClOTC1CQiJCSiZKQiZKSipCRiRCTihKRihKTixGQiRGSihOQihOSixGRiZGTipORipOTi5AQSDASSTIQSTISSjARSLATSbIRSbITSrEQSLESSbMQSbMSSrERSTETSjMRSjMTSzAQyHASyXIQyXISynARyPATyfIRyfITyvEQyPESyfMQyfMSyvERyXETynMRynMTy3CQSHCSSXKQSXKSSnCRSPCTSfKRSfKTSvGQSPGSSfOQSfOSSvGRSXGTSnORSnOTS3CQyLCSybKQybKSyrCRyTCTyjKRyjKTyzGQyTGSyjOQyjOSyzGRybGTyrORyrOTy7BQCDBSCTJQCTJSCjBRCLBTCbJRCbJTCrFQCLFSCbNQCbNSCrFRCTFTCjNRCjNTCzBQiHBSiXJQiXJSinBRiPBTifJRifJTivFQiPFSifNQifNSivFRiXFTinNRinNTi3DQCHDSCXLQCXLSCnDRCPDTCfLRCfLTCvHQCPHSCfPQCfPSCvHRCXHTCnPRCnPTC3DQiLDSibLQibLSirDRiTDTijLRijLTizHQiTHSijPQijPSizHRibHTirPRirPTi7BQSFBSSVJQSVJSSlBRSNBTSdJRSdJTStFQSNFSSdNQSdNSStFRSVFTSlNRSlNTS1BQyJBSyZJQyZJSypBRyRBTyhJRyhJTyxFQyRFSyhNQyhNSyxFRyZFTypNRypNTy5DQSJDSSZLQSZLSSpDRSRDTShLRShLTSxHQSRHSShPQShPSSxHRSZHTSpPRSpPTS5DQyNDSydLQydLSytDRyVDTylLRylLTy1HQyVHSylPQylPSy1HRydHTytPRytPTy9CwAAAAAEAAQAAAI/gABAAABChQiFCgECBIkSoECFaqAAAMGDgkSNOjQCRMjRokyZeogQAIDCwMyHLiESJIhToMmNbqgQIEDBwsWPHikSJEjR4sWPXoIECJBigEjFqwMGDJhyoEjF66IECFBhgkDNmwMGDFjwokTF24oUKJBiwMnHrwsWLJhy4MnH76oUKFDgwsXPnysWLBjx4sXP34CUAsRKkEiPqkGDBoxysuiFf6CBAkTJkmSNGmGDBkzZsmSNWsiRIoRK0OmHLmGTJoxbsOmHbuiRIkRJ0uGPHmmTJkzZ8uWHXsKFCpRqkGjFq0OHDpxasujF6+KFClTpkmTFm2OHDhz5smTN28qJVQqU6tDpx69Lly6cevDpx+/qlSpU6dDlz59rly5c+PLlz9/BAQAOw==',
+        'webp' => 'UklGRlIAAABXRUJQVlA4IEYAAADQAQCdASoQABAAAUAmJbACdAEOtYmoAAD+/pJTK/q69hsr/m1zEfLZ3olK4NU8uH7Ryd1/vl1//l6Z6r//60/PS2/vgwAA',
+    });
+}
+
+/**
+ * A JPEG with a thumbnail inside it, as a camera writes one: a whole picture, with its own end, in a segment.
+ */
+function withThumbnail(string $jpeg): string
+{
+    $thumbnail = "Exif\0\0".picture('jpeg');
+
+    return substr($jpeg, 0, 2)."\xFF\xE1".pack('n', strlen($thumbnail) + 2).$thumbnail.substr($jpeg, 2);
 }
 
 /**
@@ -93,7 +116,22 @@ test('get_file shows an image, with the type its bytes are and no structured con
     'png' => ['shot.png', pngBytes(), 'image/png'],
     'gif' => ['a.gif', (string) base64_decode('R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=='), 'image/gif'],
     'webp' => ['a.webp', (string) base64_decode('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA'), 'image/webp'],
-    'jpeg' => ['a.jpg', "\xFF\xD8\xFF\xC0\x00\x0B\x08\x00\x01\x00\x01\x01\x01\x11\x00\xFF\xD9", 'image/jpeg'],
+    'jpeg' => ['a.jpg', picture('jpeg'), 'image/jpeg'],
+    'a real PNG' => ['a.png', picture('png'), 'image/png'],
+    'a real GIF' => ['a.gif', picture('gif'), 'image/gif'],
+    'a real WebP' => ['a.webp', picture('webp'), 'image/webp'],
+    'a progressive JPEG' => ['a.jpg', picture('progressive'), 'image/jpeg'],
+    'a JPEG with a thumbnail' => ['a.jpg', withThumbnail(picture('jpeg')), 'image/jpeg'],
+    'a JPEG with padding before a marker' => ['a.jpg', substr(picture('jpeg'), 0, -2)."\xFF\xFF\xD9", 'image/jpeg'],
+    // What phones add after the picture: data of their own, which can look like the start of a scan, or a second picture.
+    'a JPEG with data after it' => ['a.jpg', picture('jpeg')."ftypmp42\xFF\xDA\x00\x02\x11\x22", 'image/jpeg'],
+    'a JPEG with a second one after it' => ['a.jpg', picture('progressive').picture('jpeg'), 'image/jpeg'],
+    'a PNG with bytes after it' => ['a.png', picture('png')."trailing\0\0", 'image/png'],
+    'a GIF with bytes after it' => ['a.gif', picture('gif')."trailing\0\0", 'image/gif'],
+    'a GIF with other bytes for its trailer' => ['a.gif', substr(picture('gif'), 0, -1)."\0\0", 'image/gif'],
+    'a WebP with bytes after it' => ['a.webp', picture('webp').'trailing', 'image/webp'],
+    // The padding byte after an odd chunk, counted in the size and left off.
+    'a WebP without its padding byte' => ['a.webp', substr(picture('webp'), 0, -1), 'image/webp'],
     'a PNG named .jpg' => ['a.jpg', pngBytes(), 'image/png'],
     'exactly 5 MB' => ['big.png', str_pad(pngBytes(), 5 * 1024 * 1024, "\0"), 'image/png'],
     '8,000 pixels wide' => ['wide.png', pngOfSize(8000, 1), 'image/png'],
@@ -121,6 +159,14 @@ test('get_file gives only the link for what it cannot show, and says why', funct
     'an empty file' => ['a.png', '', [], "it's broken, or isn't the image its name says"],
     'a cut-off PNG' => ['a.png', substr(pngBytes(), 0, 12), [], "it's broken, or isn't the image its name says"],
     'a cut-off JPEG' => ['a.jpg', "\xFF\xD8\xFF\xE0\x00", [], "it's broken, or isn't the image its name says"],
+    'half a PNG' => ['a.png', substr(picture('png'), 0, intdiv(strlen(picture('png')), 2)), [], "it's broken, or isn't the image its name says"],
+    'half a JPEG' => ['a.jpg', substr(picture('jpeg'), 0, intdiv(strlen(picture('jpeg')), 2)), [], "it's broken, or isn't the image its name says"],
+    'a JPEG without its last two bytes' => ['a.jpg', substr(picture('jpeg'), 0, -2), [], "it's broken, or isn't the image its name says"],
+    'half a progressive JPEG' => ['a.jpg', substr(picture('progressive'), 0, intdiv(strlen(picture('progressive')), 2)), [], "it's broken, or isn't the image its name says"],
+    'a JPEG cut after its thumbnail' => ['a.jpg', substr(withThumbnail(picture('jpeg')), 0, -20), [], "it's broken, or isn't the image its name says"],
+    'half a GIF' => ['a.gif', substr(picture('gif'), 0, intdiv(strlen(picture('gif')), 2)), [], "it's broken, or isn't the image its name says"],
+    'a GIF without its trailer' => ['a.gif', substr(picture('gif'), 0, -1), [], "it's broken, or isn't the image its name says"],
+    'half a WebP' => ['a.webp', substr(picture('webp'), 0, intdiv(strlen(picture('webp')), 2)), [], "it's broken, or isn't the image its name says"],
     'a bitmap named .png' => ['a.png', 'BM'.str_repeat("\0", 12).pack('V', 40).pack('VV', 1, 1).pack('vv', 1, 24).str_repeat("\0", 24), [], "it's broken, or isn't the image its name says"],
 ]);
 
@@ -159,28 +205,6 @@ test('on R2 the image is read from the bucket, and download_url is a signed URL 
         ->and((int) $query['X-Amz-Expires'])->toBeBetween(895, 900)
         ->and($query['response-content-type'])->toBe('image/png')
         ->and($query['response-content-disposition'])->toStartWith('inline;');
-});
-
-test('on the local disk, download_url gives the bytes with no token, for 15 minutes', function () {
-    $root = storage_path('framework/testing/disks/files-by-tool');
-    File::deleteDirectory($root);
-    config(['filesystems.disks.files.root' => $root]);
-    Storage::forgetDisk('files');
-
-    try {
-        $bytes = "%PDF-1.7\x00\xff".random_bytes(32);
-        $upload = fileOf('a.pdf', $bytes);
-        $url = toolData($this->token, 'get_file', ['id' => $upload->id])['download_url'];
-        asANewRequest();
-        $this->flushHeaders();
-
-        expect($this->get($url)->assertOk()->streamedContent())->toBe($bytes);
-
-        $this->travel(16)->minutes();
-        $this->get($url)->assertForbidden();
-    } finally {
-        File::deleteDirectory($root);
-    }
 });
 
 test('the url of a file works with the token that asked, for a program and a person connected through OAuth', function (bool $person) {

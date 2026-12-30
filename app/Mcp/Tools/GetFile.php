@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Tools;
 
+use App\Actions\Uploads\IsWholeImage;
 use App\Http\Resources\FileResource;
 use App\Models\Upload;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -23,8 +24,6 @@ class GetFile extends HubTool
     public const int IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 
     public const int IMAGE_MAX_SIDE = 8000;
-
-    private const array IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 
     /**
      * @return array<string, mixed>
@@ -90,7 +89,7 @@ class GetFile extends HubTool
      */
     private function image(Upload $upload): array
     {
-        if (! in_array($upload->mime_type, self::IMAGE_TYPES, true)) {
+        if (! $upload->isImage()) {
             return [null, null, "it isn't an image"];
         }
 
@@ -112,7 +111,7 @@ class GetFile extends HubTool
         // It warns about some broken files, as well as returning false.
         $found = @getimagesizefromstring($bytes);
 
-        if ($found === false || ! in_array($found['mime'], self::IMAGE_TYPES, true) || $found[0] < 1 || $found[1] < 1) {
+        if ($found === false || $found[0] < 1 || $found[1] < 1 || ! app(IsWholeImage::class)->handle($bytes, $found['mime'])) {
             return [null, null, "it's broken, or isn't the image its name says"];
         }
 

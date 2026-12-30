@@ -67,7 +67,7 @@ test('list_initiatives pages by 50', function () {
 test('get_initiative gives one in full', function () {
     $upload = Upload::factory()->create(['name' => 'plan.pdf', 'mime_type' => 'application/pdf', 'size' => 9]);
     $description = "The plan: [plan.pdf](/uploads/{$upload->id})  \nA/b 🎉\n";
-    $initiative = Initiative::factory()->inProject($this->project)->create(['name' => 'Tea round', 'summary' => null, 'description' => $description]);
+    $initiative = Initiative::factory()->inProject($this->project)->create(['name' => 'Tea round', 'summary' => 'Tea for everyone.', 'description' => $description]);
     $issue = Issue::factory()->inProject($this->project)->create(['title' => 'Boil', 'initiative_id' => $initiative->id]);
 
     $result = askHubTool($this->token, 'get_initiative', ['id' => $initiative->id])->json('result');
@@ -77,7 +77,7 @@ test('get_initiative gives one in full', function () {
         ->and($result['structuredContent'])->toBe([
             'id' => $initiative->id,
             'name' => 'Tea round',
-            'summary' => null,
+            'summary' => 'Tea for everyone.',
             'status' => 'Backlog',
             'project' => ['key' => 'HUB', 'name' => 'Hub'],
             'done_percent' => 0,
