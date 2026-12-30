@@ -7,14 +7,18 @@ use App\Enums\InitiativeStatus;
 use App\Enums\IssueLinkType;
 use App\Enums\IssuePriority;
 use App\Enums\IssueStatus;
+use App\Http\Resources\IssueResource;
+use App\Http\Resources\IssueSummaryResource;
 use App\Mcp\Cursor;
 use App\Models\Initiative;
 use App\Models\Issue;
 use App\Models\Label;
 use App\Models\Project;
+use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
+use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Request;
@@ -44,6 +48,11 @@ abstract class HubTool extends Tool
      * How many issues one argument can link.
      */
     protected const int MAX_LINKS = 20;
+
+    /**
+     * How many labels one argument can put on an issue or take off it.
+     */
+    protected const int MAX_LABELS_CHANGED = 20;
 
     /**
      * A refusal from a tool that changes things, its own or an action's, also says that nothing was changed.
@@ -111,6 +120,27 @@ abstract class HubTool extends Tool
     }
 
     /**
+     * An issue in the reply of a tool that made or changed it. It reads project, initiative, labels.group and
+     * parent.project.
+     *
+     * @return array<string, mixed>
+     */
+    protected function shown(Issue $issue): array
+    {
+        return [
+            'id' => $issue->identifier(),
+            'title' => $issue->title,
+            'url' => route('issues.show', $issue->identifier()),
+            'status' => $issue->status->label(),
+            'status_type' => $issue->status->type()->value,
+            'priority' => $issue->priority->label(),
+            'labels' => IssueResource::labelsOf($issue),
+            'initiative' => IssueResource::initiativeOf($issue),
+            'parent' => $issue->parent === null ? null : (new IssueSummaryResource($issue->parent))->resolve(),
+        ];
+    }
+
+    /**
      * The issue whose id is in an argument, in any case and with any spaces around it.
      *
      * @throws ValidationException
@@ -157,6 +187,22 @@ abstract class HubTool extends Tool
     protected function identifier(mixed $given): string
     {
         return (string) preg_replace('/-0+(?=[0-9])/', '-', Str::upper($this->issueId($given)));
+    }
+
+    /**
+     * An argument that links() reads.
+     */
+    protected function linksSchema(JsonSchema $schema, string $description): Type
+    {
+        $ids = fn (string $means) => $schema->array()->items($schema->string())->description($means);
+
+        return $schema->object([
+            'blocks' => $ids('This issue blocks these, so they wait for it.'),
+            'blocked_by' => $ids('This issue is blocked by these, so it waits for them.'),
+            'related' => $ids('This issue is related to these, with no order.'),
+        ])
+            ->withoutAdditionalProperties()
+            ->description("{$description} Each reads as a sentence from this issue: {\"blocked_by\": [\"HUB-3\"]} is \"this issue is blocked by HUB-3\".");
     }
 
     /**
@@ -218,7 +264,7 @@ abstract class HubTool extends Tool
      *
      * @throws ValidationException
      */
-    protected function givenText(Request $request, string $argument): ?string
+    protected function givenText(Request $request, string $argument, int $most = self::MAX_TEXT): ?string
     {
         $given = $request->get($argument);
 
@@ -230,8 +276,8 @@ abstract class HubTool extends Tool
             throw $this->refusal("{$argument} has to be text.");
         }
 
-        if (mb_strlen($given) > self::MAX_TEXT) {
-            throw $this->refusal("{$argument} can be ".number_format(self::MAX_TEXT).' characters at most. Shorten it.');
+        if (mb_strlen($given) > $most) {
+            throw $this->refusal("{$argument} can be ".number_format($most).' characters at most. Shorten it.');
         }
 
         return $given;

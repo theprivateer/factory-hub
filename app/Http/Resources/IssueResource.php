@@ -32,11 +32,6 @@ class IssueResource extends JsonResource
     {
         $issue = $this->resource;
         $worker = $issue->lastMovedToInProgressBy();
-        $links = [];
-
-        foreach (IssueLinkType::cases() as $type) {
-            $links[$type->value] = IssueSummaryResource::collection($issue->issuesLinkedAs($type))->resolve();
-        }
 
         return [
             'id' => $issue->identifier(),
@@ -55,7 +50,7 @@ class IssueResource extends JsonResource
             'initiative' => self::initiativeOf($issue),
             'parent' => $issue->parent === null ? null : (new IssueSummaryResource($issue->parent))->resolve(),
             'sub_issues' => IssueSummaryResource::collection($issue->children)->resolve(),
-            'links' => $links,
+            'links' => self::linksOf($issue),
             // Null, not [], until Hub keeps them: an empty list would say there are none.
             'pull_requests' => null,
             'files' => FileResource::listFor($issue->latestDescription(), $this->uploads),
@@ -76,6 +71,23 @@ class IssueResource extends JsonResource
     public static function labelsOf(Issue $issue): array
     {
         return $issue->labels->map(fn (Label $label): array => ['name' => $label->name, 'group' => $label->group?->name])->values()->all();
+    }
+
+    /**
+     * An issue's links as replies give them, by kind, each named from this issue's end. It reads both ends of the links
+     * with their projects.
+     *
+     * @return array<string, array<mixed>>
+     */
+    public static function linksOf(Issue $issue): array
+    {
+        $links = [];
+
+        foreach (IssueLinkType::cases() as $type) {
+            $links[$type->value] = IssueSummaryResource::collection($issue->issuesLinkedAs($type))->resolve();
+        }
+
+        return $links;
     }
 
     /**

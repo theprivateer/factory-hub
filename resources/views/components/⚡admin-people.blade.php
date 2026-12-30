@@ -352,7 +352,7 @@ new class extends Component
                                 <x-menu-choice wire:key="role-{{ $option->value }}" wire:click="chooseRole('{{ $option->value }}')" :chosen="$option === $role">{{ $option->label() }}</x-menu-choice>
                             @endforeach
                         </x-field-menu>
-                        <flux:text>{{ __('Only an admin can open this page. Everything else is the same for both.') }}</flux:text>
+                        <flux:text>{{ __("Only an admin can open this page, or add people through an app they've connected. Everything else is the same for both.") }}</flux:text>
                     @endif
 
                     <flux:error name="role" />

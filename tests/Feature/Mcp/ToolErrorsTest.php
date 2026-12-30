@@ -127,6 +127,7 @@ test('every mistake is answered with what to do, and is not logged', function (s
 
 $links = 'It takes blocks, blocked_by and related.';
 $editing = fn (array $arguments): array => ['edit_description', ['issue' => 'HUB-1', 'action' => 'append', 'text' => 'x', ...$arguments]];
+$creating = fn (array $arguments): array => ['create_issue', ['project' => 'HUB', 'title' => 'x', ...$arguments]];
 
 test('a tool that changes things also says that nothing was changed', function (string $tool, array $arguments, string $message) {
     $before = Issue::query()->sole()->getAttributes();
@@ -182,6 +183,32 @@ test('a tool that changes things also says that nothing was changed', function (
     'no comment' => ['add_comment', ['issue' => 'HUB-1'], 'Give body: the comment, in Markdown.'],
     'a list as comment' => ['add_comment', ['issue' => 'HUB-1', 'body' => ['x']], 'body has to be text.'],
     'too long a comment' => ['add_comment', ['issue' => 'HUB-1', 'body' => str_repeat('a', 100_001)], 'body can be 100,000 characters at most. Shorten it.'],
+    'no project to create in' => [...$creating(['project' => null]), "Give project: a project's key, such as HUB. Use list_projects to see them."],
+    'unknown project to create in' => [...$creating(['project' => 'abc']), "There's no project ABC. The keys are HUB, SHED."],
+    'no title' => [...$creating(['title' => null]), 'Give title: a few words that say what the issue is about.'],
+    'a number as title of a new issue' => [...$creating(['title' => 5]), 'title has to be text.'],
+    'a list as description' => [...$creating(['description' => ['a']]), 'description has to be text.'],
+    'too long a description' => [...$creating(['description' => str_repeat('a', 100_001)]), 'description can be 100,000 characters at most. Shorten it.'],
+    'a new issue as Duplicate' => [...$creating(['status' => 'Duplicate']), "A new issue can't start as Duplicate. Create it, then call update_issue with duplicate_of."],
+    'unknown status to start in' => [...$creating(['status' => 'todo']), "\"todo\" isn't a status. The statuses are Triage, Backlog, Todo, In Progress, In Review, Done, Canceled."],
+    'unknown priority of a new issue' => [...$creating(['priority' => 'urgent']), "\"urgent\" isn't a priority. The priorities are None, Urgent, High, Medium, Low."],
+    'unknown initiative of a new issue' => [...$creating(['initiative' => 999]), "There's no initiative 999. Use list_initiatives to find it."],
+    'unknown parent of a new issue' => [...$creating(['parent' => 'HUB-999']), "There's no issue HUB-999. Use search_issues to find it by its words."],
+    'unknown label on a new issue' => [...$creating(['labels' => ['agent-redy']]), $label('agent-redy')],
+    '21 labels on a new issue' => [...$creating(['labels' => array_fill(0, 21, 'a')]), 'labels takes 20 label names at most. Give each label once, and fewer of them.'],
+    'links of a new issue as a list' => [...$creating(['links' => ['HUB-1']]), "links is an object, such as {\"blocked_by\": [\"HUB-12\"]}. {$links}"],
+    'a new issue linked as a duplicate' => [...$creating(['links' => ['duplicate_of' => ['HUB-1']]]), "links doesn't take duplicate_of. To mark a duplicate, call update_issue on the duplicate with duplicate_of. To undo it, give the duplicate another status."],
+    '21 links of a new issue' => [...$creating(['links' => ['related' => array_fill(0, 21, 'HUB-1')]]), 'links takes 20 issues at most. Give the rest in another call.'],
+    'a list as an address' => [...$creating(['reporter_email' => ['a']]), 'reporter_email has to be text.'],
+    'a blank address' => [...$creating(['reporter_email' => " \0", 'reporter_name' => 'Rae']), "reporter_email can't be blank. Leave it out for the usual reporter."],
+    'too long an address' => [...$creating(['reporter_email' => str_repeat('a', 256)]), 'reporter_email can be 255 characters at most. Shorten it.'],
+    'a number as a name' => [...$creating(['reporter_email' => 'rae@example.com', 'reporter_name' => 5]), 'reporter_name has to be text.'],
+    'too long a name' => [...$creating(['reporter_email' => 'rae@example.com', 'reporter_name' => str_repeat('é', 256)]), 'reporter_name can be 255 characters at most. Shorten it.'],
+    'a name with no address' => [...$creating(['reporter_name' => 'Rae']), 'reporter_name needs reporter_email, which is how Hub finds a person. Give both, or neither.'],
+    'a number as key' => [...$creating(['key' => 7]), 'key has to be text.'],
+    'a blank key' => [...$creating(['key' => '  ']), "key can't be blank. Give your own text for this one issue, such as a report's number, or leave it out."],
+    'too long a key' => [...$creating(['key' => str_repeat('a', 256)]), 'key can be 255 characters at most. Shorten it.'],
+    'an argument create_issue does not take' => [...$creating(['reporter' => 'Rae']), "There's no \"reporter\" here. create_issue takes project, title, description, status, priority, labels, initiative, parent, links, reporter_email, reporter_name, key."],
     'an argument update_issue does not take' => ['update_issue', ['id' => 'HUB-1', 'labels' => ['Bug']], "There's no \"labels\" here. update_issue takes id, status, duplicate_of, title, priority, initiative, parent, clear, add_labels, remove_labels, add_links, remove_links, comment."],
     'an argument edit_description does not take' => [...$editing(['id' => 'HUB-1']), "There's no \"id\" here. edit_description takes issue, action, text, anchor, version."],
     'an argument add_comment does not take' => ['add_comment', ['issue' => 'HUB-1', 'comment' => 'x'], "There's no \"comment\" here. add_comment takes issue, body."],

@@ -152,10 +152,10 @@ test('every reading tool is listed as changing nothing, and three may give a lon
 
     expect($tools->keys()->all())->toBe([
         'whoami', 'list_projects', 'list_labels', 'get_issue', 'list_comments', 'list_initiatives', 'get_initiative', 'search_issues', 'list_issues', 'get_file',
-        'update_issue', 'edit_description', 'add_comment',
+        'create_issue', 'update_issue', 'edit_description', 'add_comment',
     ])
         ->and($tools->reject(fn (array $tool): bool => $tool['annotations']['readOnlyHint'] === true)->keys()->all())
-        ->toBe(['update_issue', 'edit_description', 'add_comment'])
+        ->toBe(['create_issue', 'update_issue', 'edit_description', 'add_comment'])
         ->and($tools->map(fn (array $tool): ?int => $tool['_meta']['anthropic/maxResultSizeChars'] ?? null)->filter()->all())
         ->toBe(['get_issue' => 200000, 'list_comments' => 200000, 'get_initiative' => 200000])
         ->and($tools['search_issues']['inputSchema']['properties']['statuses']['items']['enum'])->toContain('In Progress')
@@ -172,7 +172,13 @@ test('the tools that change things say what they may do, and what their argument
 
     expect($hints('update_issue'))->toBe([...$adds, 'destructiveHint' => true])
         ->and($hints('edit_description'))->toBe([...$adds, 'destructiveHint' => true])
-        ->and($hints('add_comment'))->toBe($adds);
+        ->and($hints('add_comment'))->toBe($adds)
+        ->and($hints('create_issue'))->toBe($adds);
+
+    $create = $tools['create_issue']['inputSchema'];
+    expect($create['required'])->toBe(['project', 'title'])
+        ->and($create['properties']['status']['enum'])->toBe(['Triage', 'Backlog', 'Todo', 'In Progress', 'In Review', 'Done', 'Canceled'])
+        ->and(array_keys($create['properties']['links']['properties']))->toBe(['blocks', 'blocked_by', 'related']);
 
     $update = $tools['update_issue']['inputSchema'];
     expect($update['required'])->toBe(['id'])

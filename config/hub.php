@@ -11,6 +11,9 @@ return [
     | environment so that no real address is kept in the repository. When
     | the email is empty, the seeder skips them.
     |
+    | Whoever has the email is also the reporter of an issue a program makes
+    | without naming one, so change it here when they change it in Hub.
+    |
     */
 
     'admin' => [

@@ -20,15 +20,7 @@ class ValidatePerson
      */
     public function handle(string $name, string $email, ?User $person = null): array
     {
-        $details = [
-            'name' => trim(str_replace("\0", '', $name)),
-            'email' => User::normaliseEmail($email),
-        ];
-
-        Validator::make($details, [
-            'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'string', 'email', 'max:255'],
-        ])->validate();
+        $details = $this->clean($name, $email);
 
         $taken = User::query()
             ->where('email', $details['email'])
@@ -38,6 +30,28 @@ class ValidatePerson
         if ($taken) {
             throw $this->taken($details['email']);
         }
+
+        return $details;
+    }
+
+    /**
+     * Everything but whether the address is taken. No refusal repeats what was given.
+     *
+     * @return array{name: string, email: string} as they're stored
+     *
+     * @throws ValidationException
+     */
+    public function clean(string $name, string $email): array
+    {
+        $details = [
+            'name' => trim(str_replace("\0", '', $name)),
+            'email' => User::normaliseEmail($email),
+        ];
+
+        Validator::make($details, [
+            'name' => ['required', 'string', 'max:255'],
+            'email' => ['required', 'string', 'email', 'max:255'],
+        ])->validate();
 
         return $details;
     }

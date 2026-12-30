@@ -6,12 +6,8 @@ use App\Actions\Issues\AddComment as AddOneComment;
 use App\Actions\Issues\UpdateIssue as UpdateOneIssue;
 use App\Enums\IssuePriority;
 use App\Enums\IssueStatus;
-use App\Http\Resources\IssueResource;
-use App\Http\Resources\IssueSummaryResource;
 use App\Mcp\Concerns\ActsAsCaller;
-use App\Models\Issue;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
-use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\ResponseFactory;
@@ -31,11 +27,6 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 class UpdateIssue extends HubTool
 {
     use ActsAsCaller;
-
-    /**
-     * In each of `add_labels` and `remove_labels`.
-     */
-    private const int MAX_LABELS = 20;
 
     private const array CLEARABLE = ['initiative', 'parent'];
 
@@ -60,25 +51,12 @@ class UpdateIssue extends HubTool
                 ->items($schema->string()->enum(self::CLEARABLE))
                 ->description('Which of these to empty. Leaving one out, or giving null for it, keeps it as it is.'),
             'add_labels' => $schema->array()->items($schema->string())
-                ->description('Up to '.self::MAX_LABELS.' label names. A group that allows one label refuses a second, unless the first is in remove_labels.'),
-            'remove_labels' => $schema->array()->items($schema->string())->description('Up to '.self::MAX_LABELS.' label names.'),
+                ->description('Up to '.self::MAX_LABELS_CHANGED.' label names. A group that allows one label refuses a second, unless the first is in remove_labels.'),
+            'remove_labels' => $schema->array()->items($schema->string())->description('Up to '.self::MAX_LABELS_CHANGED.' label names.'),
             'add_links' => $this->linksSchema($schema, 'Links to add, up to '.self::MAX_LINKS.' issues in all, with the same keys as the links in get_issue.'),
             'remove_links' => $this->linksSchema($schema, 'Links to remove, up to '.self::MAX_LINKS.' issues in all.'),
             'comment' => $schema->string()->description('A comment to add with the change, in Markdown, such as the reason for it. The same comment sent again within '.AddOneComment::REPEAT_MINUTES." minutes isn't added twice, even if something else changes."),
         ];
-    }
-
-    private function linksSchema(JsonSchema $schema, string $description): Type
-    {
-        $ids = fn (string $means) => $schema->array()->items($schema->string())->description($means);
-
-        return $schema->object([
-            'blocks' => $ids('This issue blocks these, so they wait for it.'),
-            'blocked_by' => $ids('This issue is blocked by these, so it waits for them.'),
-            'related' => $ids('This issue is related to these, with no order.'),
-        ])
-            ->withoutAdditionalProperties()
-            ->description("{$description} Each reads as a sentence from this issue: {\"blocked_by\": [\"HUB-3\"]} is \"this issue is blocked by HUB-3\".");
     }
 
     protected function answer(Request $request): ResponseFactory
@@ -95,8 +73,8 @@ class UpdateIssue extends HubTool
             'clearInitiative' => in_array('initiative', $clear, true),
             'parent' => $request->get('parent') === null ? null : $this->issue($request, 'parent'),
             'clearParent' => in_array('parent', $clear, true),
-            'addLabels' => $this->namedLabels($request, 'add_labels', self::MAX_LABELS),
-            'removeLabels' => $this->namedLabels($request, 'remove_labels', self::MAX_LABELS),
+            'addLabels' => $this->namedLabels($request, 'add_labels', self::MAX_LABELS_CHANGED),
+            'removeLabels' => $this->namedLabels($request, 'remove_labels', self::MAX_LABELS_CHANGED),
             'addLinks' => $this->links($request, 'add_links'),
             'removeLinks' => $this->links($request, 'remove_links'),
             'comment' => $this->givenText($request, 'comment'),
@@ -119,24 +97,6 @@ class UpdateIssue extends HubTool
             "{$updated->identifier()}: {$summary}",
             [...$this->shown($updated), 'changes' => $changed, 'comment_id' => $comment?->id],
         );
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function shown(Issue $issue): array
-    {
-        return [
-            'id' => $issue->identifier(),
-            'title' => $issue->title,
-            'url' => route('issues.show', $issue->identifier()),
-            'status' => $issue->status->label(),
-            'status_type' => $issue->status->type()->value,
-            'priority' => $issue->priority->label(),
-            'labels' => IssueResource::labelsOf($issue),
-            'initiative' => IssueResource::initiativeOf($issue),
-            'parent' => $issue->parent === null ? null : (new IssueSummaryResource($issue->parent))->resolve(),
-        ];
     }
 
     /**
