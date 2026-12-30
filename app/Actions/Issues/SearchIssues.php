@@ -77,6 +77,16 @@ class SearchIssues
     }
 
     /**
+     * Limit a query of issues to those whose title and description have a text's words, without ranking them.
+     *
+     * @param  Builder<Issue>  $query
+     */
+    public function whereIssueHasWords(Builder $query, string $text): void
+    {
+        $query->whereRaw("issues.search @@ websearch_to_tsquery('english', ?)", [$this->words($this->clean($text))]);
+    }
+
+    /**
      * A text as Postgres is asked for it. `/`, `.`, `<` and `>` become spaces, as they do in what's indexed. Outside
      * quotes, a `-` that isn't part of a word would exclude what follows, so it's dropped, except before a number:
      * `-9` is indexed with its sign, and quoting it keeps the sign.

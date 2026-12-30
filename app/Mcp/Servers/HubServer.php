@@ -7,6 +7,7 @@ use App\Mcp\Tools\GetInitiative;
 use App\Mcp\Tools\GetIssue;
 use App\Mcp\Tools\ListComments;
 use App\Mcp\Tools\ListInitiatives;
+use App\Mcp\Tools\ListIssues;
 use App\Mcp\Tools\ListLabels;
 use App\Mcp\Tools\ListProjects;
 use App\Mcp\Tools\SearchIssues;
@@ -34,7 +35,7 @@ class HubServer extends Server
 
         You act as whoever connected, and Hub records what you change under their name. `whoami` says who that is. A program working for someone is still the one that made the change: that person is the issue's reporter.
 
-        To find an issue by what it's about, use `search_issues`. With its id, use `get_issue`, then `list_comments` if it has any. `list_projects` gives the projects' keys and the statuses, `list_labels` what each label is for, and `list_initiatives` and `get_initiative` the initiatives. `get_file` shows an image and gives a link to download any file.
+        To find an issue by what it's about, use `search_issues`. With its id, use `get_issue`, then `list_comments` if it has any. To list issues by project, status, label, parent, initiative or date, use `list_issues`. `list_projects` gives the projects' keys and the statuses, `list_labels` what each label is for, and `list_initiatives` and `get_initiative` the initiatives. `get_file` shows an image and gives a link to download any file.
 
         When a reply has a `next_cursor`, there's more: call again with it as `cursor`. Times are in UTC.
 
@@ -53,6 +54,7 @@ class HubServer extends Server
         ListInitiatives::class,
         GetInitiative::class,
         SearchIssues::class,
+        ListIssues::class,
         GetFile::class,
     ];
 

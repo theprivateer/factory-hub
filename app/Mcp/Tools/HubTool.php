@@ -6,6 +6,7 @@ use App\Actions\Projects\ListProjectsWithTriageCounts;
 use App\Enums\InitiativeStatus;
 use App\Enums\IssueStatus;
 use App\Mcp\Cursor;
+use App\Models\Initiative;
 use App\Models\Issue;
 use App\Models\Project;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -99,14 +100,50 @@ abstract class HubTool extends Tool
             throw $this->refusal("Give {$argument}: an issue's id, such as HUB-12.");
         }
 
+        $id = $this->issueId($given);
+
+        return Issue::findByIdentifier($id)
+            ?? throw $this->refusal("There's no issue {$this->repeated(Str::upper($id))}. Use search_issues to find it by its words.");
+    }
+
+    /**
+     * A value that has an issue id's shape, trimmed.
+     *
+     * @throws ValidationException
+     */
+    protected function issueId(mixed $given): string
+    {
         $id = is_string($given) ? Str::trim($given) : $given;
 
         if (! is_string($id) || preg_match('/\A[a-z][a-z0-9]*-[0-9]+\z/i', $id) !== 1) {
             throw $this->refusal("\"{$this->repeated($id)}\" isn't an issue's id. An id is a project's key and a number, such as HUB-12.");
         }
 
-        return Issue::findByIdentifier($id)
-            ?? throw $this->refusal("There's no issue {$this->repeated(Str::upper($id))}. Use search_issues to find it by its words.");
+        return $id;
+    }
+
+    /**
+     * The initiative whose id is in an argument.
+     *
+     * @throws ValidationException
+     */
+    protected function initiative(Request $request, string $argument): Initiative
+    {
+        $given = $request->get($argument);
+
+        if ($given === null) {
+            throw $this->refusal("Give {$argument}: an initiative's id, such as 3. Use list_initiatives to find it.");
+        }
+
+        $id = is_string($given) ? Str::trim($given) : $given;
+
+        // No more digits than an id can have, since Postgres fails on a bigger number.
+        if ((! is_int($id) && ! is_string($id)) || preg_match('/\A[1-9][0-9]{0,17}\z/', (string) $id) !== 1) {
+            throw $this->refusal("\"{$this->repeated($id)}\" isn't an initiative's id. An id is a number, such as 3. Use list_initiatives to find it.");
+        }
+
+        return Initiative::query()->find((int) $id)
+            ?? throw $this->refusal("There's no initiative {$id}. Use list_initiatives to find it.");
     }
 
     /**

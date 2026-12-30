@@ -23,6 +23,13 @@ $issueId = fn (string $given): string => "\"{$given}\" isn't an issue's id. An i
 $initiativeId = fn (string $given): string => "\"{$given}\" isn't an initiative's id. An id is a number, such as 3. Use list_initiatives to find it.";
 $fileId = fn (string $given): string => "\"{$given}\" isn't a file's id. An id is the UUID at the end of a file's url.";
 $statuses = 'The statuses are Triage, Backlog, Todo, In Progress, In Review, Done, Canceled, Duplicate.';
+$label = fn (string $given): string => "There's no label \"{$given}\". Use list_labels to see them.";
+$types = 'The types are triage, backlog, unstarted, started, completed, canceled, duplicate.';
+$ids = 'ids is a list of 1 to 50 issue ids, such as HUB-12. Leave it out to list every issue.';
+$title = "title is an issue's exact title. Leave it out to list every issue.";
+$text = 'text is the words to look for in titles and descriptions. Leave it out to list every issue.';
+$since = 'created_since is a date, such as 2026-12-18, or a time with its zone, such as 2026-12-18T09:30:00Z.';
+$made = fn (string $inside): string => rtrim(base64_encode($inside), '=');
 
 test('every mistake is answered with what to do, and is not logged', function (string $tool, array $arguments, string $message) {
     expect(toolError($this->token, $tool, $arguments))->toBe($message)
@@ -73,6 +80,46 @@ test('every mistake is answered with what to do, and is not logged', function (s
     'an empty cursor' => ['list_initiatives', ['cursor' => ''], $cursor],
     "another tool's cursor" => ['list_initiatives', ['cursor' => rtrim(base64_encode('search_issues:2'), '=')], $cursor],
     'a page past any number' => ['list_initiatives', ['cursor' => rtrim(base64_encode('list_initiatives:99999999999999999999'), '=')], $cursor],
+    'unknown label' => ['list_issues', ['labels' => ['agent-redy']], $label('agent-redy')],
+    'unknown label to leave out' => ['list_issues', ['without_labels' => ['agent-redy']], $label('agent-redy')],
+    'a label with a null byte' => ['list_issues', ['labels' => ["a\0b"]], $label("a\0b")],
+    'a number as a label' => ['list_issues', ['labels' => [5]], $label('5')],
+    'a list as a label' => ['list_issues', ['without_labels' => [['a']]], $label('["a"]')],
+    'labels as text' => ['list_issues', ['labels' => 'Bug'], 'labels is a list of label names. Use list_labels to see them.'],
+    'labels to leave out as text' => ['list_issues', ['without_labels' => 'Bug'], 'without_labels is a list of label names. Use list_labels to see them.'],
+    'unknown status in a list' => ['list_issues', ['statuses' => ['todo']], "\"todo\" isn't a status. {$statuses}"],
+    'a number as a status of an issue' => ['list_issues', ['statuses' => [3]], "\"3\" isn't a status. {$statuses}"],
+    'statuses of issues as text' => ['list_issues', ['statuses' => 'Todo'], "statuses is a list of names. {$statuses}"],
+    'unknown status type' => ['list_issues', ['status_types' => ['todo']], "\"todo\" isn't a status type. {$types}"],
+    'a number as a status type' => ['list_issues', ['status_types' => [3]], "\"3\" isn't a status type. {$types}"],
+    'status types as text' => ['list_issues', ['status_types' => 'started'], "status_types is a list of types. {$types}"],
+    'unknown sort' => ['list_issues', ['sort' => 'updated'], "\"updated\" isn't a sort. Use oldest, newest or priority."],
+    'a list as sort' => ['list_issues', ['sort' => ['oldest']], '"["oldest"]" isn\'t a sort. Use oldest, newest or priority.'],
+    'unknown project to list' => ['list_issues', ['project' => 'abc'], "There's no project ABC. The keys are HUB, SHED."],
+    'ids as text' => ['list_issues', ['ids' => 'HUB-1'], $ids],
+    'no ids in the list' => ['list_issues', ['ids' => []], $ids],
+    '51 ids' => ['list_issues', ['ids' => array_map(fn (int $number): string => "HUB-{$number}", range(1, 51))], $ids],
+    'a number among ids' => ['list_issues', ['ids' => [5]], $issueId('5')],
+    'a null among ids' => ['list_issues', ['ids' => [null]], $issueId('null')],
+    'not an id among ids' => ['list_issues', ['ids' => ['HUB-1', 'HUB']], $issueId('HUB')],
+    'a blank title' => ['list_issues', ['title' => '  '], $title],
+    'a number as title' => ['list_issues', ['title' => 5], $title],
+    'a blank text' => ['list_issues', ['text' => '  '], $text],
+    'a list as text' => ['list_issues', ['text' => ['a']], $text],
+    'text too long' => ['list_issues', ['text' => str_repeat('a', 201)], 'text can be 200 characters at most. Use fewer words.'],
+    'a time with no zone' => ['list_issues', ['created_since' => '2026-12-18T09:30:00'], $since],
+    '30 February' => ['list_issues', ['created_since' => '2026-02-30'], $since],
+    'an hour that is not' => ['list_issues', ['created_since' => '2026-12-18T24:00:00Z'], $since],
+    'words as a date' => ['list_issues', ['created_since' => 'yesterday'], $since],
+    'a number as a date' => ['list_issues', ['created_since' => 2026], $since],
+    'unknown parent' => ['list_issues', ['parent' => 'hub-999'], "There's no issue HUB-999. Use search_issues to find it by its words."],
+    'a number as parent' => ['list_issues', ['parent' => 1], $issueId('1')],
+    'unknown initiative to list' => ['list_issues', ['initiative' => 999], "There's no initiative 999. Use list_initiatives to find it."],
+    'a name as initiative to list' => ['list_issues', ['initiative' => 'Tea'], $initiativeId('Tea')],
+    "another tool's cursor on issues" => ['list_issues', ['cursor' => $made('list_comments:10')], $cursor],
+    'a cursor with no priority' => ['list_issues', ['cursor' => $made('list_issues:19')], $cursor],
+    'a cursor for no issue' => ['list_issues', ['cursor' => $made('list_issues:9990')], $cursor],
+    'a cursor too short for an issue' => ['list_issues', ['cursor' => $made('list_issues:1')], $cursor],
 ]);
 
 test('an argument a tool does not take is refused by name, with what it takes', function (string $tool, string $takes) {
@@ -87,6 +134,7 @@ test('an argument a tool does not take is refused by name, with what it takes', 
     ['get_initiative', 'id, cursor'],
     ['search_issues', 'query, project, statuses, cursor'],
     ['get_file', 'id'],
+    ['list_issues', 'project, statuses, status_types, labels, without_labels, parent, initiative, text, ids, title, created_since, sort, cursor'],
 ]);
 
 test('a real fault is still logged, and says nothing of itself', function () {

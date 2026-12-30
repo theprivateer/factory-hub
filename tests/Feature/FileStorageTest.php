@@ -4,7 +4,9 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 
 /**
- * Storage::fake() makes up its own signed URLs, so these tests use the real local disk, with its folder moved.
+ * Storage::fake() makes up its own signed URLs, so these tests remake the real local disk, with its folder moved. A
+ * remade disk loses the app's serveUsing(), so it serves downloads as the framework does. FileLinkTest covers how Hub
+ * serves them.
  */
 beforeEach(function () {
     $this->root = storage_path('framework/testing/disks/files-served');
@@ -127,7 +129,7 @@ test('a signed URL works on another host and port', function () {
     expect($this->get($download)->assertOk()->streamedContent())->toBe('from elsewhere');
 });
 
-test('an uploaded HTML page is served where it cannot run script', function () {
+test("the framework's own serving sends an HTML page where it cannot run script", function () {
     $this->call('PUT', signedUploadUrl('page.html'), content: '<!DOCTYPE html><script>alert(1)</script>')->assertNoContent();
 
     $response = $this->get(signedDownloadUrl('page.html'))->assertOk();

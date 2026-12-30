@@ -8,8 +8,6 @@ use App\Http\Resources\InitiativeResource;
 use App\Http\Resources\IssueSummaryResource;
 use App\Models\Initiative;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
-use Illuminate\Support\Str;
-use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
@@ -43,7 +41,7 @@ class GetInitiative extends HubTool
 
     protected function answer(Request $request): ResponseFactory
     {
-        $initiative = $this->initiative($request);
+        $initiative = $this->initiative($request, 'id');
         $number = $this->cursor($request);
 
         $page = app(ListInitiativeIssues::class)->handle($initiative, self::ISSUES_PER_PAGE, $number ?? 1);
@@ -72,27 +70,5 @@ class GetInitiative extends HubTool
             "{$initiative->name} ({$initiative->project->key}), {$initiative->status->label()}{$done}. {$this->counted($page->total(), 'issue')}.{$more}",
             [...(new InitiativeResource($initiative, $uploads))->resolve(), ...$issues],
         );
-    }
-
-    /**
-     * @throws ValidationException
-     */
-    private function initiative(Request $request): Initiative
-    {
-        $given = $request->get('id');
-
-        if ($given === null) {
-            throw $this->refusal("Give id: an initiative's id, such as 3. Use list_initiatives to find it.");
-        }
-
-        $id = is_string($given) ? Str::trim($given) : $given;
-
-        // No more digits than an id can have, since Postgres fails on a bigger number.
-        if ((! is_int($id) && ! is_string($id)) || preg_match('/\A[1-9][0-9]{0,17}\z/', (string) $id) !== 1) {
-            throw $this->refusal("\"{$this->repeated($id)}\" isn't an initiative's id. An id is a number, such as 3. Use list_initiatives to find it.");
-        }
-
-        return Initiative::query()->find((int) $id)
-            ?? throw $this->refusal("There's no initiative {$id}. Use list_initiatives to find it.");
     }
 }

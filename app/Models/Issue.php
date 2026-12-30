@@ -13,6 +13,7 @@ use Carbon\CarbonImmutable;
 use Database\Factories\IssueFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -531,6 +532,39 @@ class Issue extends Model
             ->where('number', $number)
             ->whereRelation('project', 'key', Project::normaliseKey($matches[1]))
             ->first();
+    }
+
+    /**
+     * Find several issues by their identifiers at once, as findByIdentifier() finds one, each with its project. They're
+     * keyed by identifier as Hub writes it, and one with no issue isn't there.
+     *
+     * @param  list<string>  $identifiers
+     * @param  list<string>  $columns  with `project_id` and `number`, which the key is made from
+     * @return Collection<string, Issue>
+     */
+    public static function findManyByIdentifier(array $identifiers, array $columns = ['*']): Collection
+    {
+        $numbers = [];
+
+        foreach ($identifiers as $identifier) {
+            if (preg_match('/^([a-z][a-z0-9]*)-([0-9]+)\z/i', $identifier, $matches) === 1 && (int) $matches[2] <= self::NUMBER_MAX) {
+                $numbers[Project::normaliseKey($matches[1])][] = (int) $matches[2];
+            }
+        }
+
+        if ($numbers === []) {
+            return new Collection;
+        }
+
+        return self::query()
+            ->where(function (Builder $query) use ($numbers): void {
+                foreach ($numbers as $key => $wanted) {
+                    $query->orWhere(fn (Builder $issue) => $issue->whereIn('number', $wanted)->whereRelation('project', 'key', $key));
+                }
+            })
+            ->with('project')
+            ->get($columns)
+            ->keyBy(fn (self $issue): string => $issue->identifier());
     }
 
     /**

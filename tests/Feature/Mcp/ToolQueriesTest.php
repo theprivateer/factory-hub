@@ -78,6 +78,33 @@ test('get_issue makes no more queries for twenty of everything than for one, and
     expect($wholeIssues)->toHaveCount(1);
 });
 
+test('list_issues makes no more queries for twenty issues or ids than for one, and reads no description', function () {
+    $add = function (): Issue {
+        $issue = Issue::factory()->create();
+        $issue->labels()->attach(Label::factory()->inGroup(LabelGroup::factory()->create())->create());
+
+        return $issue;
+    };
+    $ids = [$add()->identifier()];
+    $one = queriesFor($this->token, 'list_issues');
+    $oneId = queriesFor($this->token, 'list_issues', ['ids' => $ids]);
+
+    foreach (range(2, 20) as $i) {
+        $ids[] = $add()->identifier();
+    }
+
+    $twenty = queriesFor($this->token, 'list_issues');
+    $twentyIds = queriesFor($this->token, 'list_issues', ['ids' => $ids]);
+
+    expect(toolData($this->token, 'list_issues', ['ids' => $ids])['total'])->toBe(20)
+        ->and($twenty)->toHaveCount(count($one))
+        ->and($twentyIds)->toHaveCount(count($oneId));
+
+    $reading = array_filter([...$twenty, ...$twentyIds], fn (string $query): bool => str_contains($query, 'description')
+        && str_contains($query, 'from "issues"') || preg_match('/^select (\*|"issues"\.\*) from "issues"/', $query) === 1);
+    expect($reading)->toBe([]);
+});
+
 test('initiative lists read no description', function (string $tool, array $arguments, string $table) {
     $initiative = Initiative::factory()->inProject($this->project)->create(['id' => 1]);
     Issue::factory()->inProject($this->project)->create(['initiative_id' => $initiative->id]);
