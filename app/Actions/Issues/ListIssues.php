@@ -59,8 +59,8 @@ class ListIssues
         ?Issue $after = null,
         int $perPage = self::PER_PAGE,
     ): array {
-        $labelIds = array_values(array_unique(array_map(fn (Label $label): int => $label->id, $labels)));
-        $withoutIds = array_map(fn (Label $label): int => $label->id, $withoutLabels);
+        $labelIds = array_values(array_unique(array_column($labels, 'id')));
+        $withoutIds = array_column($withoutLabels, 'id');
 
         $query = Issue::query()
             ->when($project !== null, fn (Builder $query) => $query->where('project_id', $project?->id))

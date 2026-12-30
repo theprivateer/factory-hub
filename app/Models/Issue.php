@@ -517,20 +517,17 @@ class Issue extends Model
      */
     public static function findByIdentifier(string $identifier): ?self
     {
-        if (preg_match('/^([a-z][a-z0-9]*)-([0-9]+)\z/i', $identifier, $matches) !== 1) {
+        $parts = self::identifierParts($identifier);
+
+        if ($parts === null) {
             return null;
         }
 
-        // A string of digits past PHP's own limit casts to PHP_INT_MAX, so it's caught here too.
-        $number = (int) $matches[2];
-
-        if ($number > self::NUMBER_MAX) {
-            return null;
-        }
+        [$key, $number] = $parts;
 
         return static::query()
             ->where('number', $number)
-            ->whereRelation('project', 'key', Project::normaliseKey($matches[1]))
+            ->whereRelation('project', 'key', $key)
             ->first();
     }
 
@@ -547,8 +544,10 @@ class Issue extends Model
         $numbers = [];
 
         foreach ($identifiers as $identifier) {
-            if (preg_match('/^([a-z][a-z0-9]*)-([0-9]+)\z/i', $identifier, $matches) === 1 && (int) $matches[2] <= self::NUMBER_MAX) {
-                $numbers[Project::normaliseKey($matches[1])][] = (int) $matches[2];
+            $parts = self::identifierParts($identifier);
+
+            if ($parts !== null) {
+                $numbers[$parts[0]][] = $parts[1];
             }
         }
 
@@ -565,6 +564,23 @@ class Issue extends Model
             ->with('project')
             ->get($columns)
             ->keyBy(fn (self $issue): string => $issue->identifier());
+    }
+
+    /**
+     * An identifier's project key and number. Null when it isn't `KEY-<number>`, or the number is too big for the column.
+     *
+     * @return array{string, int}|null
+     */
+    private static function identifierParts(string $identifier): ?array
+    {
+        if (preg_match('/^([a-z][a-z0-9]*)-([0-9]+)\z/i', $identifier, $matches) !== 1) {
+            return null;
+        }
+
+        // A string of digits past PHP's own limit casts to PHP_INT_MAX, so it's caught here too.
+        $number = (int) $matches[2];
+
+        return $number > self::NUMBER_MAX ? null : [Project::normaliseKey($matches[1]), $number];
     }
 
     /**
