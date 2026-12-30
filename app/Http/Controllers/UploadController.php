@@ -10,8 +10,7 @@ use Symfony\Component\HttpFoundation\Response;
  * narrower rule. The route does that check.
  *
  * On R2 it redirects to a short-lived signed URL, which is on R2's address, so the file can't act as one of Hub's
- * pages. A local disk's file is on Hub's address, so Hub sends it itself, with its recorded type, `nosniff`, and a
- * sandbox. PDFs have no sandbox, which would likely stop a browser opening them.
+ * pages. A local disk's file is on Hub's address, so Hub sends it itself, with the headers of Upload::localResponse().
  *
  * Neither answer is cached, so Hub's address refuses at once after signing out. A signed R2 URL already given out
  * still works until it expires, up to Upload::DOWNLOAD_MINUTES.
@@ -29,21 +28,6 @@ class UploadController extends Controller
             return redirect()->away($signedUrl, headers: ['Cache-Control' => 'private, no-store']);
         }
 
-        $disk = Upload::disk();
-
-        abort_unless($disk->fileExists($upload->path), 404);
-
-        $headers = [
-            'Content-Type' => $upload->mime_type,
-            'Content-Disposition' => $upload->contentDisposition(),
-            'Cache-Control' => 'private, no-store',
-            'X-Content-Type-Options' => 'nosniff',
-        ];
-
-        if ($upload->mime_type !== 'application/pdf') {
-            $headers['Content-Security-Policy'] = "default-src 'none'; sandbox";
-        }
-
-        return $disk->response($upload->path, headers: $headers);
+        return $upload->localResponse();
     }
 }

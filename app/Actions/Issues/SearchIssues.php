@@ -52,9 +52,10 @@ class SearchIssues
 
     /**
      * @param  list<IssueStatus>  $statuses
+     * @param  int|null  $page  null for the request's
      * @return LengthAwarePaginator<int, Issue>
      */
-    public function handle(string $text, ?Project $project = null, array $statuses = [], int $perPage = self::PER_PAGE): LengthAwarePaginator
+    public function handle(string $text, ?Project $project = null, array $statuses = [], int $perPage = self::PER_PAGE, ?int $page = null): LengthAwarePaginator
     {
         $words = $this->words($this->clean($text));
 
@@ -72,7 +73,7 @@ class SearchIssues
             ->orderByDesc('best.relevance')
             ->orderByDesc('issues.created_at')
             ->orderByDesc('issues.id')
-            ->paginate($perPage);
+            ->paginate($perPage, page: $page);
     }
 
     /**

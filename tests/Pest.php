@@ -1,5 +1,7 @@
 <?php
 
+use App\Actions\Programs\CreateProgramToken;
+use App\Models\Program;
 use App\Models\User;
 use Dom\Element;
 use Dom\HTMLDocument;
@@ -151,9 +153,59 @@ function askHub(?string $token, string $method, array $params = [], array $heade
     );
 }
 
+/**
+ * Call one of Hub's tools.
+ *
+ * @param  array<string, mixed>  $arguments
+ */
+function askHubTool(?string $token, string $tool, array $arguments = []): TestResponse
+{
+    return askHub($token, 'tools/call', ['name' => $tool, 'arguments' => (object) $arguments]);
+}
+
 function askHubWhoIAm(?string $token): TestResponse
 {
-    return askHub($token, 'tools/call', ['name' => 'whoami', 'arguments' => (object) []]);
+    return askHubTool($token, 'whoami');
+}
+
+/**
+ * A new program's token for /mcp.
+ */
+function mcpToken(?Program $program = null): string
+{
+    return app(CreateProgramToken::class)->handle($program ?? Program::factory()->create(['name' => 'Factory']), 'Runner');
+}
+
+/**
+ * A tool's reply that worked: its structured content, after checking that the JSON text beside it says the same.
+ *
+ * @param  array<string, mixed>  $arguments
+ * @return array<string, mixed>
+ */
+function toolData(string $token, string $tool, array $arguments = []): array
+{
+    $result = askHubTool($token, $tool, $arguments)->assertOk()->json('result');
+
+    expect($result['isError'])->toBeFalse($result['content'][0]['text'])
+        ->and(json_decode($result['content'][1]['text'], true))->toBe($result['structuredContent']);
+
+    return $result['structuredContent'];
+}
+
+/**
+ * What a tool says when it refuses.
+ *
+ * @param  array<string, mixed>  $arguments
+ */
+function toolError(string $token, string $tool, array $arguments = []): string
+{
+    $result = askHubTool($token, $tool, $arguments)->assertOk()->json('result');
+
+    expect($result['isError'])->toBeTrue()
+        ->and($result)->not->toHaveKey('structuredContent')
+        ->and($result['content'])->toHaveCount(1);
+
+    return $result['content'][0]['text'];
 }
 
 /**

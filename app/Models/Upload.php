@@ -14,6 +14,7 @@ use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\HeaderUtils;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * A file a person or a program has uploaded to the files disk, or has started to. Only one with `finished_at` counts:
@@ -44,7 +45,7 @@ class Upload extends Model
     /**
      * The extensions that can be uploaded, and the type each is recorded as. The type comes from here, never from the
      * client. Contents aren't checked, so anything serving a file has to send this type, and `nosniff` when it's served
-     * from Hub's own address (UploadController). Images and PDFs open in the browser; everything else downloads.
+     * from Hub's own address (localResponse()). Images and PDFs open in the browser; everything else downloads.
      *
      * @var array<string, string>
      */
@@ -145,6 +146,39 @@ class Upload extends Model
             'ResponseContentType' => $this->mime_type,
             'ResponseContentDisposition' => $this->contentDisposition(),
         ]);
+    }
+
+    /**
+     * The file sent from a local disk, on Hub's own address: with its recorded type and name, `nosniff` and a sandbox.
+     * PDFs have no sandbox, which would likely stop a browser opening them. A 404 when the file has gone.
+     */
+    public function localResponse(): StreamedResponse
+    {
+        $disk = self::disk();
+
+        abort_unless($disk->fileExists($this->path), 404);
+
+        $headers = [
+            'Content-Type' => $this->mime_type,
+            'Content-Disposition' => $this->contentDisposition(),
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+        ];
+
+        if ($this->mime_type !== 'application/pdf') {
+            $headers['Content-Security-Policy'] = "default-src 'none'; sandbox";
+        }
+
+        return $disk->response($this->path, headers: $headers);
+    }
+
+    /**
+     * A short-lived URL that fetches the file with no token, on either disk. On a local one it's the disk's own signed
+     * route, which sends localResponse() (AppServiceProvider).
+     */
+    public function downloadUrl(): string
+    {
+        return $this->signedUrl() ?? self::disk()->temporaryUrl($this->path, now()->addMinutes(self::DOWNLOAD_MINUTES));
     }
 
     /**

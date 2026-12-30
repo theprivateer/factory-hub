@@ -129,8 +129,12 @@ test("the instructions explain Hub's words, and name no tool that isn't listed",
     expect($instructions)->toContain('**Project:**', '**Issue:**', '**Initiative:**', '**Reporter:**', '**Program:**');
 
     preg_match_all('/`([a-z][a-z_-]*)`/', $instructions, $named);
-    expect($named[1])->toBe(['whoami'])
-        ->and(array_diff($named[1], toolsListed($token)))->toBe([]);
+    // A reply's field and an argument, not tools.
+    $tools = array_values(array_diff($named[1], ['next_cursor', 'cursor']));
+
+    expect($tools)->toEqualCanonicalizing(toolsListed($token))
+        // Claude Code cuts them there.
+        ->and(mb_strlen($instructions))->toBeLessThan(4096);
 });
 
 test('whoami is listed as changing nothing', function () {
@@ -139,4 +143,19 @@ test('whoami is listed as changing nothing', function () {
     askHub($token, 'tools/list')->assertOk()
         ->assertJsonPath('result.tools.0.name', 'whoami')
         ->assertJsonPath('result.tools.0.annotations.readOnlyHint', true);
+});
+
+test('every tool is listed as changing nothing, and three may give a long result', function () {
+    $token = app(CreateProgramToken::class)->handle(Program::factory()->create(), 'Runner');
+
+    $tools = collect(askHub($token, 'tools/list')->assertOk()->json('result.tools'))->keyBy('name');
+
+    expect($tools->keys()->all())->toBe([
+        'whoami', 'list_projects', 'list_labels', 'get_issue', 'list_comments', 'list_initiatives', 'get_initiative', 'search_issues', 'get_file',
+    ])
+        ->and($tools->every(fn (array $tool): bool => $tool['annotations']['readOnlyHint'] === true))->toBeTrue()
+        ->and($tools->map(fn (array $tool): ?int => $tool['_meta']['anthropic/maxResultSizeChars'] ?? null)->filter()->all())
+        ->toBe(['get_issue' => 200000, 'list_comments' => 200000, 'get_initiative' => 200000])
+        ->and($tools['search_issues']['inputSchema']['properties']['statuses']['items']['enum'])->toContain('In Progress')
+        ->and($tools['list_initiatives']['inputSchema']['properties']['statuses']['items']['enum'])->toContain('Planned');
 });

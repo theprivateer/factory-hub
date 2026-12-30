@@ -7,6 +7,7 @@ use App\Actions\SignIn\RecordSignIn;
 use App\Contracts\Actor;
 use App\Enums\Role;
 use App\Models\Program;
+use App\Models\Upload;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterval;
@@ -20,11 +21,13 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\ServiceProvider;
 use Laravel\Passport\Bridge\AuthCodeRepository;
 use Laravel\Passport\Bridge\RefreshTokenRepository;
 use Laravel\Passport\Passport;
 use League\OAuth2\Server\AuthorizationServer;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -63,6 +66,27 @@ class AppServiceProvider extends ServiceProvider
         $this->configurePassport();
         $this->configureGates();
         $this->recordSignIns();
+        $this->serveLocalDownloads();
+    }
+
+    /**
+     * The local disk's signed download links send a file as /uploads does. The framework's own answer takes the type
+     * from the contents, so HTML named .txt would go out as a page, and it would serve any file on the disk.
+     */
+    protected function serveLocalDownloads(): void
+    {
+        Storage::disk('files')->serveUsing(function (Request $request, string $path): StreamedResponse {
+            $upload = Upload::query()->where('path', $path)->whereNotNull('finished_at')->first() ?? abort(404);
+            $response = $upload->localResponse();
+
+            // The framework replaces all the headers of an answer with no policy, so a PDF gets one that doesn't stop
+            // it opening.
+            if (! $response->headers->has('Content-Security-Policy')) {
+                $response->headers->set('Content-Security-Policy', "frame-ancestors 'none'");
+            }
+
+            return $response;
+        });
     }
 
     /**

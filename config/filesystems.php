@@ -45,6 +45,8 @@ return [
             'root' => storage_path('app/private/files'),
             'serve' => true,
             'url' => rtrim((string) env('APP_URL', 'http://localhost'), '/').'/files',
+            // AppServiceProvider resolves this disk on every boot, which mustn't make its folder.
+            'lazy_root_creation' => true,
             'throw' => true,
             'report' => false,
         ],
