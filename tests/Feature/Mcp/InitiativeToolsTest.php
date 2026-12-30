@@ -1,5 +1,6 @@
 <?php
 
+use App\Actions\Initiatives\CreateInitiative;
 use App\Actions\Issues\ListInitiativeIssues;
 use App\Enums\InitiativeStatus;
 use App\Enums\IssuePriority;
@@ -8,6 +9,7 @@ use App\Models\Initiative;
 use App\Models\Issue;
 use App\Models\Project;
 use App\Models\Upload;
+use App\Models\User;
 
 beforeEach(function () {
     $this->travelTo('2026-12-30 09:00:00');
@@ -86,10 +88,23 @@ test('get_initiative gives one in full', function () {
             'description' => $description,
             'files' => [['id' => $upload->id, 'name' => 'plan.pdf', 'mime_type' => 'application/pdf', 'size' => 9, 'url' => url("/uploads/{$upload->id}")]],
             'created_at' => '2026-12-30T09:00:00Z',
+            // From before Hub kept versions or who made it.
+            'description_version' => 0,
+            'created_by' => null,
             'issue_total' => 1,
             'issues' => [['id' => 'HUB-1', 'title' => 'Boil', 'status' => 'Triage', 'status_type' => 'triage', 'url' => url("/issues/{$issue->load('project')->identifier()}")]],
             'next_cursor' => null,
         ]);
+});
+
+test('get_initiative says who made it, and the version of its description', function () {
+    $person = User::factory()->create(['name' => 'Ada Member']);
+    $initiative = app(CreateInitiative::class)->handle($person, $this->project, 'Tea round', description: 'Boil it.');
+
+    $data = toolData($this->token, 'get_initiative', ['id' => $initiative->id]);
+
+    expect($data['description_version'])->toBe(1)
+        ->and($data['created_by'])->toBe(['type' => 'person', 'name' => 'Ada Member']);
 });
 
 test("an initiative's issues come 100 at a time in the screen's order, without the description again", function () {

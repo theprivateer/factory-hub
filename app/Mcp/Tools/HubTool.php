@@ -284,6 +284,30 @@ abstract class HubTool extends Tool
     }
 
     /**
+     * The whole number, 0 or more, in an argument. Null when it wasn't given.
+     *
+     * @param  string  $mistake  what to say after repeating one that isn't
+     *
+     * @throws ValidationException
+     */
+    protected function wholeNumber(Request $request, string $argument, string $mistake): ?int
+    {
+        $given = $request->get($argument);
+
+        if ($given === null) {
+            return null;
+        }
+
+        $number = is_string($given) ? Str::trim($given) : $given;
+
+        if ((! is_int($number) && ! is_string($number)) || preg_match('/\A[0-9]{1,9}\z/', (string) $number) !== 1) {
+            throw $this->refusal("\"{$this->repeated($given)}\" {$mistake}");
+        }
+
+        return (int) $number;
+    }
+
+    /**
      * The labels named in an argument, retired ones too. One that doesn't exist is refused, so that a mistake in
      * list_issues' `without_labels` never gives issues that should be left out.
      *
