@@ -24,7 +24,7 @@ class StartUpload
     {
         $name = $this->tidyName($name);
         $sha256 = strtolower(trim($sha256));
-        $extension = $name === null ? '' : $this->extension($name);
+        $extension = $name === null ? '' : Upload::extensionOf($name);
 
         $errors = array_filter([
             'name' => $this->nameRefusal($name),
@@ -131,18 +131,8 @@ class StartUpload
             preg_match('#[/\\\\]#', $name) === 1 => "A file's name can't contain a slash or a backslash.",
             preg_match('/\p{Cc}/u', $name) === 1 => "A file's name can't contain control characters.",
             preg_match('/[\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', $name) === 1 => "A file's name can't contain characters that reverse the direction of text.",
-            (int) strrpos($name, '.') === 0 || ! isset(Upload::TYPES[$this->extension($name)]) => 'A file needs a name ending in one of '.implode(', ', array_map(fn (string $extension): string => ".{$extension}", array_keys(Upload::TYPES))).'.',
+            (int) strrpos($name, '.') === 0 || ! isset(Upload::TYPES[Upload::extensionOf($name)]) => 'A file needs a name ending in one of '.implode(', ', array_map(fn (string $extension): string => ".{$extension}", array_keys(Upload::TYPES))).'.',
             default => null,
         };
-    }
-
-    /**
-     * What follows the last dot, in lower case. Not pathinfo(), which depends on the locale.
-     */
-    private function extension(string $name): string
-    {
-        $dot = strrpos($name, '.');
-
-        return $dot === false ? '' : strtolower(substr($name, $dot + 1));
     }
 }

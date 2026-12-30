@@ -78,10 +78,7 @@ class StoreBase64File
      */
     private function namesAnImage(string $name): bool
     {
-        $dot = strrpos(trim($name), '.');
-        $type = $dot === false ? '' : (Upload::TYPES[strtolower(substr(trim($name), $dot + 1))] ?? '');
-
-        return str_starts_with($type, 'image/');
+        return str_starts_with(Upload::TYPES[Upload::extensionOf(trim($name))] ?? '', 'image/');
     }
 
     private function isAWholeImage(#[\SensitiveParameter] string $bytes): bool
