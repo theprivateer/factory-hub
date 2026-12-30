@@ -3,6 +3,7 @@
 use App\Actions\Initiatives\ChangeInitiativeStatus;
 use App\Actions\Initiatives\CreateInitiative;
 use App\Actions\Initiatives\UpdateInitiative;
+use App\Contracts\Actor;
 use App\Enums\InitiativeStatus;
 use App\Enums\IssuePriority;
 use App\Enums\IssueStatus;
@@ -12,6 +13,7 @@ use App\Models\Issue;
 use App\Models\Program;
 use App\Models\Project;
 use App\Models\User;
+use Database\Factories\InitiativeFactory;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
@@ -122,11 +124,9 @@ describe('who made it and what has changed', function () {
     });
 
     test('it says who made it and when, under the status', function (Closure $actor, string $shown) {
-        $initiative = Initiative::factory()->inProject($this->hub)->create(['name' => 'Shed', 'created_at' => now()->subDays(12)]);
-        $actor = $actor->call($this);
-        if ($actor !== null) {
-            $initiative->setActor($actor)->save();
-        }
+        $initiative = Initiative::factory()->inProject($this->hub)
+            ->when($actor->call($this), fn (InitiativeFactory $factory, Actor $actor) => $factory->by($actor))
+            ->create(['name' => 'Shed', 'created_at' => now()->subDays(12)]);
 
         $html = $this->get("/initiatives/{$initiative->id}")->assertOk()->getContent();
 
