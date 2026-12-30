@@ -33,9 +33,10 @@ class ListInitiatives
 
     /**
      * @param  list<InitiativeStatus>  $statuses
+     * @param  int|null  $page  null for the request's
      * @return LengthAwarePaginator<int, Initiative>
      */
-    public function handle(array $statuses = [], ?Project $project = null, int $perPage = self::PER_PAGE): LengthAwarePaginator
+    public function handle(array $statuses = [], ?Project $project = null, int $perPage = self::PER_PAGE, ?int $page = null): LengthAwarePaginator
     {
         if ($statuses === []) {
             $statuses = array_values(array_filter(InitiativeStatus::cases(), fn (InitiativeStatus $status): bool => ! $status->isClosed()));
@@ -55,6 +56,6 @@ class ListInitiatives
             $query->orderByRaw('case when initiatives.status = ? then 0 else 1 end', [$status->value]);
         }
 
-        return $query->orderBy('initiatives.name')->orderBy('initiatives.id')->paginate($perPage);
+        return $query->orderBy('initiatives.name')->orderBy('initiatives.id')->paginate($perPage, page: $page);
     }
 }

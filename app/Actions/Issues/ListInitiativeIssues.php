@@ -20,9 +20,10 @@ class ListInitiativeIssues
     public const int PER_PAGE = 50;
 
     /**
+     * @param  int|null  $page  null for the request's
      * @return LengthAwarePaginator<int, Issue>
      */
-    public function handle(Initiative $initiative, int $perPage = self::PER_PAGE): LengthAwarePaginator
+    public function handle(Initiative $initiative, int $perPage = self::PER_PAGE, ?int $page = null): LengthAwarePaginator
     {
         return Issue::query()
             ->where('initiative_id', $initiative->id)
@@ -37,6 +38,6 @@ class ListInitiativeIssues
             ->orderBy('priority')
             ->orderBy('created_at')
             ->orderBy('id')
-            ->paginate($perPage);
+            ->paginate($perPage, page: $page);
     }
 }

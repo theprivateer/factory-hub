@@ -1,0 +1,117 @@
+<?php
+
+use App\Enums\IssueLinkType;
+use App\Models\Comment;
+use App\Models\Initiative;
+use App\Models\Issue;
+use App\Models\IssueLink;
+use App\Models\Label;
+use App\Models\LabelGroup;
+use App\Models\Program;
+use App\Models\Project;
+use App\Models\Upload;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * The queries a call makes.
+ *
+ * @param  array<string, mixed>  $arguments
+ * @return list<string>
+ */
+function queriesFor(string $token, string $tool, array $arguments = []): array
+{
+    // The first call of a test can do more, such as recording the token's use.
+    toolData($token, $tool, $arguments);
+
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    toolData($token, $tool, $arguments);
+    DB::disableQueryLog();
+
+    return array_column(DB::getQueryLog(), 'query');
+}
+
+beforeEach(function () {
+    $this->freezeTime();
+    $this->project = Project::factory()->create(['key' => 'HUB']);
+    $this->token = mcpToken();
+});
+
+function linkTo(Issue $issue, IssueLinkType $type, Issue $other): void
+{
+    [$from, $to, $stored] = $type->asStored($issue->id, $other->id);
+    $link = new IssueLink(['issue_id' => $from, 'related_issue_id' => $to, 'type' => $stored]);
+    $link->setActor(Program::query()->sole())->save();
+}
+
+test('get_issue makes no more queries for twenty of everything than for one, and reads no other description', function () {
+    $initiative = Initiative::factory()->inProject($this->project)->create();
+    $parent = Issue::factory()->inProject($this->project)->create();
+    $issue = Issue::factory()->inProject($this->project)->create(['parent_id' => $parent->id, 'initiative_id' => $initiative->id, 'description' => '']);
+    $original = Issue::factory()->inProject($this->project)->create();
+    linkTo($issue, IssueLinkType::DuplicateOf, $original);
+
+    $add = function () use ($issue): void {
+        foreach ([IssueLinkType::Related, IssueLinkType::Blocks, IssueLinkType::BlockedBy, IssueLinkType::DuplicatedBy] as $type) {
+            linkTo($issue, $type, Issue::factory()->create());
+        }
+
+        Issue::factory()->create(['parent_id' => $issue->id]);
+        $issue->labels()->attach(Label::factory()->inGroup(LabelGroup::factory()->create())->create());
+        Comment::factory()->for($issue)->by(Program::query()->sole())->create();
+        $issue->forceFill(['description' => $issue->description.' /uploads/'.Upload::factory()->create()->id])->save();
+    };
+
+    $add();
+    $one = queriesFor($this->token, 'get_issue', ['id' => 'HUB-2']);
+
+    foreach (range(2, 20) as $i) {
+        $add();
+    }
+
+    $twenty = queriesFor($this->token, 'get_issue', ['id' => 'HUB-2']);
+
+    expect($twenty)->toHaveCount(count($one));
+
+    // Only the issue asked for is read whole.
+    $wholeIssues = array_filter($twenty, fn (string $query): bool => preg_match('/^select (\*|"issues"\.\*) from "issues"/', $query) === 1);
+    expect($wholeIssues)->toHaveCount(1);
+});
+
+test('lists make no more queries for twenty than for one', function (string $tool, array $arguments, string $listed, Closure $add) {
+    // For the tools that read one thing's list.
+    Issue::factory()->inProject($this->project)->create(['title' => 'Plain']);
+    Initiative::factory()->inProject($this->project)->create(['id' => 1, 'description' => '']);
+
+    // How many the reply has, so that both counts are known to be of something.
+    $given = fn (): int => count(data_get(toolData($this->token, $tool, $arguments), $listed));
+    $before = $given();
+
+    $add($this->project);
+    $one = queriesFor($this->token, $tool, $arguments);
+    expect($given())->toBe($before + 1);
+
+    foreach (range(2, 20) as $i) {
+        $add($this->project);
+    }
+
+    expect(queriesFor($this->token, $tool, $arguments))->toHaveCount(count($one))
+        ->and($given())->toBe($before + 20);
+})->with([
+    'comments, each with its own author and file' => ['list_comments', ['issue' => 'HUB-1'], 'comments', function (Project $project): void {
+        $issue = Issue::query()->firstOrFail();
+        Comment::factory()->for($issue)->by(Program::factory()->create())->create(['body' => '/uploads/'.Upload::factory()->create()->id]);
+    }],
+    'search results, each in its own project' => ['search_issues', ['query' => 'kettle'], 'results', fn (Project $project) => Issue::factory()->create(['title' => 'Kettle'])],
+    'projects' => ['list_projects', [], 'projects', fn (Project $project) => Project::factory()->create()],
+    'labels, each in its own group' => ['list_labels', [], 'groups', fn (Project $project) => Label::factory()->inGroup(LabelGroup::factory()->create())->create()],
+    'initiatives, each in its own project' => ['list_initiatives', [], 'initiatives', function (Project $project): void {
+        $initiative = Initiative::factory()->create();
+        Issue::factory()->create(['project_id' => $initiative->project_id, 'initiative_id' => $initiative->id]);
+    }],
+    "an initiative's issues and files" => ['get_initiative', ['id' => 1], 'issues', function (Project $project): void {
+        $initiative = Initiative::query()->findOrFail(1);
+        Issue::factory()->inProject($project)->create(['initiative_id' => $initiative->id]);
+        $initiative->forceFill(['description' => $initiative->description.' /uploads/'.Upload::factory()->create()->id])->save();
+    }],
+]);

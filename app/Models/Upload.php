@@ -148,6 +148,15 @@ class Upload extends Model
     }
 
     /**
+     * A short-lived URL that fetches the file with no token, on either disk. On a local one it's the disk's own signed
+     * route.
+     */
+    public function downloadUrl(): string
+    {
+        return $this->signedUrl() ?? self::disk()->temporaryUrl($this->path, now()->addMinutes(self::DOWNLOAD_MINUTES));
+    }
+
+    /**
      * How the file goes into Markdown: an image is shown, anything else is linked. The address has no host, so stored
      * text works on whatever host Hub is at.
      */
