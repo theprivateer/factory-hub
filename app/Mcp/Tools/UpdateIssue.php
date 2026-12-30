@@ -5,10 +5,10 @@ namespace App\Mcp\Tools;
 use App\Actions\Issues\UpdateIssue as UpdateOneIssue;
 use App\Enums\IssuePriority;
 use App\Enums\IssueStatus;
+use App\Http\Resources\IssueResource;
 use App\Http\Resources\IssueSummaryResource;
 use App\Mcp\Concerns\ActsAsCaller;
 use App\Models\Issue;
-use App\Models\Label;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Validation\ValidationException;
@@ -119,8 +119,6 @@ class UpdateIssue extends HubTool
      */
     private function shown(Issue $issue): array
     {
-        $initiative = $issue->initiative;
-
         return [
             'id' => $issue->identifier(),
             'title' => $issue->title,
@@ -128,13 +126,8 @@ class UpdateIssue extends HubTool
             'status' => $issue->status->label(),
             'status_type' => $issue->status->type()->value,
             'priority' => $issue->priority->label(),
-            'labels' => $issue->labels->map(fn (Label $label): array => ['name' => $label->name, 'group' => $label->group?->name])->values()->all(),
-            'initiative' => $initiative === null ? null : [
-                'id' => $initiative->id,
-                'name' => $initiative->name,
-                'status' => $initiative->status->label(),
-                'url' => route('initiatives.show', $initiative->id),
-            ],
+            'labels' => IssueResource::labelsOf($issue),
+            'initiative' => IssueResource::initiativeOf($issue),
             'parent' => $issue->parent === null ? null : (new IssueSummaryResource($issue->parent))->resolve(),
         ];
     }
