@@ -31,8 +31,9 @@ use Illuminate\Validation\ValidationException;
  * `project_id` and `number` are set only by CreateIssue, from Project::allocateIssueNumber(). Status changes go
  * through recordStatus(), which keeps each one with its actor and sets `started_at` and `completed_at`.
  *
- * The description is changed only by ChangeIssueDescription (PatchIssueDescription uses it), which keeps every version
- * through recordDescription(). It isn't fillable, and setting it and saving would skip the history, so don't.
+ * The description is changed only by ChangeIssueDescription (PatchIssueDescription and EditIssueDescription use it), which
+ * keeps every version through recordDescription(). It isn't fillable, and setting it and saving would skip the history,
+ * so don't.
  *
  * The title, priority, reporter, initiative, labels, links and parent are changed by actions, which keep each change with
  * its actor through recordChange(). One that needs several issues locks them together first, with lockTogether().
@@ -431,6 +432,15 @@ class Issue extends Model
     public function latestDescriptionVersion(): HasOne
     {
         return $this->hasOne(DescriptionVersion::class)->latestOfMany('version');
+    }
+
+    /**
+     * The description to show beside `latestDescriptionVersion`'s number: that same row's text, so neither can be newer
+     * than the other, or the issue's own when it has no versions.
+     */
+    public function latestDescription(): ?string
+    {
+        return $this->latestDescriptionVersion === null ? $this->description : $this->latestDescriptionVersion->body;
     }
 
     /**

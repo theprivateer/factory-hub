@@ -11,7 +11,6 @@ use App\Enums\StatusType;
 use App\Http\Resources\IssueListResource;
 use App\Mcp\Cursor;
 use App\Models\Issue;
-use App\Models\Label;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Str;
@@ -74,8 +73,8 @@ class ListIssues extends HubTool
             order: $order,
             project: $this->project($request),
             statuses: [...$this->statuses($request, IssueStatus::cases()), ...$this->statusesOfTypes($request)],
-            labels: $this->labels($request, 'labels'),
-            withoutLabels: $this->labels($request, 'without_labels'),
+            labels: $this->namedLabels($request, 'labels', self::MAX_LABELS),
+            withoutLabels: $this->namedLabels($request, 'without_labels', self::MAX_LABELS),
             parent: $given === null ? null : $this->issue($request, 'parent'),
             initiative: $initiative === null ? null : $this->initiative($request, 'initiative'),
             text: $this->text($request),
@@ -161,34 +160,6 @@ class ListIssues extends HubTool
     }
 
     /**
-     * The labels named in an argument, retired ones too. One that doesn't exist is refused, so that a mistake in
-     * `without_labels` never gives issues that should be left out.
-     *
-     * @return list<Label>
-     *
-     * @throws ValidationException
-     */
-    private function labels(Request $request, string $argument): array
-    {
-        $given = $request->get($argument) ?? [];
-
-        if (! is_array($given) || ! array_is_list($given)) {
-            throw $this->refusal("{$argument} is a list of label names. Use list_labels to see them.");
-        }
-
-        if (count($given) > self::MAX_LABELS) {
-            throw $this->refusal("{$argument} takes ".self::MAX_LABELS.' label names at most. Give each label once, and fewer of them.');
-        }
-
-        return array_map(function (mixed $name): Label {
-            // Postgres refuses a null byte.
-            $label = is_string($name) && ! str_contains($name, "\0") ? Label::findByName($name) : null;
-
-            return $label ?? throw $this->refusal("There's no label \"{$this->repeated($name)}\". Use list_labels to see them.");
-        }, $given);
-    }
-
-    /**
      * The ids in `ids`, each once, as Hub writes them. Null when it wasn't given.
      *
      * @return list<string>|null
@@ -209,11 +180,7 @@ class ListIssues extends HubTool
             throw $this->refusal($wrongSize);
         }
 
-        $identifiers = array_values(array_unique(array_map(
-            // Without leading zeros, so hub-012 is found as HUB-12 and not also reported missing.
-            fn (mixed $id): string => (string) preg_replace('/-0+(?=[0-9])/', '-', Str::upper($this->issueId($id))),
-            $given,
-        )));
+        $identifiers = array_values(array_unique(array_map($this->identifier(...), $given)));
 
         if (count($identifiers) > self::MAX_IDS) {
             throw $this->refusal($wrongSize);

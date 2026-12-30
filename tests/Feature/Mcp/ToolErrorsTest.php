@@ -1,6 +1,7 @@
 <?php
 
 use App\Actions\Issues\SearchIssues;
+use App\Models\Comment;
 use App\Models\Issue;
 use App\Models\Project;
 use Illuminate\Log\Events\MessageLogged;
@@ -122,6 +123,68 @@ test('every mistake is answered with what to do, and is not logged', function (s
     'a cursor with no priority' => ['list_issues', ['cursor' => $made('list_issues:19')], $cursor],
     'a cursor for no issue' => ['list_issues', ['cursor' => $made('list_issues:9990')], $cursor],
     'a cursor too short for an issue' => ['list_issues', ['cursor' => $made('list_issues:1')], $cursor],
+]);
+
+$links = 'It takes blocks, blocked_by and related.';
+$editing = fn (array $arguments): array => ['edit_description', ['issue' => 'HUB-1', 'action' => 'append', 'text' => 'x', ...$arguments]];
+
+test('a tool that changes things also says that nothing was changed', function (string $tool, array $arguments, string $message) {
+    $before = Issue::query()->sole()->getAttributes();
+
+    expect(toolError($this->token, $tool, $arguments))->toBe("{$message} Nothing was changed.")
+        ->and($this->logged)->toBe([])
+        ->and(Issue::query()->sole()->getAttributes())->toBe($before)
+        ->and(Comment::query()->count())->toBe(0);
+})->with([
+    'no id' => ['update_issue', ['status' => 'Done'], "Give id: an issue's id, such as HUB-12."],
+    'unknown issue' => ['update_issue', ['id' => 'HUB-999', 'status' => 'Done'], "There's no issue HUB-999. Use search_issues to find it by its words."],
+    'only an id' => ['update_issue', ['id' => 'HUB-1'], 'Give something to change as well as the id, such as status, add_labels or comment.'],
+    'an id and nothing else filled in' => ['update_issue', ['id' => 'HUB-1', 'status' => null, 'clear' => [], 'add_labels' => [], 'add_links' => (object) [], 'remove_links' => ['blocks' => []]], 'Give something to change as well as the id, such as status, add_labels or comment.'],
+    'unknown status' => ['update_issue', ['id' => 'HUB-1', 'status' => 'in_progress'], "\"in_progress\" isn't a status. {$statuses}"],
+    'a list as status' => ['update_issue', ['id' => 'HUB-1', 'status' => ['Done']], "\"[\"Done\"]\" isn't a status. {$statuses}"],
+    'unknown priority' => ['update_issue', ['id' => 'HUB-1', 'priority' => 'urgent'], "\"urgent\" isn't a priority. The priorities are None, Urgent, High, Medium, Low."],
+    'a number as priority' => ['update_issue', ['id' => 'HUB-1', 'priority' => 1], "\"1\" isn't a priority. The priorities are None, Urgent, High, Medium, Low."],
+    'unknown original' => ['update_issue', ['id' => 'HUB-1', 'duplicate_of' => 'HUB-999'], "There's no issue HUB-999. Use search_issues to find it by its words."],
+    'a number as parent of an issue' => ['update_issue', ['id' => 'HUB-1', 'parent' => 1], $issueId('1')],
+    'unknown initiative to set' => ['update_issue', ['id' => 'HUB-1', 'initiative' => 999], "There's no initiative 999. Use list_initiatives to find it."],
+    'a list as title' => ['update_issue', ['id' => 'HUB-1', 'title' => ['a']], 'title has to be text.'],
+    'clear as text' => ['update_issue', ['id' => 'HUB-1', 'clear' => 'parent'], 'clear is a list of what to empty: initiative, parent or both.'],
+    'something else to clear' => ['update_issue', ['id' => 'HUB-1', 'clear' => ['priority']], "\"priority\" can't be cleared. clear takes initiative and parent."],
+    'unknown label to add' => ['update_issue', ['id' => 'HUB-1', 'add_labels' => ['agent-redy']], $label('agent-redy')],
+    'a label to remove with a null byte' => ['update_issue', ['id' => 'HUB-1', 'remove_labels' => ["a\0b"]], $label("a\0b")],
+    'labels to add as text' => ['update_issue', ['id' => 'HUB-1', 'add_labels' => 'Bug'], 'add_labels is a list of label names. Use list_labels to see them.'],
+    '21 labels' => ['update_issue', ['id' => 'HUB-1', 'remove_labels' => array_fill(0, 21, 'a')], 'remove_labels takes 20 label names at most. Give each label once, and fewer of them.'],
+    'links as a list' => ['update_issue', ['id' => 'HUB-1', 'add_links' => ['HUB-2']], "add_links is an object, such as {\"blocked_by\": [\"HUB-12\"]}. {$links}"],
+    'links as text' => ['update_issue', ['id' => 'HUB-1', 'remove_links' => 'HUB-2'], "remove_links is an object, such as {\"blocked_by\": [\"HUB-12\"]}. {$links}"],
+    'an unknown kind of link' => ['update_issue', ['id' => 'HUB-1', 'add_links' => ['blockedBy' => ['HUB-2']]], "There's no \"blockedBy\" in add_links. {$links}"],
+    'one id as links' => ['update_issue', ['id' => 'HUB-1', 'add_links' => ['blocks' => 'HUB-2']], 'blocks in add_links is a list of issue ids, such as ["HUB-12"].'],
+    'a number among links' => ['update_issue', ['id' => 'HUB-1', 'add_links' => ['blocks' => [2]]], $issueId('2')],
+    'an unknown issue to link' => ['update_issue', ['id' => 'HUB-1', 'add_links' => ['related' => ['hub-0999']]], "There's no issue HUB-999. Use search_issues to find it by its words."],
+    '21 links of two kinds' => ['update_issue', ['id' => 'HUB-1', 'add_links' => ['blocks' => array_fill(0, 11, 'HUB-2'), 'related' => array_fill(0, 10, 'HUB-3')]], 'add_links takes 20 issues at most. Give the rest in another call.'],
+    'a comment too long' => ['update_issue', ['id' => 'HUB-1', 'comment' => str_repeat('é', 100_001)], 'comment can be 100,000 characters at most. Shorten it.'],
+    'no issue to edit' => [...$editing(['issue' => null]), "Give issue: an issue's id, such as HUB-12."],
+    'no action' => [...$editing(['action' => null]), 'Give action: one of append, insert_before, insert_after, replace_text, replace_all.'],
+    'unknown action' => [...$editing(['action' => 'prepend']), "\"prepend\" isn't an action. The actions are append, insert_before, insert_after, replace_text, replace_all."],
+    'a list as action' => [...$editing(['action' => ['append']]), "\"[\"append\"]\" isn't an action. The actions are append, insert_before, insert_after, replace_text, replace_all."],
+    'no text' => [...$editing(['text' => null]), 'Give text: the new text, in Markdown. With replace_text and replace_all, an empty text deletes.'],
+    'a number as text' => [...$editing(['text' => 5]), 'text has to be text.'],
+    'text too long to add' => [...$editing(['text' => str_repeat('a', 100_001)]), 'text can be 100,000 characters at most. Shorten it.'],
+    'a blank text to append' => [...$editing(['text' => " \n "]), "text can't be blank for append. Give the text to add."],
+    'a blank text to insert' => [...$editing(['action' => 'insert_after', 'text' => '', 'anchor' => 'a']), "text can't be blank for insert_after. Give the text to add."],
+    'an anchor for append' => [...$editing(['anchor' => 'a']), 'append takes no anchor. Leave it out, or use insert_before, insert_after or replace_text.'],
+    'an anchor for replace_all' => [...$editing(['action' => 'replace_all', 'anchor' => 'a', 'version' => 0]), 'replace_all takes no anchor. Leave it out, or use insert_before, insert_after or replace_text.'],
+    'no anchor' => [...$editing(['action' => 'insert_before']), 'Give anchor for insert_before: exact text that appears once in the description.'],
+    'an empty anchor' => [...$editing(['action' => 'replace_text', 'anchor' => '']), 'Give anchor for replace_text: exact text that appears once in the description.'],
+    'a word as version' => [...$editing(['version' => 'latest']), "\"latest\" isn't a version. Use description_version from get_issue, a number such as 4."],
+    'a version below 0' => [...$editing(['version' => -1]), "\"-1\" isn't a version. Use description_version from get_issue, a number such as 4."],
+    'yes as version' => [...$editing(['version' => true]), "\"true\" isn't a version. Use description_version from get_issue, a number such as 4."],
+    'no issue to comment on' => ['add_comment', ['body' => 'x'], "Give issue: an issue's id, such as HUB-12."],
+    'no comment' => ['add_comment', ['issue' => 'HUB-1'], 'Give body: the comment, in Markdown.'],
+    'a list as comment' => ['add_comment', ['issue' => 'HUB-1', 'body' => ['x']], 'body has to be text.'],
+    'too long a comment' => ['add_comment', ['issue' => 'HUB-1', 'body' => str_repeat('a', 100_001)], 'body can be 100,000 characters at most. Shorten it.'],
+    'an argument update_issue does not take' => ['update_issue', ['id' => 'HUB-1', 'labels' => ['Bug']], "There's no \"labels\" here. update_issue takes id, status, duplicate_of, title, priority, initiative, parent, clear, add_labels, remove_labels, add_links, remove_links, comment."],
+    'an argument edit_description does not take' => [...$editing(['id' => 'HUB-1']), "There's no \"id\" here. edit_description takes issue, action, text, anchor, version."],
+    'an argument add_comment does not take' => ['add_comment', ['issue' => 'HUB-1', 'comment' => 'x'], "There's no \"comment\" here. add_comment takes issue, body."],
 ]);
 
 test('an argument a tool does not take is refused by name, with what it takes', function (string $tool, string $takes) {
