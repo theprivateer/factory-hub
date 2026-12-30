@@ -111,6 +111,20 @@ test('the factory claims, blocks and hands back an issue in one call each, as it
     ],
 ]);
 
+test('a repeated comment beside a real change is not added, and the reply says so', function () {
+    $claim = ['status' => 'In Progress', 'comment' => 'Picked up.'];
+    $first = ($this->update)($claim);
+    ($this->update)(['status' => 'Todo', 'comment' => 'It needs an answer.']);
+    $this->travel(5)->minutes();
+
+    $result = askHubTool($this->token, 'update_issue', ['id' => 'HUB-1', ...$claim])->assertOk()->json('result');
+
+    expect($result['content'][0]['text'])->toBe("HUB-1: Status: Todo to In Progress. The same comment was already there, so it wasn't added again.")
+        ->and($result['structuredContent']['changes'])->toBe(['Status: Todo to In Progress'])
+        ->and($result['structuredContent']['comment_id'])->toBe($first['comment_id'])
+        ->and(Comment::query()->count())->toBe(2);
+});
+
 test('a person connected makes the changes as themselves', function () {
     app(ClientRepository::class)->createPersonalAccessGrantClient('Hub people', 'users');
     $token = $this->person->createToken('Laptop', ['mcp:use'])->accessToken;
@@ -152,7 +166,7 @@ test('when one part is refused, nothing at all is changed', function (array $ref
     'a blank comment, the last thing done' => [['comment' => "  \n "], "A comment can't be blank."],
     'a blank title' => [['title' => '  '], 'The title field is required.'],
     'a title too long' => [['title' => str_repeat('a', 256)], 'The title field must not be greater than 255 characters.'],
-    'Duplicate with no original' => [['status' => 'Duplicate'], "Say which issue it's a duplicate of."],
+    'Duplicate with no original' => [['status' => 'Duplicate'], "Give duplicate_of: the original's id."],
 ]);
 
 test('a fault half way changes nothing, is logged, and says nothing of itself', function () {
@@ -322,6 +336,28 @@ test('an initiative and a parent are set, kept when null, and cleared', function
 
     expect(($this->update)(['clear' => ['initiative', 'parent']])['changes'])->toBe(['Initiative: Tea round to none', 'Parent: HUB-2 to none'])
         ->and(($this->update)(['clear' => ['parent']])['changes'])->toBe([]);
+});
+
+test('an initiative called none is still a change, set and cleared', function () {
+    $initiative = Initiative::factory()->inProject($this->project)->create(['name' => 'none']);
+
+    expect(($this->update)(['initiative' => $initiative->id])['changes'])->toBe(['Initiative: none to none'])
+        ->and($this->issue->refresh()->initiative_id)->toBe($initiative->id)
+        ->and(($this->update)(['initiative' => $initiative->id])['changes'])->toBe([])
+        ->and(($this->update)(['clear' => ['initiative']])['changes'])->toBe(['Initiative: none to none'])
+        ->and($this->issue->refresh()->initiative_id)->toBeNull();
+});
+
+test('an initiative renamed during the call is not reported as a move', function () {
+    $initiative = Initiative::factory()->inProject($this->project)->create(['name' => 'Tea round']);
+    $this->issue->update(['initiative_id' => $initiative->id]);
+    // As if someone else renamed it between the two reads.
+    IssueStatusChange::created(fn () => $initiative->update(['name' => 'Coffee round']));
+
+    $data = ($this->update)(['status' => 'Done']);
+
+    expect($data['changes'])->toBe(['Status: Todo to Done'])
+        ->and($data['initiative']['name'])->toBe('Coffee round');
 });
 
 test('setting and clearing the same thing is refused', function (array $arguments, string $field) {

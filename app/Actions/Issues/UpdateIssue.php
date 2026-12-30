@@ -127,6 +127,10 @@ class UpdateIssue
             if ($duplicateOf !== null) {
                 $this->linkIssues->handle($actor, $current, IssueLinkType::DuplicateOf, $lockedFor($duplicateOf));
             } elseif ($status !== null) {
+                if ($status === IssueStatus::Duplicate && $current->status !== $status) {
+                    throw ValidationException::withMessages(['status' => "Give duplicate_of: the original's id."]);
+                }
+
                 $this->changeIssueStatus->handle($actor, $current, $status);
             }
 
@@ -261,16 +265,17 @@ class UpdateIssue
     {
         $changes = [];
 
+        // Compared by what's stored, not by the words: an initiative can be called "none", or be renamed meanwhile.
         $fields = [
-            'Status' => fn (Issue $issue): string => $issue->status->label(),
-            'Title' => fn (Issue $issue): string => "\"{$issue->title}\"",
-            'Priority' => fn (Issue $issue): string => $issue->priority->label(),
-            'Initiative' => fn (Issue $issue): string => $issue->initiative->name ?? 'none',
-            'Parent' => fn (Issue $issue): string => $issue->parent?->identifier() ?? 'none',
+            'status' => ['Status', fn (Issue $issue): string => $issue->status->label()],
+            'title' => ['Title', fn (Issue $issue): string => "\"{$issue->title}\""],
+            'priority' => ['Priority', fn (Issue $issue): string => $issue->priority->label()],
+            'initiative_id' => ['Initiative', fn (Issue $issue): string => $issue->initiative->name ?? 'none'],
+            'parent_id' => ['Parent', fn (Issue $issue): string => $issue->parent?->identifier() ?? 'none'],
         ];
 
-        foreach ($fields as $name => $shown) {
-            if ($shown($before) !== $shown($after)) {
+        foreach ($fields as $column => [$name, $shown]) {
+            if ($before->getAttribute($column) !== $after->getAttribute($column)) {
                 $changes[] = "{$name}: {$shown($before)} to {$shown($after)}";
             }
         }

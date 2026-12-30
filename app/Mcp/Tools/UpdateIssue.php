@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Tools;
 
+use App\Actions\Issues\AddComment as AddOneComment;
 use App\Actions\Issues\UpdateIssue as UpdateOneIssue;
 use App\Enums\IssuePriority;
 use App\Enums\IssueStatus;
@@ -63,7 +64,7 @@ class UpdateIssue extends HubTool
             'remove_labels' => $schema->array()->items($schema->string())->description('Up to '.self::MAX_LABELS.' label names.'),
             'add_links' => $this->linksSchema($schema, 'Links to add, up to '.self::MAX_LINKS.' issues in all, with the same keys as the links in get_issue.'),
             'remove_links' => $this->linksSchema($schema, 'Links to remove, up to '.self::MAX_LINKS.' issues in all.'),
-            'comment' => $schema->string()->description('A comment to add with the change, in Markdown, such as the reason for it.'),
+            'comment' => $schema->string()->description('A comment to add with the change, in Markdown, such as the reason for it. The same comment sent again within '.AddOneComment::REPEAT_MINUTES." minutes isn't added twice, even if something else changes."),
         ];
     }
 
@@ -108,8 +109,14 @@ class UpdateIssue extends HubTool
         ['issue' => $updated, 'changes' => $changed, 'comment' => $comment] = app(UpdateOneIssue::class)
             ->handle($this->actor($request), $issue, ...$changes);
 
+        $summary = $changed === [] ? 'nothing to change, as it was all so already.' : implode('. ', $changed).'.';
+
+        if ($changed !== [] && $comment?->wasRecentlyCreated === false) {
+            $summary .= " The same comment was already there, so it wasn't added again.";
+        }
+
         return $this->reply(
-            "{$updated->identifier()}: ".($changed === [] ? 'nothing to change, as it was all so already.' : implode('. ', $changed).'.'),
+            "{$updated->identifier()}: {$summary}",
             [...$this->shown($updated), 'changes' => $changed, 'comment_id' => $comment?->id],
         );
     }

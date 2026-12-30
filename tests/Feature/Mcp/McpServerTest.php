@@ -179,6 +179,7 @@ test('the tools that change things say what they may do, and what their argument
         ->and($update['properties']['priority']['enum'])->toBe(['None', 'Urgent', 'High', 'Medium', 'Low', 'No priority'])
         ->and(array_keys($update['properties']['add_links']['properties']))->toBe(['blocks', 'blocked_by', 'related'])
         ->and($update['properties']['add_links']['additionalProperties'])->toBeFalse()
+        ->and($update['properties']['comment']['description'])->toContain('within 10 minutes')
         ->and($tools['edit_description']['inputSchema']['properties']['action']['enum'])
         ->toBe(['append', 'insert_before', 'insert_after', 'replace_text', 'replace_all']);
 });
