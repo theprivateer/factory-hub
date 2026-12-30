@@ -8,6 +8,7 @@ use App\Models\Issue;
 use App\Models\Label;
 use App\Models\LabelGroup;
 use App\Models\Project;
+use Illuminate\Support\Arr;
 
 beforeEach(function () {
     $this->travelTo('2026-12-20 12:00:00');
@@ -101,7 +102,18 @@ test('labels must all be there, and none of the ones without', function () {
         ->and(listedIds($this->token, ['labels' => ['Old']]))->toBe(['HUB-4'])
         ->and(listedIds($this->token, ['without_labels' => ['Red', 'Big']]))->toBe(['HUB-4', 'HUB-5'])
         ->and(toolData($this->token, 'list_issues', ['labels' => ['Red', 'Big']])['issues'][0]['labels'])
-        ->toBe([['name' => 'Big', 'group' => null], ['name' => 'Red', 'group' => 'Colour']]);
+        ->toBe([['name' => 'Big', 'group' => null], ['name' => 'Red', 'group' => 'Colour']])
+        // As many names as each list takes.
+        ->and(listedIds($this->token, ['labels' => array_fill(0, 50, 'Red')]))->toBe(['HUB-1', 'HUB-2'])
+        ->and(listedIds($this->token, ['without_labels' => array_fill(0, 50, 'Red')]))->toBe(['HUB-3', 'HUB-4', 'HUB-5']);
+});
+
+test('a project gives its own issues only', function () {
+    ($this->make)();
+    Issue::factory()->inProject(Project::factory()->create(['key' => 'SHED']))->create();
+
+    expect(listedIds($this->token, ['project' => 'shed']))->toBe(['SHED-1'])
+        ->and(listedIds($this->token, ['project' => 'HUB']))->toBe(['HUB-1']);
 });
 
 test('statuses and status types match either, and finished issues are included without them', function () {
@@ -259,25 +271,57 @@ test('the next page starts in the same place when the last issue given is re-pri
     expect($rest)->toBe([...array_map(fn (int $number): string => "HUB-{$number}", range(51, 60)), ...$again]);
 })->with([IssuePriority::Urgent, IssuePriority::None]);
 
-test('every filter together gives the one issue that matches them all, and no match says so', function () {
+test('every filter together leaves out what any one of them would, and no match says so', function () {
     $ready = Label::factory()->create(['name' => 'Ready']);
-    Label::factory()->create(['name' => 'Blocked']);
+    $blocked = Label::factory()->create(['name' => 'Blocked']);
     $initiative = Initiative::factory()->inProject($this->project)->create();
     $parent = ($this->make)();
-    $wanted = Issue::factory()->inProject($this->project)->withStatus(IssueStatus::Todo)->create([
-        'title' => 'Kettle leaks', 'parent_id' => $parent->id, 'initiative_id' => $initiative->id,
-    ]);
-    $wanted->labels()->attach($ready);
+    $shed = Project::factory()->create(['key' => 'SHED']);
+
+    // An issue that every filter keeps, but for what's given.
+    $make = function (array $attributes = [], ?array $labels = null, ?Project $project = null) use ($ready, $initiative, $parent): string {
+        $issue = Issue::factory()->inProject($project ?? $this->project)->create([
+            'status' => IssueStatus::Todo, 'title' => 'Kettle leaks', 'description' => 'It drips',
+            'parent_id' => $parent->id, 'initiative_id' => $initiative->id, ...$attributes,
+        ]);
+        $issue->labels()->attach(array_column($labels ?? [$ready], 'id'));
+
+        return $issue->identifier();
+    };
+
+    // One for each of statuses and status_types to keep.
+    $wanted = [$make(), $make(['status' => IssueStatus::Backlog])];
+    // Then one for each filter that only it leaves out.
+    $others = [
+        $make(project: $shed),
+        $make(['status' => IssueStatus::Done]),
+        $make(labels: []),
+        $make(labels: [$ready, $blocked]),
+        $make(['parent_id' => null]),
+        $make(['initiative_id' => null]),
+        $make(['description' => 'Plain']),
+        $make(['title' => 'Another kettle']),
+        $make(['created_at' => '2026-12-19 23:59:59']),
+    ];
+    $unlisted = $make();
 
     $arguments = [
         'project' => 'HUB', 'statuses' => ['Todo'], 'status_types' => ['backlog'], 'labels' => ['Ready'],
-        'without_labels' => ['Blocked'], 'parent' => 'HUB-1', 'initiative' => $initiative->id, 'text' => 'kettle',
-        'ids' => ['HUB-2'], 'title' => 'Kettle leaks', 'created_since' => '2026-12-20', 'sort' => 'newest',
+        'without_labels' => ['Blocked'], 'parent' => 'HUB-1', 'initiative' => $initiative->id, 'text' => 'drips',
+        'ids' => [...$wanted, ...$others], 'title' => 'Kettle leaks', 'created_since' => '2026-12-20', 'sort' => 'newest',
     ];
+    $expected = array_reverse($wanted);
 
-    expect(listedIds($this->token, $arguments))->toBe(['HUB-2']);
+    expect(listedIds($this->token, $arguments))->toBe($expected)
+        // statuses and status_types are one filter between them, so only without both does a Done one come.
+        ->and(listedIds($this->token, Arr::except($arguments, ['statuses', 'status_types'])))->toContain($others[1])
+        ->and(listedIds($this->token, Arr::except($arguments, 'ids')))->toContain($unlisted);
 
-    $none = askHubTool($this->token, 'list_issues', [...$arguments, 'title' => 'Another'])->json('result');
+    foreach (array_keys(Arr::except($arguments, 'sort')) as $filter) {
+        expect(listedIds($this->token, Arr::except($arguments, $filter)))->not->toBe($expected, $filter);
+    }
+
+    $none = askHubTool($this->token, 'list_issues', [...$arguments, 'title' => 'Nothing'])->json('result');
 
     expect($none['content'][0]['text'])->toBe('No issues match.')
         ->and($none['structuredContent'])->toBe(['total' => 0, 'issues' => [], 'missing_ids' => [], 'next_cursor' => null]);

@@ -30,6 +30,11 @@ class ListIssues extends HubTool
     public const int MAX_IDS = 50;
 
     /**
+     * In each of `labels` and `without_labels`. Each name is a query of its own.
+     */
+    public const int MAX_LABELS = 50;
+
+    /**
      * @return array<string, mixed>
      */
     public function schema(JsonSchema $schema): array
@@ -42,8 +47,8 @@ class ListIssues extends HubTool
             'status_types' => $schema->array()
                 ->items($schema->string()->enum(array_column(StatusType::cases(), 'value')))
                 ->description('Only statuses of these types: started is In Progress and In Review, unstarted is Todo.'),
-            'labels' => $schema->array()->items($schema->string())->description('Label names. An issue must have all of them.'),
-            'without_labels' => $schema->array()->items($schema->string())->description('Label names. An issue must have none of them.'),
+            'labels' => $schema->array()->items($schema->string())->description('Up to '.self::MAX_LABELS.' label names. An issue must have all of them.'),
+            'without_labels' => $schema->array()->items($schema->string())->description('Up to '.self::MAX_LABELS.' label names. An issue must have none of them.'),
             'parent' => $schema->string()->description("An issue's id, such as HUB-12, for its direct sub-issues."),
             'initiative' => $schema->integer()->description("An initiative's id, such as 3, for its issues."),
             'text' => $schema->string()->description('Words in the title and description, not comments. Every word has to be there. "Quotes" make a phrase, and "or" is either side.'),
@@ -169,6 +174,10 @@ class ListIssues extends HubTool
 
         if (! is_array($given) || ! array_is_list($given)) {
             throw $this->refusal("{$argument} is a list of label names. Use list_labels to see them.");
+        }
+
+        if (count($given) > self::MAX_LABELS) {
+            throw $this->refusal("{$argument} takes ".self::MAX_LABELS.' label names at most. Give each label once, and fewer of them.');
         }
 
         return array_map(function (mixed $name): Label {

@@ -183,7 +183,7 @@ abstract class HubTool extends Tool
     }
 
     /**
-     * The statuses named in `statuses`. None when it wasn't given.
+     * The statuses named in `statuses`, each once. None when it wasn't given.
      *
      * @template TStatus of IssueStatus|InitiativeStatus
      *
@@ -201,7 +201,7 @@ abstract class HubTool extends Tool
             throw $this->refusal("statuses is a list of names. The statuses are {$names}.");
         }
 
-        return array_map(function (mixed $name) use ($cases, $names): IssueStatus|InitiativeStatus {
+        $named = array_map(function (mixed $name) use ($cases, $names): IssueStatus|InitiativeStatus {
             foreach ($cases as $status) {
                 if ($status->label() === $name) {
                     return $status;
@@ -210,6 +210,9 @@ abstract class HubTool extends Tool
 
             throw $this->refusal("\"{$this->repeated($name)}\" isn't a status. The statuses are {$names}.");
         }, $given);
+
+        // Each is a value bound in the query, and Postgres takes only so many.
+        return array_values(array_filter($cases, fn (IssueStatus|InitiativeStatus $status): bool => in_array($status, $named, true)));
     }
 
     /**

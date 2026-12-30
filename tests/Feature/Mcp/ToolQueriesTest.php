@@ -105,6 +105,15 @@ test('list_issues makes no more queries for twenty issues or ids than for one, a
     expect($reading)->toBe([]);
 });
 
+test('a status named more than once is bound once', function (string $tool, array $once, array $repeated) {
+    expect(queriesFor($this->token, $tool, $repeated))->toBe(queriesFor($this->token, $tool, $once));
+})->with([
+    'search_issues' => ['search_issues', ['query' => 'kettle', 'statuses' => ['Todo']], ['query' => 'kettle', 'statuses' => ['Todo', 'Todo', 'Todo']]],
+    'list_issues' => ['list_issues', ['statuses' => ['Todo']], ['statuses' => ['Todo', 'Todo']]],
+    'a status type' => ['list_issues', ['status_types' => ['unstarted']], ['status_types' => ['unstarted', 'unstarted']]],
+    'a status and its type' => ['list_issues', ['statuses' => ['Todo']], ['statuses' => ['Todo'], 'status_types' => ['unstarted']]],
+]);
+
 test('initiative lists read no description', function (string $tool, array $arguments, string $table) {
     $initiative = Initiative::factory()->inProject($this->project)->create(['id' => 1]);
     Issue::factory()->inProject($this->project)->create(['initiative_id' => $initiative->id]);

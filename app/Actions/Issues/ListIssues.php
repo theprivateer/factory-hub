@@ -59,6 +59,8 @@ class ListIssues
         ?Issue $after = null,
         int $perPage = self::PER_PAGE,
     ): array {
+        // Each once, as each is a value bound in the query.
+        $statuses = array_values(array_filter(IssueStatus::cases(), fn (IssueStatus $status): bool => in_array($status, $statuses, true)));
         $labelIds = array_values(array_unique(array_column($labels, 'id')));
         $withoutIds = array_column($withoutLabels, 'id');
 

@@ -87,6 +87,8 @@ test('every mistake is answered with what to do, and is not logged', function (s
     'a list as a label' => ['list_issues', ['without_labels' => [['a']]], $label('["a"]')],
     'labels as text' => ['list_issues', ['labels' => 'Bug'], 'labels is a list of label names. Use list_labels to see them.'],
     'labels to leave out as text' => ['list_issues', ['without_labels' => 'Bug'], 'without_labels is a list of label names. Use list_labels to see them.'],
+    '51 labels' => ['list_issues', ['labels' => array_fill(0, 51, 'agent-redy')], 'labels takes 50 label names at most. Give each label once, and fewer of them.'],
+    '51 labels to leave out' => ['list_issues', ['without_labels' => array_fill(0, 51, 'agent-redy')], 'without_labels takes 50 label names at most. Give each label once, and fewer of them.'],
     'unknown status in a list' => ['list_issues', ['statuses' => ['todo']], "\"todo\" isn't a status. {$statuses}"],
     'a number as a status of an issue' => ['list_issues', ['statuses' => [3]], "\"3\" isn't a status. {$statuses}"],
     'statuses of issues as text' => ['list_issues', ['statuses' => 'Todo'], "statuses is a list of names. {$statuses}"],
