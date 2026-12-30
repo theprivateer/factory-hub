@@ -271,7 +271,7 @@ describe('the reporter', function () {
         'no name' => [['reporter_email' => 'rae@example.com'], 'Nobody in Hub has that address. Give a name too, to add them.'],
         'a blank name' => [['reporter_email' => 'rae@example.com', 'reporter_name' => " \0"], 'Nobody in Hub has that address. Give a name too, to add them.'],
         'an address as the name' => [['reporter_email' => 'rae@example.com', 'reporter_name' => 'rae@example.com'], "Give the person's name, not an address."],
-        'not an address' => [['reporter_email' => 'rae', 'reporter_name' => 'Rae'], 'The email field must be a valid email address.'],
+        'not an address' => [['reporter_email' => 'rae', 'reporter_name' => 'Rae'], "reporter_email isn't a whole email address. Check it and send the call again."],
     ]);
 });
 
@@ -408,20 +408,37 @@ describe('addresses', function () {
         'none given' => [[]],
     ]);
 
-    test('a database error logs none, and the reply says nothing of itself', function () {
+    test('a database error logs none, nor the name, even in its trace, and the reply says nothing of itself', function (string $failing, array $email) {
         config(['app.debug' => false]);
         $logged = [];
         Event::listen(function (MessageLogged $message) use (&$logged): void {
             $logged[] = $message->message.' '.($message->context['exception'] ?? '');
         });
-        Schema::table('users', fn (Blueprint $table) => $table->renameColumn('email', 'address'));
+        $rename = fn (string $column) => Schema::table('users', fn (Blueprint $table) => $table->renameColumn($column, 'renamed'));
+        $failing === 'select * from "users"' ? $rename('email') : ($this->justAfter)(CHECKS_ADDRESS, fn () => $rename('role'));
 
-        // Longer than the 15 characters PHP shows of an argument in a trace.
-        expect(($this->refused)(['reporter_email' => 'rae.the.reporter@example.com', 'reporter_name' => 'Rae']))->toBe('An internal server error occurred.')
+        // With this off, a trace shows the first 15 characters of each argument. PHP's production settings turn it on.
+        $ignoresArguments = ini_set('zend.exception_ignore_args', '0');
+
+        try {
+            $said = ($this->refused)(['reporter_email' => $email[0], 'reporter_name' => 'Rae Reporter']);
+        } finally {
+            ini_set('zend.exception_ignore_args', (string) $ignoresArguments);
+        }
+
+        expect($said)->toBe('An internal server error occurred.')
             ->and($logged)->toHaveCount(1)
-            ->and($logged[0])->toContain('"email" = ?')
-            ->and($logged[0])->not->toContain('@example.com')->not->toContain('rae.the.reporter');
-    });
+            ->and($logged[0])->toContain("SQL: {$failing}", 'FindOrAddPerson->handle(Object(App\\Models\\Program), ')
+            ->and(str_contains($logged[0], mb_substr($email[0], 0, 15)))->toBeFalse('The log has the address.')
+            ->and(str_contains($logged[0], 'Rae Reporter'))->toBeFalse('The log has the name.');
+    })->with([
+        'looking for the address' => ['select * from "users"'],
+        'adding the person' => ['insert into "users"'],
+    ])->with([
+        // In lists, as this test is in the trace too.
+        'an address a trace would show whole' => [['rae@example.com']],
+        'a longer one' => [['rae.the.reporter@example.com']],
+    ]);
 });
 
 /**

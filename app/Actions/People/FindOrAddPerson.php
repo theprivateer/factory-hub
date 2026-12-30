@@ -13,7 +13,7 @@ use Illuminate\Validation\ValidationException;
  * anyone added can sign in.
  *
  * Whoever is found is locked, so that they can't be removed or change address until the caller's transaction ends. No
- * refusal repeats the address.
+ * refusal repeats the address, and it's marked sensitive, with the name, to keep both out of a logged error's trace.
  */
 class FindOrAddPerson
 {
@@ -27,7 +27,7 @@ class FindOrAddPerson
      *
      * @throws ValidationException
      */
-    public function handle(Actor $actor, string $email, ?string $name = null): array
+    public function handle(Actor $actor, #[\SensitiveParameter] string $email, #[\SensitiveParameter] ?string $name = null): array
     {
         $person = $this->find($email);
 
@@ -49,7 +49,14 @@ class FindOrAddPerson
         }
 
         // Checked here first, so that all AddPerson can still refuse is an address someone has just been given.
-        $details = $this->validate->clean($name, $email);
+        try {
+            $details = $this->validate->clean($name, $email);
+        } catch (ValidationException $refusal) {
+            // Its own words are for a form with an email field.
+            throw isset($refusal->errors()['email'])
+                ? $this->refusal("reporter_email isn't a whole email address. Check it and send the call again.")
+                : $refusal;
+        }
 
         try {
             return ['person' => $this->addPerson->handle($details['name'], $details['email'], Role::Member), 'added' => true];
@@ -64,7 +71,7 @@ class FindOrAddPerson
     /**
      * The person with an address, in any case, locked. Call it inside a transaction.
      */
-    public function find(string $email): ?User
+    public function find(#[\SensitiveParameter] string $email): ?User
     {
         return User::query()->where('email', User::normaliseEmail($email))->sharedLock()->first();
     }

@@ -18,7 +18,7 @@ class ValidatePerson
      *
      * @throws ValidationException
      */
-    public function handle(string $name, string $email, ?User $person = null): array
+    public function handle(#[\SensitiveParameter] string $name, #[\SensitiveParameter] string $email, ?User $person = null): array
     {
         $details = $this->clean($name, $email);
 
@@ -41,7 +41,7 @@ class ValidatePerson
      *
      * @throws ValidationException
      */
-    public function clean(string $name, string $email): array
+    public function clean(#[\SensitiveParameter] string $name, #[\SensitiveParameter] string $email): array
     {
         $details = [
             'name' => trim(str_replace("\0", '', $name)),

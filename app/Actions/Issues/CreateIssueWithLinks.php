@@ -61,8 +61,8 @@ class CreateIssueWithLinks
         ?Issue $parent = null,
         array $labels = [],
         array $links = [],
-        ?string $reporterEmail = null,
-        ?string $reporterName = null,
+        #[\SensitiveParameter] ?string $reporterEmail = null,
+        #[\SensitiveParameter] ?string $reporterName = null,
         ?string $key = null,
     ): array {
         $creationKey = $key === null ? null : $this->creationKey($actor, $key);
@@ -150,7 +150,7 @@ class CreateIssueWithLinks
      *
      * @throws ValidationException
      */
-    private function reporter(Actor $actor, ?string $email, ?string $name): array
+    private function reporter(Actor $actor, #[\SensitiveParameter] ?string $email, #[\SensitiveParameter] ?string $name): array
     {
         if ($email !== null) {
             return $this->findOrAddPerson->handle($actor, $email, $name);
