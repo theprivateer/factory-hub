@@ -2,8 +2,12 @@
 
 namespace App\Models;
 
+use App\Contracts\Actor;
+use App\Enums\InitiativeField;
 use App\Enums\InitiativeStatus;
 use App\Enums\IssueStatus;
+use App\Models\Concerns\HasActor;
+use App\Models\Concerns\KeepsDescriptionVersions;
 use Closure;
 use Database\Factories\InitiativeFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -17,10 +21,18 @@ use Illuminate\Support\Carbon;
 
 /**
  * An initiative (what Linear calls a project): a body of work in one project, with a name that's unique in it, a
- * one-line summary, a status and a Markdown description. Issues in the same project can belong to it.
+ * one-line summary, a status and a Markdown description. Issues in the same project can belong to it. Its actor is whoever
+ * made it, a person or a program, or null when it's from before Hub kept that.
  *
  * The name, summary and description are changed only by UpdateInitiative, which refuses an out-of-date edit, and the
  * status only by ChangeInitiativeStatus. The status is set by hand, never worked out from the issues.
+ *
+ * Both keep each change with its actor: the name, summary and status through recordChange(), and every version of the
+ * description through recordDescription(). The description isn't fillable, and setting it and saving would skip the
+ * history, so don't.
+ *
+ * Lock only the initiative's own row to change it, never an issue: saving an issue locks its initiative's row after its
+ * own, so the other way round could deadlock.
  *
  * @property int $id
  * @property int $project_id
@@ -28,18 +40,23 @@ use Illuminate\Support\Carbon;
  * @property string|null $summary
  * @property InitiativeStatus $status
  * @property string|null $description
+ * @property string|null $actor_type
+ * @property int|null $actor_id
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read Project $project
  * @property-read Collection<int, Issue> $issues
+ * @property-read Collection<int, InitiativeChange> $fieldChanges
+ * @property-read Collection<int, DescriptionVersion> $descriptionVersions
+ * @property-read DescriptionVersion|null $latestDescriptionVersion
  * @property-read int|null $counted_issues_count How many issues count towards the progress, once progressCounts() is loaded
  * @property-read int|null $done_issues_count How many of those are Done, once progressCounts() is loaded
  */
-#[Fillable(['name', 'summary', 'status', 'description'])]
+#[Fillable(['name', 'summary', 'status'])]
 class Initiative extends Model
 {
     /** @use HasFactory<InitiativeFactory> */
-    use HasFactory;
+    use HasActor, HasFactory, KeepsDescriptionVersions;
 
     /**
      * A new initiative starts in the backlog.
@@ -117,6 +134,25 @@ class Initiative extends Model
     }
 
     /**
+     * Keep a change to a field with its actor, and the initiative's `updated_at` as its time. The values are as people
+     * read them. The caller saves the change itself first, and leaves out one that changes nothing.
+     *
+     * Call it inside a transaction, with the initiative row locked.
+     */
+    public function recordChange(InitiativeField $field, ?string $old, ?string $new, Actor $actor): void
+    {
+        $change = new InitiativeChange([
+            'field' => $field,
+            'old_value' => $old,
+            'new_value' => $new,
+        ]);
+        $change->setActor($actor);
+        $change->setAttribute('created_at', $this->updated_at);
+
+        $this->fieldChanges()->save($change);
+    }
+
+    /**
      * The counts progress() needs, for withCount() or loadCount().
      *
      * @return array<string, Closure(Builder<Issue>): mixed>
@@ -171,5 +207,16 @@ class Initiative extends Model
     public function issues(): HasMany
     {
         return $this->hasMany(Issue::class);
+    }
+
+    /**
+     * The changes to the initiative's name, summary and status, oldest first. It isn't called `changes`, which Eloquent
+     * already uses.
+     *
+     * @return HasMany<InitiativeChange, $this>
+     */
+    public function fieldChanges(): HasMany
+    {
+        return $this->hasMany(InitiativeChange::class)->orderBy('id');
     }
 }

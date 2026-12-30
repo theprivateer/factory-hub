@@ -1,9 +1,12 @@
 <?php
 
+use App\Models\DescriptionVersion;
+use App\Models\Initiative;
 use App\Models\Issue;
 use App\Models\Program;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -18,9 +21,9 @@ beforeEach(function () {
     }
 });
 
-function descriptionHistory(Issue $issue): Testable
+function descriptionHistory(Issue|Initiative $described): Testable
 {
-    return Livewire::test('description-history', ['issue' => $issue]);
+    return Livewire::test('description-history', ['described' => $described]);
 }
 
 /**
@@ -162,6 +165,43 @@ test('the versions of another issue cannot be reached, nor any while it is close
 
     descriptionHistory($short)->call('viewVersion', 1)->assertSet('viewing', null)
         ->call('toggle')->call('viewVersion', 4)->assertSet('viewing', null)->assertDontSee('Bold');
+});
+
+describe('an initiative', function () {
+    beforeEach(function () {
+        // With the issue's id, so its versions would be found if only the number were looked at.
+        $this->initiative = Initiative::factory()->create(['id' => $this->issue->id]);
+        DescriptionVersion::query()->insert([
+            'initiative_id' => $this->initiative->id, 'version' => 1, 'body' => "Before.\nOld end.", 'created_at' => now()->subDays(3),
+        ]);
+        $this->initiative->recordDescription("Before.\nNew <i>end</i>.", $this->program);
+    });
+
+    test('its versions are listed, compared and shown, and one with no actor says so', function () {
+        $page = descriptionHistory($this->initiative)->call('toggle');
+
+        expect(shownTexts($page, 'ol li > div:first-child'))->toBe(['Version 2 Current Robin Robot Program 0 seconds ago', 'Version 1 Author not known 3 days ago'])
+            ->and(shownChanges($page))->toBe(['Version 1 to version 2', '-Old end.', '+New <i>end</i>.']);
+
+        $page->call('viewVersion', 1);
+        expect(shownTexts($page, '#description-history-shown'))->toBe(['Version 1'])
+            ->and(shownTexts($page, '.markdown'))->toBe(['Before. Old end.']);
+    });
+
+    test('the versions of an issue with the same id cannot be reached', function () {
+        $page = descriptionHistory($this->initiative)->call('toggle');
+
+        foreach (['chooseFrom', 'chooseTo', 'compareWithPrevious', 'viewVersion'] as $method) {
+            $page->call($method, 4)->assertOk();
+        }
+
+        $page->assertSet('from', 1)->assertSet('to', 2)->assertSet('viewing', null)->assertDontSee('Bold');
+        expect(shownTexts(descriptionHistory($this->issue)->call('toggle'), 'ol li'))->toHaveCount(4);
+    });
+
+    test('the browser cannot change what the versions are of', function () {
+        expect(fn () => descriptionHistory($this->initiative)->set('described', $this->issue->id))->toThrow(CannotUpdateLockedPropertyException::class);
+    });
 });
 
 test('the number of queries does not grow with the versions', function () {

@@ -861,44 +861,11 @@ new class extends Component
 
         <livewire:issue-comments :issue="$issue" key="comments" />
 
-        <livewire:description-history :issue="$issue" key="description-history" />
+        <livewire:description-history :described="$issue" key="description-history" />
 
-        <section class="space-y-3">
-            <flux:heading level="2" size="lg">
-                <flux:button
-                    wire:click="toggleChanges"
-                    id="toggle-changes"
-                    size="sm"
-                    variant="ghost"
-                    inset="left"
-                    :icon="$showingChanges ? 'chevron-down' : 'chevron-right'"
-                    aria-expanded="{{ $showingChanges ? 'true' : 'false' }}"
-                >{{ __('Changes') }}</flux:button>
-            </flux:heading>
+        @php(['changes' => $changes, 'hasMore' => $hasMore] = $showingChanges ? app(ListIssueChanges::class)->handle($issue) : ['changes' => collect(), 'hasMore' => false])
 
-            @if ($showingChanges)
-                @php(['changes' => $changes, 'hasMore' => $hasMore] = app(ListIssueChanges::class)->handle($issue))
-
-                @if ($changes->isEmpty())
-                    <flux:text>{{ __('No changes yet.') }}</flux:text>
-                @else
-                    <ul class="space-y-2 text-sm text-zinc-600 dark:text-zinc-300">
-                        @foreach ($changes as $change)
-                            <li wire:key="{{ class_basename($change) }}-{{ $change->id }}" class="wrap-anywhere">
-                                <x-actor-name :actor="$change->actor" />
-                                {{ $this->describe($change) }}
-                                <span aria-hidden="true">·</span>
-                                <x-time-ago :time="$change->created_at" class="text-zinc-500 dark:text-zinc-400" />
-                            </li>
-                        @endforeach
-                    </ul>
-
-                    @if ($hasMore)
-                        <flux:text>{{ __('Only the newest :count changes are shown.', ['count' => ListIssueChanges::LIMIT]) }}</flux:text>
-                    @endif
-                @endif
-            @endif
-        </section>
+        <x-change-list :open="$showingChanges" :changes="$changes" :has-more="$hasMore" :limit="ListIssueChanges::LIMIT" :describe="$this->describe(...)" />
     </div>
 
     <aside

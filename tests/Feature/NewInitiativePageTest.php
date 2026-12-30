@@ -36,6 +36,14 @@ describe('creating', function () {
         ]);
     });
 
+    test('whoever is signed in is who made it', function () {
+        newInitiativePage()->set('name', 'Garden')->set('text', 'Dig.')->call('create')->assertHasNoErrors();
+
+        $initiative = Initiative::query()->sole();
+        expect($initiative->actor->is(auth()->user()))->toBeTrue()
+            ->and($initiative->descriptionVersions()->sole()->actor->is(auth()->user()))->toBeTrue();
+    });
+
     test('every field is kept', function () {
         newInitiativePage([])->call('setProject', $this->shed->id)->set('name', 'Garden')->set('summary', 'Tidy it.')->set('text', "Dig **here**.\r\n")
             ->call('setStatus', 'planned')->call('create')->assertHasNoErrors();

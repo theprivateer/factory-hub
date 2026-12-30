@@ -9,6 +9,7 @@ use App\Enums\IssuePriority;
 use App\Enums\IssueStatus;
 use App\Enums\StatusType;
 use App\Models\Concerns\HasActor;
+use App\Models\Concerns\KeepsDescriptionVersions;
 use Carbon\CarbonImmutable;
 use Database\Factories\IssueFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -20,7 +21,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -76,7 +76,7 @@ use Illuminate\Validation\ValidationException;
 class Issue extends Model
 {
     /** @use HasFactory<IssueFactory> */
-    use HasActor, HasFactory;
+    use HasActor, HasFactory, KeepsDescriptionVersions;
 
     /**
      * The longest branch name Linear makes, in characters, counting `feature/` and the identifier.
@@ -226,27 +226,6 @@ class Issue extends Model
     }
 
     /**
-     * Save the description and keep it as the next version, with its actor and the issue's `updated_at` as its time.
-     * The caller cleans the text up with normaliseDescription() and leaves out one that hasn't changed.
-     *
-     * Call it inside a transaction, with the issue row locked if it already exists.
-     */
-    public function recordDescription(?string $description, Actor $actor): void
-    {
-        $this->description = $description;
-        $this->save();
-
-        $version = new DescriptionVersion([
-            'version' => $this->currentDescriptionVersion() + 1,
-            'body' => $description,
-        ]);
-        $version->setActor($actor);
-        $version->setAttribute('created_at', $this->updated_at);
-
-        $this->descriptionVersions()->save($version);
-    }
-
-    /**
      * Keep a change to a field with its actor, and the issue's `updated_at` as its time. The values are as people read
      * them. The caller saves the change itself first, and leaves out one that changes nothing.
      *
@@ -329,16 +308,6 @@ class Issue extends Model
     }
 
     /**
-     * The current version number of the description: the highest there is, or 0 with none. It queries each time, so
-     * it's right under the lock. It's for code holding the lock, not for editors: they take the number with the text
-     * from `latestDescriptionVersion`.
-     */
-    public function currentDescriptionVersion(): int
-    {
-        return (int) $this->descriptionVersions()->max('version');
-    }
-
-    /**
      * Who's working on it: whoever last moved it to In Progress, or null if nobody has.
      */
     public function lastMovedToInProgressBy(): ?Actor
@@ -410,45 +379,6 @@ class Issue extends Model
     public function comments(): HasMany
     {
         return $this->hasMany(Comment::class)->orderBy('created_at')->orderBy('id');
-    }
-
-    /**
-     * Every version of the issue's description, oldest first.
-     *
-     * @return HasMany<DescriptionVersion, $this>
-     */
-    public function descriptionVersions(): HasMany
-    {
-        return $this->hasMany(DescriptionVersion::class)->orderBy('version');
-    }
-
-    /**
-     * The current version of the description. An editor takes both the text and the version number from this one row
-     * when it opens the description, and gives the number to ChangeIssueDescription with the edit. Null for an issue
-     * with no versions, which is at version 0.
-     *
-     * @return HasOne<DescriptionVersion, $this>
-     */
-    public function latestDescriptionVersion(): HasOne
-    {
-        return $this->hasOne(DescriptionVersion::class)->latestOfMany('version');
-    }
-
-    /**
-     * The description to show beside `latestDescriptionVersion`'s number: that same row's text, so neither can be newer
-     * than the other, or the issue's own when it has no versions.
-     */
-    public function latestDescription(): ?string
-    {
-        return $this->latestDescriptionVersion === null ? $this->description : $this->latestDescriptionVersion->body;
-    }
-
-    /**
-     * The description's text as it was at a version. Null when that version had none, or there's no such version.
-     */
-    public function descriptionAt(int $version): ?string
-    {
-        return $this->descriptionVersions()->where('version', $version)->first()?->body;
     }
 
     /**
