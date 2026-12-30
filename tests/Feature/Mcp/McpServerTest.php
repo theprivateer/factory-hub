@@ -151,11 +151,14 @@ test('every tool is listed as changing nothing, and three may give a long result
     $tools = collect(askHub($token, 'tools/list')->assertOk()->json('result.tools'))->keyBy('name');
 
     expect($tools->keys()->all())->toBe([
-        'whoami', 'list_projects', 'list_labels', 'get_issue', 'list_comments', 'list_initiatives', 'get_initiative', 'search_issues', 'get_file',
+        'whoami', 'list_projects', 'list_labels', 'get_issue', 'list_comments', 'list_initiatives', 'get_initiative', 'search_issues', 'list_issues', 'get_file',
     ])
         ->and($tools->every(fn (array $tool): bool => $tool['annotations']['readOnlyHint'] === true))->toBeTrue()
         ->and($tools->map(fn (array $tool): ?int => $tool['_meta']['anthropic/maxResultSizeChars'] ?? null)->filter()->all())
         ->toBe(['get_issue' => 200000, 'list_comments' => 200000, 'get_initiative' => 200000])
         ->and($tools['search_issues']['inputSchema']['properties']['statuses']['items']['enum'])->toContain('In Progress')
-        ->and($tools['list_initiatives']['inputSchema']['properties']['statuses']['items']['enum'])->toContain('Planned');
+        ->and($tools['list_initiatives']['inputSchema']['properties']['statuses']['items']['enum'])->toContain('Planned')
+        ->and($tools['list_issues']['inputSchema']['properties']['statuses']['items']['enum'])->toContain('In Progress')
+        ->and($tools['list_issues']['inputSchema']['properties']['status_types']['items']['enum'])->toContain('started')
+        ->and($tools['list_issues']['inputSchema']['properties']['sort']['enum'])->toBe(['oldest', 'newest', 'priority']);
 });

@@ -15,7 +15,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('search_issues')]
-#[Description('Searches issues by the words in their titles, descriptions and comments, best match first. Every word has to be in one place (the title and description together, or one comment), so use two or three words, then fewer, or "or" between them. "Quotes" make a phrase, and no word can be excluded. An issue\'s id as the query gives that issue alone, whatever the filters. get_issue gives a result in full.')]
+#[Description('Searches issues by the words in their titles, descriptions and comments, best match first. Every word has to be in one place (the title and description together, or one comment), so use two or three words, then fewer, or "or" between them. "Quotes" make a phrase, and no word can be excluded. An issue\'s id as the query gives that issue alone, whatever the filters. get_issue gives a result in full. To filter by label, parent, initiative or date, or for a set order, use list_issues.')]
 #[IsReadOnly]
 class SearchIssues extends HubTool
 {
