@@ -1,0 +1,83 @@
+{
+  "action": "opened",
+  "number": 7,
+  "pull_request": {
+    "url": "https://api.github.example.com/repos/example/demo/pulls/7",
+    "id": 2002,
+    "node_id": "PR_made_up",
+    "html_url": "https://github.example.com/example/demo/pull/7",
+    "number": 7,
+    "state": "open",
+    "locked": false,
+    "title": "Stop the kettle leaking",
+    "user": {
+      "login": "sam-example",
+      "id": 3003,
+      "type": "User",
+      "site_admin": false
+    },
+    "body": "The lid didn't seal.\n\nFixes DEMO-12",
+    "created_at": "2026-01-15T09:00:00Z",
+    "updated_at": "2026-01-15T09:30:00Z",
+    "closed_at": null,
+    "merged_at": null,
+    "merge_commit_sha": null,
+    "assignees": [],
+    "requested_reviewers": [],
+    "labels": [
+      {
+        "id": 4004,
+        "name": "made-up-label",
+        "color": "ededed",
+        "default": false,
+        "description": null
+      }
+    ],
+    "draft": false,
+    "head": {
+      "label": "example:feature/demo-12-the-kettle-leaks",
+      "ref": "feature/demo-12-the-kettle-leaks",
+      "sha": "1111111111111111111111111111111111111111"
+    },
+    "base": {
+      "label": "example:main",
+      "ref": "main",
+      "sha": "2222222222222222222222222222222222222222"
+    },
+    "author_association": "OWNER",
+    "merged": false,
+    "mergeable": null,
+    "comments": 0,
+    "commits": 1,
+    "additions": 3,
+    "deletions": 1,
+    "changed_files": 1
+  },
+  "repository": {
+    "id": 1001,
+    "node_id": "R_made_up",
+    "name": "demo",
+    "full_name": "example/demo",
+    "private": true,
+    "owner": {
+      "login": "example",
+      "id": 3004,
+      "type": "User",
+      "site_admin": false
+    },
+    "html_url": "https://github.example.com/example/demo",
+    "description": null,
+    "fork": false,
+    "default_branch": "main"
+  },
+  "sender": {
+    "login": "sam-example",
+    "id": 3003,
+    "type": "User",
+    "site_admin": false
+  },
+  "installation": {
+    "id": 5005,
+    "node_id": "I_made_up"
+  }
+}
