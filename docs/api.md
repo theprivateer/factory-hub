@@ -102,7 +102,7 @@ curl -fT screen.png \
 ```
 
 - A `PUT` that worked gets a 2xx (200 or 204). One that failed gets a reply from wherever `url` points, not one of Hub's errors below, so go by its status.
-- After `expires_at`, call `POST /api/v1/uploads` again with the same `name`, `size` and `sha256` for a new address. A file that arrived in time can still be finished.
+- After `expires_at`, call `POST /api/v1/uploads` again with the same `name`, `size` and `sha256` for a new address. A file that arrived in time can still be finished for at least a day after `expires_at`. Later than that, Hub may have deleted it, so start again and send the file again.
 
 A file you've already uploaded, with the same name, size and SHA-256, has nothing to send or finish. It comes back with `"finished": true`, `"url": null`, `"headers": {}`, `"expires_at": null` and its `markdown`.
 
