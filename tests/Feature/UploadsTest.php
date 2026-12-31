@@ -347,7 +347,26 @@ test('each kind of file is recorded with its own type', function (string $extens
     ['csv', 'text/csv'],
     ['json', 'application/json'],
     ['docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+    ['ics', 'text/calendar'],
+    ['eml', 'message/rfc822'],
 ]);
+
+test('a calendar file or an email is only ever downloaded, on both disks', function (string $name) {
+    $upload = startUpload($this->person, name: $name)->upload;
+    sendFile($upload);
+    finishUpload($this->person, $upload->id);
+    $upload->refresh();
+
+    expect($upload->opensInBrowser())->toBeFalse();
+    $sent = $this->actingAs($this->person)->get("/uploads/{$upload->id}")->assertOk();
+    expect($sent->headers->get('Content-Disposition'))->toStartWith('attachment;')
+        ->and($sent->headers->get('X-Content-Type-Options'))->toBe('nosniff')
+        ->and($sent->headers->get('Content-Security-Policy'))->toContain('sandbox');
+
+    useR2Disk();
+    parse_str((string) parse_url((string) $upload->signedUrl(), PHP_URL_QUERY), $query);
+    expect($query['response-content-disposition'])->toStartWith('attachment;');
+})->with(['party.ics', 'reply.eml']);
 
 test('on R2 the SHA-256 is signed into the URL and has to be sent, with no network', function () {
     useR2Disk();

@@ -68,6 +68,11 @@ class Label extends Model
      */
     public static function findByName(string $name): ?self
     {
+        // Postgres refuses a null byte, so no label has one.
+        if (str_contains($name, "\0")) {
+            return null;
+        }
+
         return static::query()->whereRaw('lower(name) = ?', [mb_strtolower(trim($name))])->first();
     }
 

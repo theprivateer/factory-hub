@@ -79,6 +79,17 @@ class Project extends Model
     }
 
     /**
+     * Find a project by its key, in any case and with any spaces around it. Null when there's none, without asking the
+     * database about text that can't be a key.
+     */
+    public static function findByKey(string $key): ?self
+    {
+        $key = self::normaliseKey($key);
+
+        return preg_match(self::KEY_PATTERN, $key) === 1 ? static::query()->where('key', $key)->first() : null;
+    }
+
+    /**
      * Keep keys trimmed and upper-case, because Postgres compares case-sensitively.
      *
      * @return Attribute<string, string>

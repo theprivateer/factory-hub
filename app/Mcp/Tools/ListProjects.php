@@ -3,8 +3,7 @@
 namespace App\Mcp\Tools;
 
 use App\Actions\Projects\ListProjectsWithTriageCounts;
-use App\Enums\IssueStatus;
-use App\Models\Project;
+use App\Http\Resources\ProjectListResource;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
@@ -24,16 +23,6 @@ class ListProjects extends HubTool
             ? 'No projects.'
             : $this->counted($projects->count(), 'project').': '.$projects->pluck('key')->join(', ').'.';
 
-        return $this->reply($summary, [
-            'statuses' => array_map(
-                fn (IssueStatus $status): array => ['name' => $status->label(), 'type' => $status->type()->value],
-                IssueStatus::cases(),
-            ),
-            'projects' => $projects->map(fn (Project $project): array => [
-                'key' => $project->key,
-                'name' => $project->name,
-                'url' => route('projects.show', $project->key),
-            ])->values()->all(),
-        ]);
+        return $this->reply($summary, (new ProjectListResource($projects))->resolve());
     }
 }

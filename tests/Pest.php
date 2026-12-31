@@ -6,6 +6,7 @@ use App\Models\User;
 use Dom\Element;
 use Dom\HTMLDocument;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Routing\Route as RegisteredRoute;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
@@ -161,6 +162,38 @@ function askHub(?string $token, string $method, array $params = [], array $heade
 function askHubTool(?string $token, string $tool, array $arguments = []): TestResponse
 {
     return askHub($token, 'tools/call', ['name' => $tool, 'arguments' => (object) $arguments]);
+}
+
+/**
+ * Call the HTTP API as a program does, with a token or none. A GET's arguments go in the address.
+ *
+ * @param  string  $address  after /api/v1/
+ * @param  array<mixed>  $arguments
+ * @param  array<string, string>  $headers
+ */
+function askApi(?string $token, string $method, string $address, array $arguments = [], array $headers = []): TestResponse
+{
+    asANewRequest();
+
+    return test()->json(
+        $method,
+        "/api/v1/{$address}",
+        $arguments,
+        [...($token === null ? [] : ['Authorization' => "Bearer {$token}"]), ...$headers],
+    );
+}
+
+/**
+ * Every route under /api, from the router, so that a new one can't be missed.
+ *
+ * @return list<RegisteredRoute>
+ */
+function apiRoutes(): array
+{
+    return array_values(array_filter(
+        Route::getRoutes()->getRoutes(),
+        fn (RegisteredRoute $route): bool => str_starts_with($route->uri(), 'api'),
+    ));
 }
 
 function askHubWhoIAm(?string $token): TestResponse

@@ -452,6 +452,22 @@ class Issue extends Model
     }
 
     /**
+     * Whether text has the shape of an issue's identifier, `KEY-<number>`, in any case.
+     */
+    public static function isIdentifier(string $text): bool
+    {
+        return preg_match('/\A[a-z][a-z0-9]*-[0-9]+\z/i', $text) === 1;
+    }
+
+    /**
+     * An identifier as Hub writes it: in capitals, and without leading zeros, so hub-012 is HUB-12.
+     */
+    public static function normaliseIdentifier(string $identifier): string
+    {
+        return (string) preg_replace('/-0+(?=[0-9])/', '-', Str::upper($identifier));
+    }
+
+    /**
      * Find an issue by its identifier, such as `HUB-5`, in any case. Null when it isn't `KEY-<number>` or there's no
      * such issue, including a number too big for the column, which Postgres would refuse to compare.
      */

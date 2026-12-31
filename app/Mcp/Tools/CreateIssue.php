@@ -5,9 +5,8 @@ namespace App\Mcp\Tools;
 use App\Actions\Issues\CreateIssueWithLinks;
 use App\Enums\IssuePriority;
 use App\Enums\IssueStatus;
-use App\Http\Resources\IssueResource;
+use App\Http\Resources\MadeIssueResource;
 use App\Mcp\Concerns\ActsAsCaller;
-use App\Models\User;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Request;
@@ -30,11 +29,6 @@ class CreateIssue extends HubTool
     use ActsAsCaller;
 
     /**
-     * The longest key, name or address, in characters.
-     */
-    private const int MAX_SHORT_TEXT = 255;
-
-    /**
      * @return array<string, mixed>
      */
     public function schema(JsonSchema $schema): array
@@ -50,7 +44,7 @@ class CreateIssue extends HubTool
                 ->enum([...array_column(IssuePriority::cases(), 'name'), IssuePriority::None->label()])
                 ->description('None and No priority are the same, and what it has unless given.'),
             'labels' => $schema->array()->items($schema->string())
-                ->description('Up to '.self::MAX_LABELS_CHANGED.' label names. A group that allows one label refuses a second.'),
+                ->description('Up to '.CreateIssueWithLinks::MAX_LABELS.' label names. A group that allows one label refuses a second.'),
             'initiative' => $schema->integer()->description('The id of an initiative in the same project, such as 3.'),
             'parent' => $schema->string()->description('The id of the issue to make this one a sub-issue of.'),
             'links' => $this->linksSchema($schema, 'Links to other issues, up to '.self::MAX_LINKS.' in all, with the same keys as the links in get_issue.'),
@@ -76,25 +70,18 @@ class CreateIssue extends HubTool
             priority: $this->priority($request) ?? IssuePriority::None,
             initiative: $request->get('initiative') === null ? null : $this->initiative($request, 'initiative'),
             parent: $request->get('parent') === null ? null : $this->issue($request, 'parent'),
-            labels: $this->namedLabels($request, 'labels', self::MAX_LABELS_CHANGED),
+            labels: $this->namedLabels($request, 'labels', CreateIssueWithLinks::MAX_LABELS),
             links: $this->links($request, 'links'),
             reporterEmail: $reporterEmail,
             reporterName: $reporterName,
-            key: $this->givenKey($request),
+            key: $this->givenText($request, 'key', CreateIssueWithLinks::MAX_SHORT_TEXT),
         );
 
         $summary = $created
             ? "Created {$issue->identifier()}: {$issue->title}. Reporter: {$issue->reporter->name}".($personAdded ? ', who was added to Hub.' : '.')
             : "{$issue->identifier()} was already made with this key, so nothing was made or changed.";
 
-        return $this->reply($summary, [
-            ...$this->shown($issue),
-            'links' => IssueResource::linksOf($issue),
-            'branch' => $issue->branchName(),
-            'reporter' => ['name' => $issue->reporter->name],
-            'created' => $created,
-            'person_added' => $personAdded,
-        ]);
+        return $this->reply($summary, (new MadeIssueResource($issue, $created, $personAdded))->resolve());
     }
 
     /**
@@ -120,7 +107,7 @@ class CreateIssue extends HubTool
     }
 
     /**
-     * The reporter's address and name. No refusal repeats either, since the name could be an address too.
+     * The reporter's address and name, checked here so that they're refused before the arguments after them.
      *
      * @return array{string|null, string|null}
      *
@@ -128,31 +115,11 @@ class CreateIssue extends HubTool
      */
     private function givenReporter(Request $request): array
     {
-        $email = $this->givenText($request, 'reporter_email', self::MAX_SHORT_TEXT);
-        $name = $this->givenText($request, 'reporter_name', self::MAX_SHORT_TEXT);
+        $email = $this->givenText($request, 'reporter_email', CreateIssueWithLinks::MAX_SHORT_TEXT);
+        $name = $this->givenText($request, 'reporter_name', CreateIssueWithLinks::MAX_SHORT_TEXT);
 
-        if ($email !== null && User::normaliseEmail($email) === '') {
-            throw $this->refusal("reporter_email can't be blank. Leave it out for the usual reporter.");
-        }
-
-        if ($name !== null && $email === null) {
-            throw $this->refusal('reporter_name needs reporter_email, which is how Hub finds a person. Give both, or neither.');
-        }
+        CreateIssueWithLinks::ensureReporterIsNamed($email, $name);
 
         return [$email, $name];
-    }
-
-    /**
-     * @throws ValidationException
-     */
-    private function givenKey(Request $request): ?string
-    {
-        $key = $this->givenText($request, 'key', self::MAX_SHORT_TEXT);
-
-        if ($key !== null && trim($key) === '') {
-            throw $this->refusal("key can't be blank. Give your own text for this one issue, such as a report's number, or leave it out.");
-        }
-
-        return $key;
     }
 }

@@ -26,8 +26,6 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[IsReadOnly]
 class ListIssues extends HubTool
 {
-    public const int MAX_IDS = 50;
-
     /**
      * In each of `labels` and `without_labels`. Each name is a query of its own.
      */
@@ -51,7 +49,7 @@ class ListIssues extends HubTool
             'parent' => $schema->string()->description("An issue's id, such as HUB-12, for its direct sub-issues."),
             'initiative' => $schema->integer()->description("An initiative's id, such as 3, for its issues."),
             'text' => $schema->string()->description('Words in the title and description, not comments. Every word has to be there. "Quotes" make a phrase, and "or" is either side.'),
-            'ids' => $schema->array()->items($schema->string())->description('Up to '.self::MAX_IDS." issue ids. Any with no such issue come back in missing_ids. One that another filter leaves out doesn't."),
+            'ids' => $schema->array()->items($schema->string())->description('Up to '.ListEveryIssue::MAX_IDS." issue ids. Any with no such issue come back in missing_ids. One that another filter leaves out doesn't."),
             'title' => $schema->string()->description('The exact title, with the same capitals.'),
             'created_since' => $schema->string()->description('Created at this moment or later: a date, such as 2026-12-18 (from 00:00 UTC), or a time with its zone, such as 2026-12-18T09:30:00+11:00.'),
             'sort' => $schema->string()
@@ -174,7 +172,7 @@ class ListIssues extends HubTool
             return null;
         }
 
-        $wrongSize = 'ids is a list of 1 to '.self::MAX_IDS.' issue ids, such as HUB-12. Leave it out to list every issue.';
+        $wrongSize = 'ids is a list of 1 to '.ListEveryIssue::MAX_IDS.' issue ids, such as HUB-12. Leave it out to list every issue.';
 
         if (! is_array($given) || ! array_is_list($given) || $given === []) {
             throw $this->refusal($wrongSize);
@@ -182,7 +180,7 @@ class ListIssues extends HubTool
 
         $identifiers = array_values(array_unique(array_map($this->identifier(...), $given)));
 
-        if (count($identifiers) > self::MAX_IDS) {
+        if (count($identifiers) > ListEveryIssue::MAX_IDS) {
             throw $this->refusal($wrongSize);
         }
 
@@ -232,9 +230,6 @@ class ListIssues extends HubTool
     }
 
     /**
-     * A date is from its start in UTC. A time needs its zone, since it can't be guessed. Fractions of a second are
-     * dropped.
-     *
      * @throws ValidationException
      */
     private function createdSince(Request $request): ?CarbonImmutable
@@ -245,15 +240,7 @@ class ListIssues extends HubTool
             return null;
         }
 
-        $pattern = '/\A([1-9][0-9]{3})-([0-9]{2})-([0-9]{2})(?:T((?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?)(?:\.[0-9]+)?(Z|[+-](?:0[0-9]|1[0-4]):?[0-5][0-9]))?\z/i';
-
-        if (! is_string($given) || preg_match($pattern, Str::trim($given), $parts) !== 1 || ! checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
-            throw $this->refusal('created_since is a date, such as 2026-12-18, or a time with its zone, such as 2026-12-18T09:30:00Z.');
-        }
-
-        $time = $parts[4] ?? '00:00';
-        $zone = Str::upper($parts[5] ?? 'Z');
-
-        return CarbonImmutable::parse("{$parts[1]}-{$parts[2]}-{$parts[3]}T{$time}{$zone}");
+        return (is_string($given) ? ListEveryIssue::momentFrom($given) : null)
+            ?? throw $this->refusal('created_since is a date, such as 2026-12-18, or a time with its zone, such as 2026-12-18T09:30:00Z.');
     }
 }

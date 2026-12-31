@@ -3,6 +3,7 @@
 namespace App\Mcp\Tools;
 
 use App\Actions\Uploads\StartUpload as StartOneUpload;
+use App\Http\Resources\StartedUploadResource;
 use App\Mcp\Concerns\ActsAsCaller;
 use App\Models\Upload;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -46,23 +47,12 @@ class StartUpload extends HubTool
 
         $started = app(StartOneUpload::class)->handle($this->actor($request), $name, $size, $sha256);
         $upload = $started->upload;
-        $finished = $started->url === null;
 
         return $this->reply(
-            $finished
+            $started->url === null
                 ? "{$upload->name} is already uploaded. Put markdown in a description or comment."
                 : "Run command with the file's path, then call finish_upload with the id.",
-            [
-                'id' => $upload->id,
-                'name' => $upload->name,
-                'finished' => $finished,
-                'url' => $started->url,
-                // An empty object, never an empty list.
-                'headers' => (object) $started->headers,
-                'command' => $started->command("/path/to/{$upload->name}"),
-                'expires_at' => $started->expiresAt?->utc()->toIso8601ZuluString(),
-                'markdown' => $finished ? $upload->markdown() : null,
-            ],
+            (new StartedUploadResource($started, commandPath: "/path/to/{$upload->name}"))->resolve(),
         );
     }
 }
