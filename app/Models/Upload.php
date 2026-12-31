@@ -97,6 +97,17 @@ class Upload extends Model
     }
 
     /**
+     * What follows the last dot of a file's name, in lower case: the key its type has in TYPES. Not pathinfo(), which
+     * depends on the locale.
+     */
+    public static function extensionOf(string $name): string
+    {
+        $dot = strrpos($name, '.');
+
+        return $dot === false ? '' : strtolower(substr($name, $dot + 1));
+    }
+
+    /**
      * Where the client's PUT goes. On a local disk that isn't where the file is kept: finishing copies it to `path`,
      * so that using the URL again afterwards can't change a finished file.
      */

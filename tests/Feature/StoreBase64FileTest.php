@@ -14,7 +14,9 @@ use Aws\S3\Exception\S3Exception;
 use GuzzleHttp\Promise\Create;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\UnableToWriteFile;
 
@@ -79,6 +81,78 @@ test('a file sent as base64 is stored and served like any upload', function () {
     $served = $this->actingAs($this->person)->get("/uploads/{$upload->id}")->assertOk();
     expect($served->streamedContent())->toBe($bytes);
 });
+
+test('a file whose size is not the one given is refused with both, and saves nothing', function () {
+    $errors = refusal(fn () => app(StoreBase64File::class)->handle($this->person, 'note.txt', base64_encode('hello'), size: 6));
+
+    expect($errors)->toBe(['size' => ['The size given is 6 bytes, but the content decodes to 5. Encode the file again and send all of it.']])
+        ->and(Upload::query()->count())->toBe(0)
+        ->and(app(StoreBase64File::class)->handle($this->person, 'note.txt', base64_encode('hello'), size: 5)->finished_at)->not->toBeNull();
+});
+
+test('an image has to be whole only when asked, and only when its name says it is one', function () {
+    $broken = base64_encode("\x89PNG\r\n\x1a\ncut");
+    $errors = refusal(fn () => app(StoreBase64File::class)->handle($this->person, 'shot.png', $broken, wholeImage: true));
+
+    expect($errors)->toBe(['content' => ["This file is broken or cut short, or isn't the image its name says. Check the file and its name, then send all of it again."]])
+        ->and(Upload::query()->count())->toBe(0)
+        ->and(Upload::disk()->allFiles())->toBe([])
+        ->and(app(StoreBase64File::class)->handle($this->person, 'shot.png', $broken)->finished_at)->not->toBeNull()
+        ->and(app(StoreBase64File::class)->handle($this->person, 'note.txt', $broken, wholeImage: true)->finished_at)->not->toBeNull();
+});
+
+test('compressed Flash named as an image is refused without being unzipped', function () {
+    // PHP's own reading of an image's size would unzip these 8 MB into memory.
+    $content = base64_encode('CWS'."\x09".pack('V', 8 * 1024 * 1024 + 8).gzcompress(str_repeat("\0", 8 * 1024 * 1024)));
+    memory_reset_peak_usage();
+    $before = memory_get_usage();
+
+    $errors = refusal(fn () => app(StoreBase64File::class)->handle($this->person, 'shot.png', $content, wholeImage: true));
+
+    expect(memory_get_peak_usage() - $before)->toBeLessThan(4 * 1024 * 1024)
+        ->and(array_keys($errors))->toBe(['content'])
+        ->and(Upload::query()->count())->toBe(0);
+});
+
+test('a write that fails is logged without the file\'s contents, even in its trace', function (bool $r2) {
+    config(['app.debug' => false]);
+    $logged = [];
+    Event::listen(function (MessageLogged $message) use (&$logged): void {
+        $logged[] = $message->message.' '.($message->context['exception'] ?? '');
+    });
+
+    if ($r2) {
+        useR2Disk(fn (CommandInterface $command) => refusedByR2($command));
+    } else {
+        // A folder where the file goes, so that the write fails.
+        afterTheRecordIsInserted(fn () => Upload::disk()->makeDirectory(Upload::query()->sole()->path));
+    }
+
+    $bytes = 'Zebra crossings at dawn, and other private words.';
+    $token = mcpToken();
+
+    // With this off, a trace shows the first 15 characters of each argument. PHP's production settings turn it on.
+    $ignoresArguments = ini_set('zend.exception_ignore_args', '0');
+
+    try {
+        $said = toolError($token, 'upload_file', ['name' => 'notes.txt', 'content' => base64_encode($bytes)]);
+        // The setting is put back as it was.
+        $after = ini_get('zend.exception_ignore_args');
+    } finally {
+        ini_set('zend.exception_ignore_args', (string) $ignoresArguments);
+    }
+
+    expect($said)->toBe('An internal server error occurred.')
+        ->and($after)->toBe('0')
+        ->and($logged)->toHaveCount(1)
+        ->and($logged[0])->toContain('UnableToWriteFile')
+        ->and($logged[0])->toContain('StoreBase64File->write(')
+        ->and(str_contains($logged[0], substr($bytes, 0, 15)))->toBeFalse('The log has the contents.')
+        ->and(str_contains($logged[0], substr(base64_encode($bytes), 0, 15)))->toBeFalse('The log has the base64.');
+})->with([
+    'the local disk' => [false],
+    'R2' => [true],
+]);
 
 test('a program can send a file as base64', function () {
     $program = Program::factory()->create();

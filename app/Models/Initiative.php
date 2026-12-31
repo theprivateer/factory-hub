@@ -24,8 +24,10 @@ use Illuminate\Support\Carbon;
  * one-line summary, a status and a Markdown description. Issues in the same project can belong to it. Its actor is whoever
  * made it, a person or a program, or null when it's from before Hub kept that.
  *
- * The name, summary and description are changed only by UpdateInitiative, which refuses an out-of-date edit, and the
- * status only by ChangeInitiativeStatus. The status is set by hand, never worked out from the issues.
+ * The name, summary and description are saved only by UpdateInitiative, which refuses an out-of-date edit, and the
+ * status only by ChangeInitiativeStatus. The status is set by hand, never worked out from the issues. A caller that sends
+ * only what changes uses ChangeInitiative or EditInitiativeDescription, which read the rest with the row locked and save
+ * through those two.
  *
  * Both keep each change with its actor: the name, summary and status through recordChange(), and every version of the
  * description through recordDescription(). The description isn't fillable, and setting it and saving would skip the
@@ -84,11 +86,28 @@ class Initiative extends Model
      */
     public static function nameIsTaken(Project $project, string $name, ?self $ignoring = null): bool
     {
-        return static::query()
-            ->where('project_id', $project->id)
-            ->whereRaw('lower(name) = ?', [mb_strtolower($name)])
+        return self::named($project, $name)
             ->when($ignoring !== null, fn ($query) => $query->whereKeyNot($ignoring?->getKey()))
             ->exists();
+    }
+
+    /**
+     * The project's initiative with this name, ignoring case, or null. It has only its id and name.
+     */
+    public static function findByName(Project $project, string $name): ?self
+    {
+        return self::named($project, $name)->first(['id', 'name']);
+    }
+
+    /**
+     * @return Builder<self>
+     */
+    private static function named(Project $project, string $name): Builder
+    {
+        return self::query()
+            ->where('project_id', $project->id)
+            // Postgres folds both sides, as the unique index does: PHP folds some letters another way.
+            ->whereRaw('lower(name) = lower(cast(? as text))', [$name]);
     }
 
     /**

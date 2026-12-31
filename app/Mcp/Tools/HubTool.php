@@ -7,6 +7,7 @@ use App\Enums\InitiativeStatus;
 use App\Enums\IssueLinkType;
 use App\Enums\IssuePriority;
 use App\Enums\IssueStatus;
+use App\Http\Resources\FileResource;
 use App\Http\Resources\IssueResource;
 use App\Http\Resources\IssueSummaryResource;
 use App\Mcp\Cursor;
@@ -14,6 +15,7 @@ use App\Models\Initiative;
 use App\Models\Issue;
 use App\Models\Label;
 use App\Models\Project;
+use App\Models\Upload;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Model;
@@ -97,6 +99,17 @@ abstract class HubTool extends Tool
     protected function json(array $data): string
     {
         return json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+
+    /**
+     * The reply of a tool that finished an upload: the file, and how it goes into Markdown.
+     */
+    protected function uploaded(Upload $upload): ResponseFactory
+    {
+        return $this->reply(
+            "{$upload->name} is uploaded. Put markdown in a description or comment.",
+            [...(new FileResource($upload))->resolve(), 'markdown' => $upload->markdown()],
+        );
     }
 
     protected function refusal(string $message): ValidationException
@@ -281,6 +294,30 @@ abstract class HubTool extends Tool
         }
 
         return $given;
+    }
+
+    /**
+     * The whole number, 0 or more, in an argument. Null when it wasn't given.
+     *
+     * @param  string  $mistake  what to say after repeating one that isn't
+     *
+     * @throws ValidationException
+     */
+    protected function wholeNumber(Request $request, string $argument, string $mistake): ?int
+    {
+        $given = $request->get($argument);
+
+        if ($given === null) {
+            return null;
+        }
+
+        $number = is_string($given) ? Str::trim($given) : $given;
+
+        if ((! is_int($number) && ! is_string($number)) || preg_match('/\A[0-9]{1,9}\z/', (string) $number) !== 1) {
+            throw $this->refusal("\"{$this->repeated($given)}\" {$mistake}");
+        }
+
+        return (int) $number;
     }
 
     /**

@@ -11,8 +11,9 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
 /**
- * The one way to change an initiative's name, summary and description. Its name stays unique in its project, ignoring
- * case, and its summary one line. The status is changed by ChangeInitiativeStatus.
+ * The one way an initiative's name, summary and description are saved. Its name stays unique in its project, ignoring
+ * case, and its summary one line. The status is changed by ChangeInitiativeStatus. ChangeInitiative and
+ * EditInitiativeDescription save through this, with texts read under their own lock.
  *
  * `$fingerprint` is Initiative::textFingerprint() as it was when the three were read, so an edit of an out-of-date copy
  * can't undo someone else's. It's refused, with a message on `initiative`, unless they're still the same. Take it from the

@@ -328,7 +328,7 @@ describe('the approval page', function () {
             ->and(approvalText($html))->toBe(implode(' ', [
                 'Connect Claude Code to Hub?',
                 'Claude Code is asking to use Hub as you, Ada Member (ada@example.com).',
-                'It will be able to see everything you can, and to create and change issues, initiatives and comments. Hub records what it does under your name.',
+                'It will be able to see everything you can, and to create and change issues, initiatives and comments, and to upload files. Hub records what it does under your name.',
                 $goesTo,
                 "The app chose its own name. Connect it only if you've just asked it to.",
                 'Cancel Connect',

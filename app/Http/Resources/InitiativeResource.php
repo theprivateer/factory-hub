@@ -7,7 +7,8 @@ use App\Models\Upload;
 use Illuminate\Http\Request;
 
 /**
- * An initiative in full, without its issues, which come a page at a time.
+ * An initiative in full, without its issues, which come a page at a time. It also reads actor and
+ * latestDescriptionVersion, so load those first.
  */
 class InitiativeResource extends InitiativeSummaryResource
 {
@@ -24,11 +25,16 @@ class InitiativeResource extends InitiativeSummaryResource
      */
     public function toArray(Request $request): array
     {
+        $initiative = $this->resource;
+
         return [
             ...parent::toArray($request),
-            'description' => $this->resource->description,
-            'files' => FileResource::listFor($this->resource->description, $this->uploads),
-            'created_at' => $this->resource->created_at?->toImmutable()->utc()->toIso8601ZuluString(),
+            'description' => $initiative->latestDescription(),
+            'files' => FileResource::listFor($initiative->latestDescription(), $this->uploads),
+            'created_at' => $initiative->created_at?->toImmutable()->utc()->toIso8601ZuluString(),
+            'description_version' => $initiative->latestDescriptionVersion->version ?? 0,
+            // Null when it's from before Hub kept who made it.
+            'created_by' => $initiative->actor === null ? null : (new ActorResource($initiative->actor))->resolve(),
         ];
     }
 }

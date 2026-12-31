@@ -12,21 +12,41 @@ use RuntimeException;
  * Stores a small file sent as base64, for a client that can't PUT it itself, and records it as a finished upload. The
  * name and type rules, and what counts as the same file, are StartUpload's.
  *
+ * A file's contents are kept out of the trace of a logged error: arguments that hold them are marked sensitive, and the
+ * disk is written to with traces keeping no arguments.
+ *
  * Don't call it inside a transaction that may roll back: the record would go and the file stay.
  */
 class StoreBase64File
 {
-    public function __construct(private StartUpload $startUpload) {}
+    public function __construct(private StartUpload $startUpload, private ReadWholeImage $readWholeImage) {}
 
     /**
-     * @throws ValidationException with `name` or `content`
+     * Both checks are for a file that may have been damaged on the way, and are made before anything is saved.
+     *
+     * @param  int|null  $size  how many bytes the file has, when the caller knows
+     * @param  bool  $wholeImage  whether a file named as an image has to be one that goes on to its end
+     *
+     * @throws ValidationException with `name`, `content` or `size`
      */
-    public function handle(Actor $actor, string $name, string $content): Upload
+    public function handle(Actor $actor, string $name, #[\SensitiveParameter] string $content, ?int $size = null, bool $wholeImage = false): Upload
     {
-        return $this->store($actor, $name, $this->decode($content));
+        $bytes = $this->decode($content);
+
+        if ($size !== null && $size !== strlen($bytes)) {
+            throw ValidationException::withMessages([
+                'size' => "The size given is {$size} bytes, but the content decodes to ".strlen($bytes).'. Encode the file again and send all of it.',
+            ]);
+        }
+
+        if ($wholeImage && $this->namesAnImage($name) && $this->readWholeImage->handle($bytes) === null) {
+            throw $this->refused("This file is broken or cut short, or isn't the image its name says. Check the file and its name, then send all of it again.");
+        }
+
+        return $this->store($actor, $name, $bytes);
     }
 
-    private function store(Actor $actor, string $name, string $bytes): Upload
+    private function store(Actor $actor, string $name, #[\SensitiveParameter] string $bytes): Upload
     {
         // Saved unfinished first, so that whatever fails below, a record still points to the file.
         $upload = $this->startUpload->handle($actor, $name, strlen($bytes), hash('sha256', $bytes))->upload;
@@ -40,7 +60,7 @@ class StoreBase64File
 
             if ($locked !== null && $locked->finished_at === null) {
                 // Both disks throw on failure, but a disk set not to would only return false.
-                if (! Upload::disk()->put($locked->path, $bytes, ['ContentType' => $locked->mime_type])) {
+                if (! $this->write($locked, $bytes)) {
                     throw new RuntimeException("The file couldn't be written to the disk.");
                 }
 
@@ -55,9 +75,32 @@ class StoreBase64File
     }
 
     /**
+     * The disk's own calls take the contents, and can't be marked sensitive. So an error thrown from inside them keeps no
+     * arguments in its trace. It's still logged, with its message and every call.
+     */
+    private function write(Upload $upload, #[\SensitiveParameter] string $bytes): bool
+    {
+        $ignoresArguments = (string) ini_set('zend.exception_ignore_args', '1');
+
+        try {
+            return Upload::disk()->put($upload->path, $bytes, ['ContentType' => $upload->mime_type]) !== false;
+        } finally {
+            ini_set('zend.exception_ignore_args', $ignoresArguments);
+        }
+    }
+
+    /**
+     * Whether the name says it's an image, by the same ending StartUpload takes its type from.
+     */
+    private function namesAnImage(string $name): bool
+    {
+        return str_starts_with(Upload::TYPES[Upload::extensionOf(trim($name))] ?? '', 'image/');
+    }
+
+    /**
      * @throws ValidationException
      */
-    private function decode(string $content): string
+    private function decode(#[\SensitiveParameter] string $content): string
     {
         $tooBig = 'A file sent as base64 can be '.(Upload::BASE64_MAX_BYTES / 1024 / 1024).' MB at most. Use the three-step upload for this one: start the upload, send the file to the URL it gives, then finish it.';
 
