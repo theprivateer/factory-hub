@@ -5,6 +5,7 @@ namespace App\Actions\GitHub;
 use App\Jobs\HandlePullRequestDelivery;
 use App\Models\GitHubDelivery;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Records a delivery from GitHub and queues the job that handles it. The same delivery sent again adds no record: it does
@@ -28,7 +29,7 @@ class AcceptDelivery
             $pullRequest,
         );
 
-        return (new GitHubDelivery)->getConnection()->transaction(function () use ($deliveryId, $values): bool {
+        return DB::transaction(function () use ($deliveryId, $values): bool {
             $delivery = GitHubDelivery::query()->firstOrCreate(['delivery_id' => $deliveryId], $values);
 
             if ($delivery->handled_at !== null) {

@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Models\GitHubDelivery;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Handles a delivery that AcceptDelivery recorded, once, however many jobs it has. It carries only the record's id, so
@@ -30,7 +31,7 @@ class HandlePullRequestDelivery implements ShouldQueue
 
     public function handle(): void
     {
-        (new GitHubDelivery)->getConnection()->transaction(function (): void {
+        DB::transaction(function (): void {
             // Locked, so that another job for the same delivery waits, then finds it handled.
             $delivery = GitHubDelivery::query()->lockForUpdate()->find($this->deliveryId);
 
