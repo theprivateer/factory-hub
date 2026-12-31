@@ -67,6 +67,11 @@ test('every route refuses anyone without a program token, in JSON', function (Cl
 
         return $this->token;
     }],
+    "a removed program's" => [function (): string {
+        $this->program->delete();
+
+        return $this->token;
+    }],
     'one out of date' => [function (): string {
         Passport::personalAccessTokensExpireIn(CarbonInterval::minutes(-1));
 
@@ -161,6 +166,18 @@ test('an unknown route and a wrong method are refused in JSON', function (string
     'a wrong method' => ['DELETE', 'issues', 405],
     'another' => ['GET', 'uploads', 405],
 ]);
+
+// Only the length is claimed, so no big body is sent.
+test('a body longer than PHP takes is refused in JSON', function () {
+    asANewRequest();
+
+    $this->call('POST', '/api/v1/issues', server: [
+        'HTTP_AUTHORIZATION' => "Bearer {$this->token}", 'HTTP_ACCEPT' => 'text/html', 'CONTENT_LENGTH' => (string) PHP_INT_MAX,
+    ])
+        ->assertStatus(413)
+        ->assertHeader('Content-Type', 'application/json')
+        ->assertJsonStructure(['message']);
+})->skip(fn (): bool => ini_parse_quantity((string) ini_get('post_max_size')) === 0, 'PHP has no limit here.');
 
 test("an error of Hub's own says nothing about itself", function () {
     config(['app.debug' => false]);

@@ -84,6 +84,8 @@ test('on R2 it gives the signed address and headers, and no token', function () 
     $data = $response->json();
 
     expect($data['url'])->toStartWith('https://example.r2.cloudflarestorage.com/test-bucket/uploads/')
+        // Just the two docs/api.md shows.
+        ->and(array_keys($data['headers']))->toBe(['Content-Type', 'x-amz-checksum-sha256'])
         ->and($data['headers'])->toHaveKey('Content-Type', 'image/png')
         ->toHaveKey('x-amz-checksum-sha256', base64_encode(hash('sha256', 'some bytes', true)))
         // One at a time: several needles after `not` only fail when all of them are there.
@@ -131,8 +133,27 @@ test('finishing is refused too early, for another program and for an id there is
         ->and($refusal('shot.png'))->toBe($none)
         ->and(Upload::query()->whereNotNull('finished_at')->count())->toBe(0);
 
-    // Laravel refuses an address that isn't UTF-8 before any route sees it.
-    askApi($this->token, 'POST', 'uploads/%FF/finish')->assertBadRequest()->assertHeader('Content-Type', 'application/json');
+});
+
+// Laravel refuses it before any route sees it. curl asks for */* by default.
+test("an API address that isn't UTF-8 is refused in JSON, whatever is asked for", function (string $address, string $accept) {
+    asANewRequest();
+
+    $this->call('POST', $address, server: ['HTTP_AUTHORIZATION' => "Bearer {$this->token}", 'HTTP_ACCEPT' => $accept])
+        ->assertBadRequest()
+        ->assertHeader('Content-Type', 'application/json')
+        ->assertJsonStructure(['message']);
+})->with([
+    'an id' => '/api/v1/uploads/%FF/finish',
+    'with a letter of api encoded' => '/%61pi/v1/uploads/%FF/finish',
+])->with(['text/html', '*/*']);
+
+test('an address with a letter of api encoded reaches the route, and replies in JSON', function () {
+    asANewRequest();
+
+    $this->call('GET', '/%61pi/v1/labels', server: ['HTTP_ACCEPT' => 'text/html'])
+        ->assertUnauthorized()
+        ->assertHeader('Content-Type', 'application/json');
 });
 
 test('a file that is not allowed, or arguments that are wrong, are refused', function (array $changes, string $argument) {

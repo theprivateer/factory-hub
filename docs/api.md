@@ -6,7 +6,7 @@ The address is Hub's own, then `/api/v1`. The examples use `https://hub.example.
 
 ## Signing in
 
-Send a program's token with every request. An admin makes the program and then its token on Hub's server, and the token lasts a year:
+Send a program's token with every request to Hub. An admin makes the program and then its token on Hub's server, and the token lasts a year:
 
 ```
 php artisan program:create "Example"
@@ -20,12 +20,15 @@ Accept: application/json
 
 Only a program's token works. A person's token, a connected app's and a website sign-in are all refused with a 401.
 
+To stop a token working, at once: `php artisan program:revoke "Example" "What uses it"`.
+
 ## Sending arguments
 
-- A `GET` takes its arguments in the address.
+- A `GET` takes its arguments in the address. With curl, add `-g` if you type `ids[]=` into it.
 - A `POST` takes a JSON object in its body, with `Content-Type: application/json`, and nothing after a `?` in the address.
 - Text has to be UTF-8. An argument a route doesn't take is refused.
 - Leave an argument out, or give `null`, for "not given". An empty string is not the same: where it makes no sense, it's refused.
+- Project keys and label names match in any case. Titles are trimmed of spaces at either end.
 
 Replies are JSON. Fields may be added later, so ignore any you don't know. Times are in UTC.
 
@@ -73,24 +76,35 @@ The endings taken are `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.pdf`, `.txt`, 
   "name": "screen.png",
   "finished": false,
   "url": "https://files.example.com/a-signed-address",
-  "headers": {"Content-Type": "image/png"},
+  "headers": {
+    "Content-Type": "image/png",
+    "x-amz-checksum-sha256": "3q2+7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+  },
   "expires_at": "2026-01-15T09:15:00Z",
   "markdown": null
 }
 ```
 
+`headers` depends on where Hub keeps its files: two as above for R2, or none (`{}`) for Hub's own disk.
+
 Then, within 15 minutes:
 
 1. `PUT` the file's bytes, as they are, to `url`.
-2. Send exactly the `headers` given, which may be none (`{}`).
-3. **Don't send your Hub token.** The address is signed, and may belong to another company.
+2. Send every header in `headers`, with its value as given.
+3. **Never send your Hub token with the `PUT`.** The address is signed, and may belong to another company.
 4. Finish the upload.
 
 ```
-curl -fT screen.png -H 'Content-Type: image/png' 'https://files.example.com/a-signed-address'
+curl -fT screen.png \
+  -H 'Content-Type: image/png' \
+  -H 'x-amz-checksum-sha256: 3q2+7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' \
+  'https://files.example.com/a-signed-address'
 ```
 
-A file you've uploaded before, with the same name, size and SHA-256, comes back with `"finished": true`, its `markdown`, and `"url": null`. There's nothing to send or finish.
+- A `PUT` that worked gets a 2xx (200 or 204). One that failed gets a reply from wherever `url` points, not one of Hub's errors below, so go by its status.
+- After `expires_at`, call `POST /api/v1/uploads` again with the same `name`, `size` and `sha256` for a new address. A file that arrived in time can still be finished.
+
+A file you've already uploaded, with the same name, size and SHA-256, has nothing to send or finish. It comes back with `"finished": true`, `"url": null`, `"headers": {}`, `"expires_at": null` and its `markdown`.
 
 ### `POST /api/v1/uploads/{id}/finish`
 
@@ -107,7 +121,7 @@ No arguments. Checks the file has arrived whole and records it. Sending it again
 }
 ```
 
-Put `markdown` in an issue's `description` to show the file there. Fetching `url` takes a token.
+Put `markdown` in an issue's `description` to show the file there. Fetching this `url` takes a token.
 
 ### `POST /api/v1/issues`
 
@@ -158,7 +172,7 @@ The reply is **201** when the issue was made, and **200** when `key` had already
 
 Keep `id`: it's how you ask after the issue later.
 
-**Always send a `key`.** Sent again with the same key, the call gives back the issue it made, as it is now, and never makes a second one or adds anyone, even when two tries overlap. Use a new key for each issue. A key used again with another project or title is refused.
+**Always send a `key`.** Sent again with the same key, the call gives back the issue it made, as it is now, and never makes a second one or adds anyone, even when two tries overlap. Use a new key for each issue. A key used again with another project or title is refused. Each program's keys are its own: another program's can't clash with yours.
 
 ### `GET /api/v1/issues`
 
@@ -189,13 +203,14 @@ Finds issues. Give `ids`, `title`, or both.
 ```
 
 - Issues come oldest first, 50 at most, with no further pages. `total` says how many matched, so ask more narrowly when it's higher.
-- An id with no issue is listed in `missing_ids`, and the rest still come back. Text that isn't shaped like an id is refused.
+- Every argument given has to match. An id with no issue is listed in `missing_ids`, and the rest still come back. **An id whose issue `title`, `project` or `created_since` leaves out is in neither `issues` nor `missing_ids`.**
+- Text that isn't shaped like an id is refused.
 - To ask after more than 50 issues, make several calls.
 - Go by `status_type`: `triage`, `backlog`, `unstarted`, `started`, `completed`, `canceled` or `duplicate`. An issue marked as a duplicate stays itself; it doesn't turn into its original.
 
 ## Errors
 
-Every error is JSON with a `message`, and a 422 has `errors` too, keyed by argument (or by a word such as `reporter`, `upload`, `query` or `body`):
+Every error from Hub is JSON with a `message`, and a 422 has `errors` too, keyed by argument (or by a word such as `reporter`, `upload`, `query` or `body`):
 
 ```json
 {"message": "The title field is required.", "errors": {"title": ["The title field is required."]}}
@@ -208,7 +223,7 @@ Go by the status. The messages are for people and logs, and their wording may ch
 | 400 | The address itself isn't valid. |
 | 401 | No token, or one that's wrong, revoked, out of date or not a program's. |
 | 404, 405 | No such route or method. |
-| 413 | The body is too big. |
+| 413 | The body is too big. A web server in front of Hub may have a lower limit of its own, and its 413 may not be JSON. |
 | 422 | Something is wrong with what was sent, including an unknown project, label or upload. Nothing was changed. |
 | 429 | Too many requests: 300 a minute for each program. Wait as long as `Retry-After` says. |
 | 500 | Hub's fault. |
@@ -216,6 +231,8 @@ Go by the status. The messages are for people and logs, and their wording may ch
 ## Retrying
 
 - **Retry** a 429, a 5xx, or no answer at all, after a pause.
-- **Don't retry** a 401 or a 422 unchanged: it will fail the same way. The exception is finishing an upload before its file has arrived: send the file, then finish again.
+- **Don't retry** a 401 or a 422 unchanged: it will fail the same way. There are two exceptions:
+  - Finishing an upload before its file has arrived: send the file, then finish again.
+  - A `reporter` 422 whose message asks you to send the same call again. A person's address changed in Hub at that very moment, which is very rare.
 - Creating an issue is safe to retry only with a `key`. Without one, look for it first with `title` and `created_since`, remembering that two issues can share a title.
 - Starting and finishing an upload are always safe to repeat.

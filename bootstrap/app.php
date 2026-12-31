@@ -42,8 +42,12 @@ return Application::configure(basePath: dirname(__DIR__))
         // instead, as Passport blanks the header.
         //
         // An MCP client is never sent to sign in either: it needs the 401 that says how.
+        //
+        // The API's paths are compared as bytes: is() matches nothing when a path isn't UTF-8, and Laravel's refusal of
+        // one would then be a page.
         $exceptions->shouldRenderJsonWhen(
-            fn (Request $request) => $request->is('api/*', 'mcp', 'oauth/token', 'oauth/register')
+            fn (Request $request) => str_starts_with($request->decodedPath(), 'api/')
+                || $request->is('mcp', 'oauth/token', 'oauth/register')
                 || $request->expectsJson()
                 || ($request->is('uploads/*') && ! str_contains((string) $request->header('Accept'), 'text/html')),
         );
