@@ -124,8 +124,8 @@ class AppServiceProvider extends ServiceProvider
 
     /**
      * Personal access tokens, programs' and people's, last a year. What a person connects through OAuth, such as Claude
-     * Code, gets a token for a day at a time, and ends once it's been unused for 90 days. Both sign in through the
-     * `token-auth` middleware group (bootstrap/app.php).
+     * Code, gets a token for a day at a time, and ends once it's been unused for 90 days. Both sign in to /mcp through the
+     * `token-auth` middleware group (bootstrap/app.php). The HTTP API takes only a program's, through `program-auth`.
      *
      * `mcp:use` is the only scope, and what a client that asks for none gets. A program's token has them all.
      */
@@ -154,17 +154,21 @@ class AppServiceProvider extends ServiceProvider
 
     /**
      * Limit how often sign-in links can be asked for: 5 a minute for an address, and 20 a minute from one IP address.
-     * And `/mcp`, to 300 calls a minute for each person or program, and MCP clients registering, which anyone can do, to
-     * 10 a minute from one IP address and 60 an hour in all.
+     * And `/mcp` and the HTTP API, each to 300 calls a minute for each person or program, counted apart, and MCP clients
+     * registering, which anyone can do, to 10 a minute from one IP address and 60 an hour in all.
      */
     protected function configureRateLimiting(): void
     {
-        RateLimiter::for('mcp', function (Request $request): Limit {
+        $perActor = function (Request $request): Limit {
             $actor = $request->user();
 
             // With the type, as a person and a program can have the same id.
             return Limit::perMinute(300)->by($actor instanceof Actor ? "{$actor->getMorphClass()}:{$actor->getKey()}" : "ip:{$request->ip()}");
-        });
+        };
+
+        // Laravel keeps each limiter's count under its own name.
+        RateLimiter::for('mcp', $perActor);
+        RateLimiter::for('api', $perActor);
 
         RateLimiter::for('oauth-register', fn (Request $request): array => [
             Limit::perMinute(10)->by('ip:'.$request->ip()),

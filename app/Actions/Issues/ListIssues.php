@@ -9,9 +9,11 @@ use App\Models\Initiative;
 use App\Models\Issue;
 use App\Models\Label;
 use App\Models\Project;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Str;
 
 /**
  * A page of every project's issues that match all the filters given. Each issue comes with its project and its labels
@@ -25,11 +27,34 @@ class ListIssues
     public const int PER_PAGE = 50;
 
     /**
+     * The most issues a caller can ask for by id at once: a page of them.
+     */
+    public const int MAX_IDS = self::PER_PAGE;
+
+    /**
      * Where a priority comes when sorting by it: the most urgent first, and none last.
      */
     private const string RANK = 'case when priority = 0 then 5 else priority end';
 
     public function __construct(private SearchIssues $search) {}
+
+    /**
+     * The moment a caller means by `created_since`, or null when it can't be read. A date is from its start in UTC. A time
+     * needs its zone, since it can't be guessed. Fractions of a second are dropped.
+     */
+    public static function momentFrom(string $given): ?CarbonImmutable
+    {
+        $pattern = '/\A([1-9][0-9]{3})-([0-9]{2})-([0-9]{2})(?:T((?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?)(?:\.[0-9]+)?(Z|[+-](?:0[0-9]|1[0-4]):?[0-5][0-9]))?\z/i';
+
+        if (preg_match($pattern, Str::trim($given), $parts) !== 1 || ! checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+            return null;
+        }
+
+        $time = $parts[4] ?? '00:00';
+        $zone = Str::upper($parts[5] ?? 'Z');
+
+        return CarbonImmutable::parse("{$parts[1]}-{$parts[2]}-{$parts[3]}T{$time}{$zone}");
+    }
 
     /**
      * An empty list or text is no filter, except for `ids`, where null is no filter and an empty list matches nothing.

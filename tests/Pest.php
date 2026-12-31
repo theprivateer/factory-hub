@@ -163,6 +163,25 @@ function askHubTool(?string $token, string $tool, array $arguments = []): TestRe
     return askHub($token, 'tools/call', ['name' => $tool, 'arguments' => (object) $arguments]);
 }
 
+/**
+ * Call the HTTP API as a program does, with a token or none. A GET's arguments go in the address.
+ *
+ * @param  string  $address  after /api/v1/
+ * @param  array<mixed>  $arguments
+ * @param  array<string, string>  $headers
+ */
+function askApi(?string $token, string $method, string $address, array $arguments = [], array $headers = []): TestResponse
+{
+    asANewRequest();
+
+    return test()->json(
+        $method,
+        "/api/v1/{$address}",
+        $arguments,
+        [...($token === null ? [] : ['Authorization' => "Bearer {$token}"]), ...$headers],
+    );
+}
+
 function askHubWhoIAm(?string $token): TestResponse
 {
     return askHubTool($token, 'whoami');

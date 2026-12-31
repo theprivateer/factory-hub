@@ -11,6 +11,7 @@ use League\OAuth2\Server\Exception\OAuthServerException;
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',
+        api: __DIR__.'/../routes/api.php',
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
     )
@@ -20,6 +21,19 @@ return Application::configure(basePath: dirname(__DIR__))
             EnsureTokenFitsActor::class,
             RecordTokenUse::class,
         ]);
+
+        // The HTTP API is for programs only. Passport refuses the guard a person's token and an app's.
+        $middleware->group('program-auth', [
+            'auth:program',
+            EnsureTokenFitsActor::class,
+            RecordTokenUse::class,
+        ]);
+
+        // The API reads arguments as they're sent: a blank reporter_email made null would be "not given", and the issue
+        // would silently be the default reporter's.
+        $isApi = fn (Request $request): bool => $request->is('api/*');
+        $middleware->trimStrings(except: [$isApi]);
+        $middleware->convertEmptyStringsToNull(except: [$isApi]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // A file's address is opened by more than pages: an image on one, or curl with a token. Only a browser asking

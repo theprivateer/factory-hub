@@ -2,14 +2,13 @@
 
 namespace App\Mcp\Tools;
 
+use App\Actions\Markdown\ApplyDescriptionEdit;
 use App\Actions\Projects\ListProjectsWithTriageCounts;
 use App\Enums\InitiativeStatus;
 use App\Enums\IssueLinkType;
 use App\Enums\IssuePriority;
 use App\Enums\IssueStatus;
-use App\Http\Resources\FileResource;
-use App\Http\Resources\IssueResource;
-use App\Http\Resources\IssueSummaryResource;
+use App\Http\Resources\UploadedFileResource;
 use App\Mcp\Cursor;
 use App\Models\Initiative;
 use App\Models\Issue;
@@ -44,7 +43,7 @@ abstract class HubTool extends Tool
     /**
      * The longest text a tool takes, in characters: as much as search reads.
      */
-    protected const int MAX_TEXT = 100_000;
+    protected const int MAX_TEXT = ApplyDescriptionEdit::MAX_LENGTH;
 
     /**
      * How many issues one argument can link.
@@ -108,7 +107,7 @@ abstract class HubTool extends Tool
     {
         return $this->reply(
             "{$upload->name} is uploaded. Put markdown in a description or comment.",
-            [...(new FileResource($upload))->resolve(), 'markdown' => $upload->markdown()],
+            (new UploadedFileResource($upload))->resolve(),
         );
     }
 
@@ -130,27 +129,6 @@ abstract class HubTool extends Tool
     protected function counted(int $count, string $noun): string
     {
         return $count.' '.Str::plural($noun, $count);
-    }
-
-    /**
-     * An issue in the reply of a tool that made or changed it. It reads project, initiative, labels.group and
-     * parent.project.
-     *
-     * @return array<string, mixed>
-     */
-    protected function shown(Issue $issue): array
-    {
-        return [
-            'id' => $issue->identifier(),
-            'title' => $issue->title,
-            'url' => route('issues.show', $issue->identifier()),
-            'status' => $issue->status->label(),
-            'status_type' => $issue->status->type()->value,
-            'priority' => $issue->priority->label(),
-            'labels' => IssueResource::labelsOf($issue),
-            'initiative' => IssueResource::initiativeOf($issue),
-            'parent' => $issue->parent === null ? null : (new IssueSummaryResource($issue->parent))->resolve(),
-        ];
     }
 
     /**
@@ -185,7 +163,7 @@ abstract class HubTool extends Tool
     {
         $id = is_string($given) ? Str::trim($given) : $given;
 
-        if (! is_string($id) || preg_match('/\A[a-z][a-z0-9]*-[0-9]+\z/i', $id) !== 1) {
+        if (! is_string($id) || ! Issue::isIdentifier($id)) {
             throw $this->refusal("\"{$this->repeated($id)}\" isn't an issue's id. An id is a project's key and a number, such as HUB-12.");
         }
 
@@ -193,13 +171,13 @@ abstract class HubTool extends Tool
     }
 
     /**
-     * An issue's id as Hub writes it: in capitals, and without leading zeros, so hub-012 is HUB-12.
+     * An issue's id as Hub writes it.
      *
      * @throws ValidationException
      */
     protected function identifier(mixed $given): string
     {
-        return (string) preg_replace('/-0+(?=[0-9])/', '-', Str::upper($this->issueId($given)));
+        return Issue::normaliseIdentifier($this->issueId($given));
     }
 
     /**
@@ -341,8 +319,7 @@ abstract class HubTool extends Tool
         }
 
         return array_map(function (mixed $name): Label {
-            // Postgres refuses a null byte.
-            $label = is_string($name) && ! str_contains($name, "\0") ? Label::findByName($name) : null;
+            $label = is_string($name) ? Label::findByName($name) : null;
 
             return $label ?? throw $this->refusal("There's no label \"{$this->repeated($name)}\". Use list_labels to see them.");
         }, $given);
@@ -411,9 +388,7 @@ abstract class HubTool extends Tool
         }
 
         $key = is_string($given) ? Project::normaliseKey($given) : null;
-        $project = $key !== null && preg_match(Project::KEY_PATTERN, $key) === 1
-            ? Project::query()->where('key', $key)->first()
-            : null;
+        $project = $key === null ? null : Project::findByKey($key);
 
         if ($project !== null) {
             return $project;

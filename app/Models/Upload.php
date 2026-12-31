@@ -62,6 +62,8 @@ class Upload extends Model
         'csv' => 'text/csv',
         'json' => 'application/json',
         'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'ics' => 'text/calendar',
+        'eml' => 'message/rfc822',
     ];
 
     /** The largest file that can be uploaded: 25 MB. */

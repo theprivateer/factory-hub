@@ -6,6 +6,7 @@ use App\Actions\Issues\AddComment as AddOneComment;
 use App\Actions\Issues\UpdateIssue as UpdateOneIssue;
 use App\Enums\IssuePriority;
 use App\Enums\IssueStatus;
+use App\Http\Resources\ChangedIssueResource;
 use App\Mcp\Concerns\ActsAsCaller;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Validation\ValidationException;
@@ -95,7 +96,7 @@ class UpdateIssue extends HubTool
 
         return $this->reply(
             "{$updated->identifier()}: {$summary}",
-            [...$this->shown($updated), 'changes' => $changed, 'comment_id' => $comment?->id],
+            [...(new ChangedIssueResource($updated))->resolve(), 'changes' => $changed, 'comment_id' => $comment?->id],
         );
     }
 

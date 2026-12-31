@@ -29,6 +29,16 @@ use Ramsey\Uuid\Uuid;
 class CreateIssueWithLinks
 {
     /**
+     * The most labels a caller can name for a new issue.
+     */
+    public const int MAX_LABELS = 20;
+
+    /**
+     * The longest key, name or address a caller can give, in characters.
+     */
+    public const int MAX_SHORT_TEXT = 255;
+
+    /**
      * Only for making creation keys. Changing it would forget every key already used.
      */
     private const string KEY_NAMESPACE = '5d0c6f0e-0f0b-4c55-9a53-6f2b8f6f3c1e';
@@ -65,6 +75,14 @@ class CreateIssueWithLinks
         #[\SensitiveParameter] ?string $reporterName = null,
         ?string $key = null,
     ): array {
+        self::ensureReporterIsNamed($reporterEmail, $reporterName);
+
+        if ($key !== null && trim($key) === '') {
+            throw ValidationException::withMessages([
+                'key' => "key can't be blank. Give your own text for this one issue, such as a report's number, or leave it out.",
+            ]);
+        }
+
         $creationKey = $key === null ? null : $this->creationKey($actor, $key);
 
         // Locks are taken in the order everything else takes them: project, issues, people. After a deadlock it's all tried
@@ -113,6 +131,23 @@ class CreateIssueWithLinks
 
             return ['issue' => $this->read($issue->id), 'created' => true, 'personAdded' => $personAdded];
         }, attempts: 3);
+    }
+
+    /**
+     * Refuse a blank address, which isn't the same as none, and a name with no address. No refusal repeats either, since
+     * the name could be an address too. handle() does this; a caller can do it sooner, to refuse in its own order.
+     *
+     * @throws ValidationException
+     */
+    public static function ensureReporterIsNamed(#[\SensitiveParameter] ?string $email, #[\SensitiveParameter] ?string $name): void
+    {
+        if ($email !== null && User::normaliseEmail($email) === '') {
+            throw ValidationException::withMessages(['reporter_email' => "reporter_email can't be blank. Leave it out for the usual reporter."]);
+        }
+
+        if ($name !== null && $email === null) {
+            throw ValidationException::withMessages(['reporter_name' => 'reporter_name needs reporter_email, which is how Hub finds a person. Give both, or neither.']);
+        }
     }
 
     /**
