@@ -106,7 +106,8 @@ class Initiative extends Model
     {
         return self::query()
             ->where('project_id', $project->id)
-            ->whereRaw('lower(name) = ?', [mb_strtolower($name)]);
+            // Postgres folds both sides, as the unique index does: PHP folds some letters another way.
+            ->whereRaw('lower(name) = lower(cast(? as text))', [$name]);
     }
 
     /**

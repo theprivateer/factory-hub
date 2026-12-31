@@ -4,6 +4,7 @@ use App\Actions\Initiatives\CreateInitiative;
 use App\Enums\InitiativeField;
 use App\Enums\InitiativeStatus;
 use App\Models\Initiative;
+use App\Models\InitiativeChange;
 use App\Models\Issue;
 use App\Models\Program;
 use App\Models\Project;
@@ -83,6 +84,15 @@ test('the same create sent again makes no second one, and says which has the nam
         ->toBe("HUB already has an initiative called Tea round. It's initiative {$id}: read it with get_initiative before you change it. Nothing was changed.");
 })->with(['the same' => ['Tea round'], 'in other capitals' => [' TEA ROUND ']]);
 
+test('a name that PHP and Postgres fold differently still says which has it', function () {
+    // PHP makes the last capital sigma of a word a final one, and Postgres doesn't.
+    toolData($this->token, 'create_initiative', ['project' => 'HUB', 'name' => 'ΟΔΟΣ']);
+    $id = Initiative::query()->sole()->id;
+
+    expect(($this->refused)('create_initiative', ['project' => 'HUB', 'name' => 'ΟΔΟΣ']))
+        ->toBe("HUB already has an initiative called ΟΔΟΣ. It's initiative {$id}: read it with get_initiative before you change it. Nothing was changed.");
+});
+
 test('a name taken since it was checked is refused the same way', function () {
     $twin = null;
     DB::listen(function (QueryExecuted $query) use (&$twin): void {
@@ -148,6 +158,34 @@ test('a taken name with a new status saves neither', function () {
 
     expect(($this->refused)('update_initiative', ['id' => $initiative->id, 'name' => 'paint', 'status' => 'Planned']))
         ->toBe('HUB already has an initiative called paint. Nothing was changed.');
+});
+
+test('update_initiative undoes the texts it saved when the status then fails', function () {
+    config(['app.debug' => false]);
+    $initiative = ($this->create)();
+    $failed = false;
+    InitiativeChange::creating(function (InitiativeChange $change) use (&$failed): void {
+        if ($change->field === InitiativeField::Status) {
+            $failed = true;
+
+            throw new RuntimeException('The status is not saved.');
+        }
+    });
+
+    $said = ($this->refused)('update_initiative', ['id' => $initiative->id, 'name' => 'Coffee round', 'summary' => 'Coffee.', 'status' => 'Planned']);
+
+    expect($failed)->toBeTrue()
+        ->and($said)->toBe('An internal server error occurred.');
+});
+
+test('a rename that only changes capitals is saved and listed', function () {
+    $initiative = ($this->create)();
+
+    $updated = toolData($this->token, 'update_initiative', ['id' => $initiative->id, 'name' => 'TEA Round']);
+
+    expect($updated['name'])->toBe('TEA Round')
+        ->and($updated['changes'])->toBe(['Name: "Tea round" to "TEA Round"'])
+        ->and($initiative->fieldChanges()->count())->toBe(1);
 });
 
 test('an empty summary removes it, and null keeps it', function () {

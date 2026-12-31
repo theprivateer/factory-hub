@@ -16,7 +16,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('start_upload')]
-#[Description('The first of three steps to upload a file, up to 25 MB. Get its size with wc -c < file and its SHA-256 with shasum -a 256 file, call this, run command, then call finish_upload with the id. In command, put the file\'s full path inside the first quotes in place of the one there: ~ doesn\'t expand inside them. Send every header given. Never add a token: the URL is signed, and a token may go to another company. The URL works for '.Upload::URL_MINUTES.' minutes. A file that\'s already uploaded comes back finished, with its markdown and nothing to run.')]
+#[Description('The first of three steps to upload a file, up to 25 MB. Get its size with wc -c < file and its SHA-256 with shasum -a 256 file, call this, run command, then call finish_upload with the id. In command, replace /path/to with the file\'s folder, keeping the quotes, and write an apostrophe in the folder as \'\\\'\'. Give the folder in full: ~ doesn\'t expand inside quotes. Send every header given. Never add a token: the URL is signed, and a token may go to another company. The URL works for '.Upload::URL_MINUTES.' minutes. A file that\'s already uploaded comes back finished, with its markdown and nothing to run.')]
 #[IsReadOnly(false)]
 #[IsDestructive(false)]
 #[IsIdempotent(false)]

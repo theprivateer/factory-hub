@@ -2,7 +2,7 @@
 
 namespace App\Mcp\Tools;
 
-use App\Actions\Uploads\IsWholeImage;
+use App\Actions\Uploads\ReadWholeImage;
 use App\Http\Resources\FileResource;
 use App\Models\Upload;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -108,17 +108,16 @@ class GetFile extends HubTool
             throw $this->refusal("{$upload->name} couldn't be read from storage. Try again, and if it still fails, tell someone who looks after Hub.");
         }
 
-        // It warns about some broken files, as well as returning false.
-        $found = @getimagesizefromstring($bytes);
+        $found = app(ReadWholeImage::class)->handle($bytes);
 
-        if ($found === false || $found[0] < 1 || $found[1] < 1 || ! app(IsWholeImage::class)->handle($bytes, $found['mime'])) {
+        if ($found === null) {
             return [null, null, "it's broken, or isn't the image its name says"];
         }
 
-        if (max($found[0], $found[1]) > self::IMAGE_MAX_SIDE) {
+        if (max($found['width'], $found['height']) > self::IMAGE_MAX_SIDE) {
             return [null, null, "it's over ".self::IMAGE_MAX_SIDE.' pixels on a side'];
         }
 
-        return [$bytes, $found['mime'], null];
+        return [$bytes, $found['type'], null];
     }
 }

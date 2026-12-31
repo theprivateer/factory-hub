@@ -12,13 +12,14 @@ use RuntimeException;
  * Stores a small file sent as base64, for a client that can't PUT it itself, and records it as a finished upload. The
  * name and type rules, and what counts as the same file, are StartUpload's.
  *
- * A file's contents are kept out of the trace of a logged error.
+ * A file's contents are kept out of the trace of a logged error: arguments that hold them are marked sensitive, and the
+ * disk is written to with traces keeping no arguments.
  *
  * Don't call it inside a transaction that may roll back: the record would go and the file stay.
  */
 class StoreBase64File
 {
-    public function __construct(private StartUpload $startUpload, private IsWholeImage $isWholeImage) {}
+    public function __construct(private StartUpload $startUpload, private ReadWholeImage $readWholeImage) {}
 
     /**
      * Both checks are for a file that may have been damaged on the way, and are made before anything is saved.
@@ -38,8 +39,8 @@ class StoreBase64File
             ]);
         }
 
-        if ($wholeImage && $this->namesAnImage($name) && ! $this->isAWholeImage($bytes)) {
-            throw $this->refused('This image is broken or cut short. Encode it again and send all of it.');
+        if ($wholeImage && $this->namesAnImage($name) && $this->readWholeImage->handle($bytes) === null) {
+            throw $this->refused("This file is broken or cut short, or isn't the image its name says. Check the file and its name, then send all of it again.");
         }
 
         return $this->store($actor, $name, $bytes);
@@ -59,7 +60,7 @@ class StoreBase64File
 
             if ($locked !== null && $locked->finished_at === null) {
                 // Both disks throw on failure, but a disk set not to would only return false.
-                if (! Upload::disk()->put($locked->path, $bytes, ['ContentType' => $locked->mime_type])) {
+                if (! $this->write($locked, $bytes)) {
                     throw new RuntimeException("The file couldn't be written to the disk.");
                 }
 
@@ -74,19 +75,26 @@ class StoreBase64File
     }
 
     /**
+     * The disk's own calls take the contents, and can't be marked sensitive. So an error thrown from inside them keeps no
+     * arguments in its trace. It's still logged, with its message and every call.
+     */
+    private function write(Upload $upload, #[\SensitiveParameter] string $bytes): bool
+    {
+        $ignoresArguments = (string) ini_set('zend.exception_ignore_args', '1');
+
+        try {
+            return Upload::disk()->put($upload->path, $bytes, ['ContentType' => $upload->mime_type]) !== false;
+        } finally {
+            ini_set('zend.exception_ignore_args', $ignoresArguments);
+        }
+    }
+
+    /**
      * Whether the name says it's an image, by the same ending StartUpload takes its type from.
      */
     private function namesAnImage(string $name): bool
     {
         return str_starts_with(Upload::TYPES[Upload::extensionOf(trim($name))] ?? '', 'image/');
-    }
-
-    private function isAWholeImage(#[\SensitiveParameter] string $bytes): bool
-    {
-        // It warns about some broken files, as well as returning false.
-        $found = @getimagesizefromstring($bytes);
-
-        return $found !== false && $found[0] > 0 && $found[1] > 0 && $this->isWholeImage->handle($bytes, $found['mime']);
     }
 
     /**

@@ -94,7 +94,11 @@ test('on R2 the command has every signed header, each quoted, and no token', fun
         ->and($data['headers'])->toHaveKey('Content-Type', 'image/png')->toHaveKey('x-amz-checksum-sha256', $checksum)
         ->and($data['command'])->toStartWith("curl -g -fT '/path/to/shot.png' ")
         ->toEndWith(" '{$data['url']}'")
-        ->and($response->getContent())->not->toContain($this->token, 'Authorization', 'Bearer');
+        // One at a time: several needles after `not` only fail when all of them are there.
+        ->and($response->getContent())
+        ->not->toContain($this->token)
+        ->not->toContain('Authorization')
+        ->not->toContain('Bearer');
 
     foreach ($data['headers'] as $name => $value) {
         expect($data['command'])->toContain(" -H '{$name}: {$value}' ");
@@ -158,6 +162,21 @@ test('upload_file stores the file and gives its Markdown, once however often it 
         ->and(Upload::query()->count())->toBe(1);
 });
 
+test('upload_file takes content longer than the other tools take as text', function () {
+    $bytes = str_repeat('a', 80_000);
+
+    $data = toolData($this->token, 'upload_file', ['name' => 'long.txt', 'content' => base64_encode($bytes)]);
+
+    expect(strlen(base64_encode($bytes)))->toBeGreaterThan(100_000)
+        ->and($data['size'])->toBe(80_000);
+});
+
+test('start_upload says how to write the path, apostrophes and all', function () {
+    $tools = collect(askHub($this->token, 'tools/list')->json('result.tools'))->keyBy('name');
+
+    expect($tools['start_upload']['description'])->toContain("replace /path/to with the file's folder, keeping the quotes, and write an apostrophe in the folder as '\\''.");
+});
+
 test('upload_file takes a file that is not an image as it is', function () {
     $data = toolData($this->token, 'upload_file', ['name' => 'notes.md', 'content' => base64_encode('# Notes')]);
 
@@ -181,8 +200,9 @@ test('upload_file refuses a damaged or wrong file, saves nothing and does not re
 })->with([
     'the wrong size' => ['shot.png', fn (string $png): string => base64_encode($png), ['size' => 1], 'The size given is 1 bytes, but the content decodes to 70.'],
     'a size that is not one' => ['shot.png', fn (string $png): string => base64_encode($png), ['size' => 'big'], "\"big\" isn't a size."],
-    'a PNG cut short' => ['shot.png', fn (string $png): string => base64_encode(substr($png, 0, -8)), [], 'This image is broken or cut short. Encode it again and send all of it.'],
-    'text named .png' => ['shot.PNG', fn (): string => base64_encode('Some ordinary words.'), [], 'This image is broken or cut short.'],
+    'a PNG cut short' => ['shot.png', fn (string $png): string => base64_encode(substr($png, 0, -8)), [], "This file is broken or cut short, or isn't the image its name says. Check the file and its name, then send all of it again."],
+    'text named .png' => ['shot.PNG', fn (): string => base64_encode('Some ordinary words.'), [], "isn't the image its name says."],
+    'a bitmap named .png' => ['shot.png', fn (): string => base64_encode('BM'.str_repeat("\0", 12).pack('V', 40).pack('VV', 1, 1).pack('vv', 1, 24).str_repeat("\0", 24)), [], "isn't the image its name says."],
     'a data URL' => ['shot.png', fn (string $png): string => 'data:image/png;base64,'.base64_encode($png), [], "The content isn't valid base64."],
     'a kind that is not allowed' => ['page.html', fn (): string => base64_encode('<p>Some ordinary words.</p>'), [], 'A file needs a name ending in one of'],
 ]);

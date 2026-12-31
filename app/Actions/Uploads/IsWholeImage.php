@@ -13,7 +13,7 @@ class IsWholeImage
     /**
      * @param  string  $type  what the bytes start as: `image/png`, `image/jpeg`, `image/gif` or `image/webp`
      */
-    public function handle(string $bytes, string $type): bool
+    public function handle(#[\SensitiveParameter] string $bytes, string $type): bool
     {
         return match ($type) {
             'image/png' => str_contains($bytes, "IEND\xAE\x42\x60\x82"),

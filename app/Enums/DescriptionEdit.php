@@ -3,7 +3,7 @@
 namespace App\Enums;
 
 /**
- * The ways EditIssueDescription changes a description. Programs give these names.
+ * The ways ApplyDescriptionEdit changes a description, an issue's or an initiative's. Programs give these names.
  */
 enum DescriptionEdit: string
 {
