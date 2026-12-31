@@ -6,6 +6,7 @@ use App\Models\User;
 use Dom\Element;
 use Dom\HTMLDocument;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Routing\Route as RegisteredRoute;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
@@ -180,6 +181,19 @@ function askApi(?string $token, string $method, string $address, array $argument
         $arguments,
         [...($token === null ? [] : ['Authorization' => "Bearer {$token}"]), ...$headers],
     );
+}
+
+/**
+ * Every route under /api, from the router, so that a new one can't be missed.
+ *
+ * @return list<RegisteredRoute>
+ */
+function apiRoutes(): array
+{
+    return array_values(array_filter(
+        Route::getRoutes()->getRoutes(),
+        fn (RegisteredRoute $route): bool => str_starts_with($route->uri(), 'api'),
+    ));
 }
 
 function askHubWhoIAm(?string $token): TestResponse

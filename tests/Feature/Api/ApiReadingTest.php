@@ -143,17 +143,13 @@ test('as many queries are made for 50 issues as for one', function () {
     ($this->issues)(50)->each(fn (Issue $issue) => $issue->labels()->attach($label));
 
     $count = function (int $issues): int {
-        $queries = 0;
-        DB::listen(function () use (&$queries): void {
-            $queries++;
-        });
         DB::flushQueryLog();
         ($this->find)(['ids' => array_map(fn (int $number): string => "HUB-{$number}", range(1, $issues))])->assertJsonCount($issues, 'issues');
 
-        return $queries;
+        return count(DB::getQueryLog());
     };
+    DB::enableQueryLog();
 
-    // Each listener stays, so the first count is taken before the second is added.
     $forOne = $count(1);
     $forFifty = $count(50);
 

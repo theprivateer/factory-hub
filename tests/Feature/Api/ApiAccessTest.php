@@ -26,19 +26,6 @@ beforeEach(function () {
 });
 
 /**
- * Every route under /api, from the router, so that a new one can't be missed.
- *
- * @return list<ApiRoute>
- */
-function apiRoutes(): array
-{
-    return array_values(array_filter(
-        Route::getRoutes()->getRoutes(),
-        fn (ApiRoute $route): bool => str_starts_with($route->uri(), 'api'),
-    ));
-}
-
-/**
  * A route's address after /api/v1/, with an id where it takes one.
  */
 function apiAddress(ApiRoute $route): string
