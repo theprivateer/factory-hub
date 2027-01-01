@@ -80,12 +80,13 @@ test('a copy that lands between the look-up and the insert makes no second recor
         ->and(GitHubDelivery::query()->sole()->handled_at)->not->toBeNull();
 });
 
-test('the record is locked while it is handled, so that another job for it waits', function () {
-    $levels = [];
+// One query for them all, in id order: locking the job's own record first could deadlock two jobs.
+test("all of a pull request's deliveries are locked together while one is handled, so that its jobs take turns", function () {
+    $locks = [];
     deliver(pullRequestPayload(), $this->id);
-    DB::listen(function (QueryExecuted $query) use (&$levels): void {
-        if (preg_match('/from "github_deliveries".* for update$/', $query->sql) === 1) {
-            $levels[] = DB::transactionLevel();
+    DB::listen(function (QueryExecuted $query) use (&$locks): void {
+        if (str_ends_with($query->sql, 'for update')) {
+            $locks[] = [$query->sql, $query->bindings, DB::transactionLevel()];
         }
     });
     // The tests run in a transaction of their own, and a lock taken only in that one would be let go at once.
@@ -93,7 +94,14 @@ test('the record is locked while it is handled, so that another job for it waits
 
     runQueueWorker();
 
-    expect($levels)->toBe([$outside + 1]);
+    // The queue's own locks are on `jobs`.
+    $locks = array_values(array_filter($locks, fn (array $lock): bool => str_contains($lock[0], 'github_deliveries')));
+
+    expect($locks)->toBe([[
+        'select * from "github_deliveries" where "repository_id" = ? and "number" = ? order by "id" asc for update',
+        [1001, 7],
+        $outside + 1,
+    ]]);
 });
 
 test('a delivery whose handling keeps failing is handled when it is sent again', function () {

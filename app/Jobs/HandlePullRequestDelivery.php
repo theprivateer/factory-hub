@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Actions\GitHub\LinkPullRequest;
 use App\Models\GitHubDelivery;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -29,18 +30,33 @@ class HandlePullRequestDelivery implements ShouldQueue
 
     public function __construct(public int $deliveryId) {}
 
-    public function handle(): void
+    public function handle(LinkPullRequest $linkPullRequest): void
     {
-        DB::transaction(function (): void {
-            // Locked, so that another job for the same delivery waits, then finds it handled.
-            $delivery = GitHubDelivery::query()->lockForUpdate()->find($this->deliveryId);
+        DB::transaction(function () use ($linkPullRequest): void {
+            $delivery = GitHubDelivery::query()->find($this->deliveryId);
+
+            if ($delivery === null) {
+                return;
+            }
+
+            // Every delivery of the pull request, so that its jobs take turns, even before it has a row of its own. Never
+            // lock this one alone first: two jobs could then deadlock.
+            $deliveries = GitHubDelivery::query()
+                ->where('repository_id', $delivery->repository_id)
+                ->where('number', $delivery->number)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            // Read again, as another job may have handled it, or it may have been cleared, while this one waited.
+            $delivery = $deliveries->find($this->deliveryId);
 
             if ($delivery === null || $delivery->handled_at !== null) {
                 return;
             }
 
             // What a delivery changes in Hub goes here, in this transaction, so that it happens once or not at all.
-            // Nothing yet: linking pull requests to issues is HUB-29.
+            $linkPullRequest->handle($delivery, $deliveries);
 
             $delivery->forceFill(['handled_at' => now()])->save();
         });

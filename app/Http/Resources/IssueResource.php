@@ -11,7 +11,8 @@ use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
  * An issue in full. It reads project, reporter, actor, latestDescriptionVersion, initiative, labels.group,
- * parent.project, children.project, both ends of the links with their projects, and comments_count, so load those first.
+ * parent.project, children.project, both ends of the links with their projects, pullRequests and comments_count, so load
+ * those first.
  *
  * @property-read Issue $resource
  */
@@ -51,8 +52,7 @@ class IssueResource extends JsonResource
             'parent' => $issue->parent === null ? null : (new IssueSummaryResource($issue->parent))->resolve(),
             'sub_issues' => IssueSummaryResource::collection($issue->children)->resolve(),
             'links' => self::linksOf($issue),
-            // Null, not [], until Hub keeps them: an empty list would say there are none.
-            'pull_requests' => null,
+            'pull_requests' => PullRequestResource::collection($issue->pullRequests)->resolve(),
             'files' => FileResource::listFor($issue->latestDescription(), $this->uploads),
             'branch' => $issue->branchName(),
             'comment_count' => (int) $issue->getAttribute('comments_count'),

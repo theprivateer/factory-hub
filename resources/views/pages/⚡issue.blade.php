@@ -771,6 +771,7 @@ new class extends Component
             'children.project',
             'outgoingLinks.relatedIssue.project',
             'incomingLinks.issue.project',
+            'pullRequests',
         ]);
 
         return $this->view()->title($this->pageTitle());
@@ -857,7 +858,9 @@ new class extends Component
             @endif
         @endforeach
 
-        {{-- GitHub's pull requests, with their state, go here once they're kept. --}}
+        @if ($issue->pullRequests->isNotEmpty())
+            <x-pull-request-list wire:key="pull-requests" :pull-requests="$issue->pullRequests" />
+        @endif
 
         <livewire:issue-comments :issue="$issue" key="comments" />
 

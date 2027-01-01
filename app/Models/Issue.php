@@ -70,6 +70,7 @@ use Illuminate\Validation\ValidationException;
  * @property-read DescriptionVersion|null $latestDescriptionVersion
  * @property-read Collection<int, IssueLink> $outgoingLinks
  * @property-read Collection<int, IssueLink> $incomingLinks
+ * @property-read Collection<int, PullRequest> $pullRequests
  */
 #[Fillable(['title', 'status', 'priority', 'reporter_id', 'initiative_id', 'parent_id'])]
 #[Hidden(['search'])]
@@ -389,6 +390,16 @@ class Issue extends Model
     public function labels(): BelongsToMany
     {
         return $this->belongsToMany(Label::class)->withTimestamps(updatedAt: false);
+    }
+
+    /**
+     * The GitHub pull requests that have named the issue, oldest first. LinkPullRequest adds them.
+     *
+     * @return BelongsToMany<PullRequest, $this>
+     */
+    public function pullRequests(): BelongsToMany
+    {
+        return $this->belongsToMany(PullRequest::class)->withTimestamps(updatedAt: false)->orderBy('pull_requests.id');
     }
 
     /**

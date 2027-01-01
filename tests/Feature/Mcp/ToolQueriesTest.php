@@ -9,6 +9,7 @@ use App\Models\Label;
 use App\Models\LabelGroup;
 use App\Models\Program;
 use App\Models\Project;
+use App\Models\PullRequest;
 use App\Models\Upload;
 use Illuminate\Support\Facades\DB;
 
@@ -59,6 +60,7 @@ test('get_issue makes no more queries for twenty of everything than for one, and
         Issue::factory()->create(['parent_id' => $issue->id]);
         $issue->labels()->attach(Label::factory()->inGroup(LabelGroup::factory()->create())->create());
         Comment::factory()->for($issue)->by(Program::query()->sole())->create();
+        $issue->pullRequests()->attach(PullRequest::factory()->create());
         $issue->forceFill(['description' => $issue->description.' /uploads/'.Upload::factory()->create()->id])->save();
     };
 

@@ -149,8 +149,8 @@ function expectUnreadable(array|string $payload, array $fields, ?string $id = DE
 
 const EVERY_FIELD = [
     'action', 'repository.id', 'repository.full_name', 'pull_request.number', 'pull_request.title', 'pull_request.body',
-    'pull_request.html_url', 'pull_request.head.ref', 'pull_request.state', 'pull_request.draft', 'pull_request.merged',
-    'pull_request.updated_at',
+    'pull_request.html_url', 'pull_request.head.ref', 'pull_request.head.repo', 'pull_request.state', 'pull_request.draft',
+    'pull_request.merged', 'pull_request.updated_at',
 ];
 
 test('a signed body that cannot be read is refused', function (string $body) {
@@ -186,6 +186,9 @@ test('a field of the wrong type is refused', function (string $field, mixed $val
     ['pull_request.body', 5],
     ['pull_request.html_url', 'javascript:alert(1)'],
     ['pull_request.head.ref', 5],
+    ['pull_request.head.repo', 'example/demo'],
+    ['pull_request.head.repo.id', '1001'],
+    ['pull_request.head.repo.id', null],
     ['pull_request.state', 'merged'],
     ['pull_request.draft', 0],
     ['pull_request.merged', 'false'],
@@ -195,7 +198,7 @@ test('a field of the wrong type is refused', function (string $field, mixed $val
 
 // Both are put into the body as text, since json_encode() can't write either.
 test('a number too big to store is refused', function () {
-    $body = str_replace('"id":1001,', '"id":99999999999999999999,', json_encode(pullRequestPayload()), $replaced);
+    $body = str_replace('"repository":{"id":1001,', '"repository":{"id":99999999999999999999,', json_encode(pullRequestPayload()), $replaced);
 
     expect($replaced)->toBe(1);
     expectUnreadable($body, ['repository.id']);
@@ -210,6 +213,28 @@ test('a body nested deeper than PHP reads is refused', function () {
 test('a delivery id that is missing or not a UUID is refused', function (?string $id) {
     expectUnreadable(pullRequestPayload(), ['delivery_id'], $id ?? '', $id === null ? ['X-GitHub-Delivery' => null] : []);
 })->with(['missing' => [null], 'empty' => [''], 'not a UUID' => ["secret'; --"]]);
+
+test('a null merged is taken as not merged', function (string $action) {
+    deliver(pullRequestPayload(['action' => $action, 'pull_request.merged' => null]))->assertStatus(202);
+
+    expect(GitHubDelivery::query()->sole()->merged)->toBeFalse();
+})->with(['opened', 'edited']);
+
+test('a pull request from another repository is ignored, and nothing of it is kept or logged', function (string $path, mixed $value) {
+    deliver(pullRequestPayload([$path => $value]))
+        ->assertOk()
+        ->assertExactJson(['message' => "Ignored: the pull request isn't from a branch of this repository."]);
+
+    expectNothingKept();
+    expect($this->logged)->toBe([]);
+})->with([
+    'a fork' => ['pull_request.head.repo.id', 1002],
+    'one that is gone' => ['pull_request.head.repo', null],
+]);
+
+test("a repository that is itself a fork has its own branches' pull requests accepted", function () {
+    deliver(pullRequestPayload(['pull_request.head.repo.fork' => true]))->assertStatus(202);
+});
 
 test('text is kept as it is sent', function (string $field, string $column, ?string $sent, ?string $kept) {
     deliver(pullRequestPayload([$field => $sent]))->assertStatus(202);
