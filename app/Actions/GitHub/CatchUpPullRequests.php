@@ -87,7 +87,8 @@ class CatchUpPullRequests
         }
 
         // Last, even after stopping early. If another pull request that fixes the same issue was closed while Hub was
-        // down, Hub has to know that first, or it would leave the issue open for good.
+        // down, Hub has to know that first, or that one holds the issue open for good. This helps only when this run
+        // reads the closed one before it stops: otherwise the issue has to be moved by hand (docs/github-app.md).
         foreach ($merged as $place => [$name, $reading]) {
             $results[$place] = $this->apply($name, $reading);
         }
