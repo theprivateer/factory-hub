@@ -16,6 +16,9 @@ return [
 
     'github' => [
         'webhook_secret' => env('GITHUB_WEBHOOK_SECRET'),
+        'app_client_id' => env('GITHUB_APP_CLIENT_ID'),
+        // The PEM file as one line of base64 (docs/github-app.md, step 4).
+        'app_private_key' => env('GITHUB_APP_PRIVATE_KEY'),
     ],
 
     'mailgun' => [

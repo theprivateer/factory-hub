@@ -18,19 +18,13 @@ use Illuminate\Support\Facades\DB;
 class AcceptDelivery
 {
     /**
-     * @param  array{action: string, repository_id: int, repository_name: string, number: int, title: string, body: string|null, url: string, head_branch: string, state: string, draft: bool, merged: bool, pull_request_updated_at: CarbonImmutable}  $pullRequest
+     * @param  array{action: string, repository_id: int, repository_name: string, number: int, title: string, body: string|null, url: string, head_branch: string, state: string, draft: bool, merged: bool, pull_request_updated_at: CarbonImmutable}  $pullRequest  the action, with ReadPullRequestPayload's values
      * @return bool whether it was queued, rather than handled already
      */
     public function handle(string $deliveryId, array $pullRequest): bool
     {
-        // Postgres can't store a NUL.
-        $values = array_map(
-            fn (mixed $value): mixed => is_string($value) ? str_replace("\0", '', $value) : $value,
-            $pullRequest,
-        );
-
-        return DB::transaction(function () use ($deliveryId, $values): bool {
-            $delivery = GitHubDelivery::query()->firstOrCreate(['delivery_id' => $deliveryId], $values);
+        return DB::transaction(function () use ($deliveryId, $pullRequest): bool {
+            $delivery = GitHubDelivery::query()->firstOrCreate(['delivery_id' => $deliveryId], $pullRequest);
 
             if ($delivery->handled_at !== null) {
                 return false;

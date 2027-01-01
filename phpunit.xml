@@ -34,6 +34,8 @@
         <env name="FILES_R2_BUCKET" value=""/>
         <env name="R2_ENDPOINT" value=""/>
         <env name="GITHUB_WEBHOOK_SECRET" value=""/>
+        <env name="GITHUB_APP_CLIENT_ID" value=""/>
+        <env name="GITHUB_APP_PRIVATE_KEY" value=""/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>

@@ -13,20 +13,28 @@ use Illuminate\Support\Facades\DB;
  * Links a pull request to the issues a delivery names, keeps its details and which of the issues it says it fixes, and
  * has CloseFixedIssues close those when it has just merged. Nothing is kept of one that has never named an issue.
  *
- * Call it inside a transaction with all the pull request's deliveries locked, which is what makes its jobs take turns.
+ * The delivery may be a reading of the pull request as GitHub has it now, which is never saved (CatchUpPullRequests). The
+ * rules are the same for both.
+ *
+ * Call it inside a transaction with all the pull request's deliveries locked (GitHubDelivery::lockAllOf()), which makes
+ * its jobs take turns. It then locks the pull request's own row, for a reading of one with no deliveries stored, and then
+ * issues. Keep to that order, or two could deadlock.
  */
 class LinkPullRequest
 {
     public function __construct(private FindNamedIssues $findNamedIssues, private CloseFixedIssues $closeFixedIssues) {}
 
     /**
-     * @param  Collection<int, GitHubDelivery>  $deliveries  every stored one of the pull request, including `$delivery`
+     * @param  Collection<int, GitHubDelivery>  $deliveries  every stored one of the pull request, and `$delivery`
+     * @return bool whether Hub keeps the pull request, rather than it never having named an issue
      */
-    public function handle(GitHubDelivery $delivery, Collection $deliveries): void
+    public function handle(GitHubDelivery $delivery, Collection $deliveries): bool
     {
+        // Locked before its state is read, or a merge saved in between would look new here and close an issue again.
         $pullRequest = PullRequest::query()
             ->where('repository_id', $delivery->repository_id)
             ->where('number', $delivery->number)
+            ->lockForUpdate()
             ->first();
         $before = $pullRequest?->state;
 
@@ -38,7 +46,7 @@ class LinkPullRequest
         $ids = $this->ids([...$found['named'], ...$decided['named']]);
 
         if ($pullRequest === null && $ids === []) {
-            return;
+            return false;
         }
 
         $pullRequest ??= new PullRequest(['repository_id' => $delivery->repository_id, 'number' => $delivery->number]);
@@ -60,6 +68,8 @@ class LinkPullRequest
         if ($hasJustMerged) {
             $this->closeFixedIssues->handle($pullRequest);
         }
+
+        return true;
     }
 
     /**
@@ -76,15 +86,15 @@ class LinkPullRequest
             return null;
         }
 
-        return $deliveries->where('merged', true)->sortBy([['pull_request_updated_at', 'asc'], ['id', 'asc']])->first() ?? $newest;
+        return $deliveries->where('merged', true)->sortBy($this->age(...))->first() ?? $newest;
     }
 
     /**
      * Whether this is when Hub learns of the merge, which is the only time it closes issues: one reopened after that stays
      * open, whatever else comes for the same pull request.
      *
-     * With no row before, it may be an old merge that Hub had no use for until an edit named an issue. Only the merge's own
-     * delivery, still unhandled, shows that it's new.
+     * With no row before, it may be an old merge that Hub had no use for until an edit named an issue, or that a reading
+     * has only now brought in. Only the merge's own delivery, still unhandled, shows that it's new.
      *
      * @param  PullRequestState|null  $before  null when it had no row
      * @param  Collection<int, GitHubDelivery>  $deliveries
@@ -128,13 +138,22 @@ class LinkPullRequest
     }
 
     /**
-     * Of two from the same second, the last to arrive is the newer.
-     *
      * @param  Collection<int, GitHubDelivery>  $deliveries
      */
     private function newest(Collection $deliveries): GitHubDelivery
     {
-        return $deliveries->sortBy([['pull_request_updated_at', 'desc'], ['id', 'desc']])->firstOrFail();
+        return $deliveries->sortByDesc($this->age(...))->firstOrFail();
+    }
+
+    /**
+     * What to sort deliveries by, the oldest first. Of two from the same second, the last to arrive is the newer, and a
+     * reading, which has no id, came after them all.
+     *
+     * @return array{int, int}
+     */
+    private function age(GitHubDelivery $delivery): array
+    {
+        return [$delivery->pull_request_updated_at->getTimestamp(), $delivery->exists ? $delivery->id : PHP_INT_MAX];
     }
 
     private function isOlder(GitHubDelivery $delivery, PullRequest $pullRequest): bool
