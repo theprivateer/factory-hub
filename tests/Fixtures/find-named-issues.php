@@ -13,4 +13,4 @@ require __DIR__.'/../../vendor/autoload.php';
 $app = require __DIR__.'/../../bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
 
-echo count($app->make(FindNamedIssues::class)->identifiers('', stream_get_contents(STDIN), 'main'));
+echo json_encode(array_map(count(...), $app->make(FindNamedIssues::class)->identifiers('', stream_get_contents(STDIN), 'main')));

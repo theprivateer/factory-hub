@@ -1,6 +1,6 @@
 # Hub's GitHub App
 
-GitHub tells Hub about pull requests through a GitHub App, which sends them to `/webhooks/github`. There are two apps: **Hub**, for the hosted site, and **Hub (dev)**, for trying it on a development site through a tunnel. Hub uses them to link pull requests to its issues ([below](#linking-pull-requests-to-issues)).
+GitHub tells Hub about pull requests through a GitHub App, which sends them to `/webhooks/github`. There are two apps: **Hub**, for the hosted site, and **Hub (dev)**, for trying it on a development site through a tunnel. Hub uses them to link pull requests to its issues ([below](#linking-pull-requests-to-issues)), and to close an issue once the pull requests that fix it have merged ([below](#closing-issues)).
 
 The names and addresses here are made up. GitHub's own pages may word things differently. Anything marked (**check**) hasn't been confirmed there yet.
 
@@ -102,7 +102,7 @@ php artisan queue:retry <id>
 
 ## Linking pull requests to issues
 
-The worker links a pull request to each issue it names. An issue's page and the `get_issue` tool show its pull requests, each with its repository, number, title, link and state (draft, open, merged or closed). Nothing else about the issue changes, and its history doesn't mention them.
+The worker links a pull request to each issue it names. An issue's page and the `get_issue` tool show its pull requests, each with its repository, number, title, link, state (draft, open, merged or closed) and whether it says it fixes the issue. Linking changes nothing else about the issue, and its history doesn't mention it. Only a merge can change the issue ([below](#closing-issues)).
 
 A pull request names an issue by the project's key and the issue's number, so renaming the issue changes nothing. For HUB-5:
 
@@ -119,3 +119,38 @@ A pull request names an issue by the project's key and the issue's number, so re
 - A pull request from a fork, or whose source repository has gone, is ignored: nothing of it is kept.
 - Nothing is kept of a pull request that has never named an issue. One that has named one stays, with its title, after its deliveries are deleted.
 - Deliveries handled before Hub linked pull requests aren't gone over again. Any new delivery for the pull request links it.
+
+## Closing issues
+
+When a pull request that says `Fixes HUB-5` merges, HUB-5 moves to Done, unless another pull request that says it fixes HUB-5 is still open or a draft. Then it moves when the last of them merges. Nothing else on GitHub changes an issue's status.
+
+A pull request says it fixes an issue with `Fixes`, `Closes` or `Resolves`, in any case, then a colon if you like, then a space and the id, in its title or description:
+
+| Counts | Doesn't count |
+|---|---|
+| `Fixes HUB-5`, `closes: HUB-5`, `**Resolves HUB-5**` | `Fix HUB-5`, `Fixed HUB-5`, `Fixes the leak in HUB-5` |
+| `Fixes HUB-5, closes HUB-6`: both | `Fixes HUB-5 and HUB-6`: HUB-5 only |
+| `It never closes HUB-5`, as Hub doesn't understand "never" | The branch's name, code and raw HTML |
+| | Formatting or a new line between the word and the id, such as `Fixes **HUB-5**` or `Fixes [HUB-5](…)` |
+
+- **Only pull requests that say they fix the issue matter.** One that just mentions it neither closes it nor keeps it open. Nor does one closed without merging.
+- **A merge into any branch counts,** not only into `main`.
+- **Any open status moves to Done,** Triage and Backlog included. An issue that's Done, Canceled or Duplicate already is left alone, and so are the issue's parent and sub-issues.
+- **What the pull request says when it merges is what counts.** Before then, an edit can add or remove `Fixes`. After it, an edit can still link an issue, but doesn't close it.
+- **If Hub has the pull request but missed its merge,** the next delivery that says it has merged counts instead. What the pull request says in that delivery decides, edits made after the merge included, and it closes the issue. Redelivering the merge after that changes nothing.
+- **Each merge closes an issue once.** If you reopen the issue, only another pull request that fixes it, merging later, closes it again.
+- **Closing or editing the last pull request that kept an issue open doesn't close the issue,** even if the others have merged. Move it by hand.
+
+The history says that GitHub made the change. "GitHub" is a program that Hub makes the first time it closes an issue, and from then on it's listed in Admin with the others. It needs no token, so leave it without one. If there's a program with that name already, in any case, Hub uses it.
+
+### When an issue doesn't close
+
+Look at the pull requests on the issue's page:
+
+| What it shows | Why | What to do |
+|---|---|---|
+| "Fixes · Open" or "Fixes · Draft" on one | It's waiting for that one. | Merge it, or move the issue by hand. |
+| "Merged", without "Fixes" | It didn't say it fixes the issue when it merged, it merged before Hub kept this, or the issue was made after the merge. | Move the issue by hand. |
+| "Fixes · Open", but it has merged on GitHub | Hub hasn't had or handled the delivery. | Check the worker, then the delivery (steps 6 and 8). |
+| "Fixes · Merged" on all that fix it, or "Fixes · Closed" on some | The issue was reopened after the merge, the last one that kept it open was closed or edited, Hub first heard of the pull request after it merged, or the issue was made after the merge and the pull request was edited later to name it. | Move the issue by hand. |
+| The pull request isn't there | It doesn't name the issue, or Hub hasn't had or handled the delivery. | Check its text against the tables above, then the delivery (step 8). |

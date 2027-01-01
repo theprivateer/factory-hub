@@ -25,12 +25,15 @@ class LinkIssueIdentifiers
     public const int MAX_LINKS = 500;
 
     /**
-     * An identifier that isn't part of something longer, such as a branch name, a file name or `P-HUB-35`.
-     * FindNamedIssues goes by it too.
+     * An identifier that isn't part of something longer, such as a branch name, a file name or `P-HUB-35`. It's for a
+     * pattern with `/` around it and the `u` flag: PATTERN here, and FindNamedIssues' own.
      */
-    public const string PATTERN = '/(?<![\p{L}\p{M}\p{N}_\/\-])(?<![\p{L}\p{M}\p{N}_]\.)'
+    public const string IDENTIFIER = '(?<![\p{L}\p{M}\p{N}_\/\-])(?<![\p{L}\p{M}\p{N}_]\.)'
         .'[A-Z][A-Z0-9]{1,4}-[1-9][0-9]*+'
-        .'(?![\p{L}\p{M}\p{N}_]|[\-\/.][\p{L}\p{M}\p{N}_])/u';
+        .'(?![\p{L}\p{M}\p{N}_]|[\-\/.][\p{L}\p{M}\p{N}_])';
+
+    /** FindNamedIssues goes by it too. */
+    public const string PATTERN = '/'.self::IDENTIFIER.'/u';
 
     private int $links = 0;
 

@@ -393,13 +393,14 @@ class Issue extends Model
     }
 
     /**
-     * The GitHub pull requests that have named the issue, oldest first. LinkPullRequest adds them.
+     * The GitHub pull requests that have named the issue, oldest first, each with whether it says it fixes the issue
+     * (PullRequest::fixesIssue()). LinkPullRequest adds them.
      *
      * @return BelongsToMany<PullRequest, $this>
      */
     public function pullRequests(): BelongsToMany
     {
-        return $this->belongsToMany(PullRequest::class)->withTimestamps(updatedAt: false)->orderBy('pull_requests.id');
+        return $this->belongsToMany(PullRequest::class)->withPivot('fixes')->withTimestamps(updatedAt: false)->orderBy('pull_requests.id');
     }
 
     /**

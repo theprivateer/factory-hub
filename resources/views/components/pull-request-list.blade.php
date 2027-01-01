@@ -1,7 +1,8 @@
 @props(['pullRequests'])
 
-{{-- An issue's GitHub pull requests, each with its repository and number, title and state, in the style of x-issue-list.
-     On a phone the repository goes above the title, which a long name would squeeze. Their text is written outside Hub. --}}
+{{-- An issue's GitHub pull requests, each with its repository and number, title, whether it says it fixes the issue, and
+     state, in the style of x-issue-list. On a phone the repository goes above the title, which a long name would squeeze.
+     Their text is written outside Hub. --}}
 <section {{ $attributes->class('space-y-2') }}>
     <flux:heading level="2">{{ __('Pull requests') }}</flux:heading>
 
@@ -14,7 +15,7 @@
                         <flux:link :href="$pullRequest->url" variant="ghost">{{ $pullRequest->title }}</flux:link>
                     </span>
                 </div>
-                <span class="shrink-0 text-zinc-500 dark:text-zinc-400">{{ $pullRequest->state->label() }}</span>
+                <span class="shrink-0 text-zinc-500 dark:text-zinc-400">{{ $pullRequest->fixesIssue() ? __('Fixes').' · ' : '' }}{{ $pullRequest->state->label() }}</span>
             </li>
         @endforeach
     </ul>

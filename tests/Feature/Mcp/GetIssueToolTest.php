@@ -68,11 +68,11 @@ test('an issue comes with every field filled, for a program and for a person', f
         PullRequest::factory()->create([
             'number' => 7, 'title' => 'Stop the leak', 'state' => PullRequestState::Merged,
             'url' => 'https://github.example.com/example/demo/pull/7',
-        ])->id,
+        ])->id => ['fixes' => true],
         PullRequest::factory()->create([
             'repository_id' => 1002, 'repository_name' => 'example/demo-app', 'number' => 3, 'title' => 'Show the leak',
             'state' => PullRequestState::Draft, 'url' => 'https://github.example.com/example/demo-app/pull/3',
-        ])->id,
+        ])->id => ['fixes' => false],
     ]);
 
     $this->travelTo('2026-12-29 08:00:00');
@@ -100,8 +100,8 @@ test('an issue comes with every field filled, for a program and for a person', f
         'sub_issues' => [summaryOf($child)],
         'links' => ['related' => [], 'blocks' => [], 'blocked_by' => [], 'duplicate_of' => [], 'duplicated_by' => []],
         'pull_requests' => [
-            ['repo' => 'example/demo', 'number' => 7, 'title' => 'Stop the leak', 'state' => 'merged', 'url' => 'https://github.example.com/example/demo/pull/7'],
-            ['repo' => 'example/demo-app', 'number' => 3, 'title' => 'Show the leak', 'state' => 'draft', 'url' => 'https://github.example.com/example/demo-app/pull/3'],
+            ['repo' => 'example/demo', 'number' => 7, 'title' => 'Stop the leak', 'state' => 'merged', 'url' => 'https://github.example.com/example/demo/pull/7', 'fixes' => true],
+            ['repo' => 'example/demo-app', 'number' => 3, 'title' => 'Show the leak', 'state' => 'draft', 'url' => 'https://github.example.com/example/demo-app/pull/3', 'fixes' => false],
         ],
         'files' => [['id' => $upload->id, 'name' => 'shot.png', 'mime_type' => 'image/png', 'size' => 48211, 'url' => url("/uploads/{$upload->id}")]],
         'branch' => 'feature/hub-12-the-kettle-leaks',
