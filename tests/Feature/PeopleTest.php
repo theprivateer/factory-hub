@@ -1,10 +1,14 @@
 <?php
 
 use App\Enums\Role;
+use App\Models\Label;
 use App\Models\LoginToken;
+use App\Models\Program;
+use App\Models\Project;
 use App\Models\User;
 use App\Notifications\SignInLink;
 use Database\Seeders\DatabaseSeeder;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Schema;
@@ -84,4 +88,22 @@ test('the seeder skips the admin when no email is set', function () {
     $this->seed(DatabaseSeeder::class);
 
     expect(User::pluck('email')->all())->toBe(['test@example.com']);
+});
+
+test('in production the seeder makes only the configured admin, with the projects, labels and programs', function () {
+    config(['hub.admin.name' => 'Ada Admin', 'hub.admin.email' => 'ada@example.com']);
+    $environment = app()->environment();
+    app()->instance('env', 'production');
+
+    try {
+        // As on the server: $this->seed() gives no --force, so in production it would stop to ask.
+        expect(Artisan::call('db:seed', ['--force' => true]))->toBe(0);
+    } finally {
+        app()->instance('env', $environment);
+    }
+
+    expect(User::pluck('email')->all())->toBe(['ada@example.com'])
+        ->and(Project::count())->toBeGreaterThan(0)
+        ->and(Label::count())->toBeGreaterThan(0)
+        ->and(Program::count())->toBeGreaterThan(0);
 });

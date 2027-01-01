@@ -66,7 +66,7 @@ The names here are made up. Cloudflare's, Forge's and other tools' wording may d
    ```
 
 8. `php artisan schedule:list` should show two backups, two clear-outs and the check. The scheduler has to be running every minute.
-9. **Have something outside Hub watch the scheduler,** such as Forge's heartbeats (**check**). If the scheduler, the server or the database stops, there are no backups and no check, and Hub can't say so.
+9. **Have something outside Hub watch the scheduler,** such as Forge's heartbeats, set up as [the deploying guide's heartbeat step](deploying.md#11-the-scheduler-and-its-heartbeat) says (**check**). If the scheduler, the server or the database stops, there are no backups and no check, and Hub can't say so.
 
 Leave `BACKUP_DISK` empty everywhere else. A second copy of Hub using the same bucket would clear out production's backups.
 

@@ -312,6 +312,20 @@ test('the nightly backup holds the database, the Passport keys and the finished 
         ->and(sentBackupMail())->toBe([]);
 });
 
+// As on a server whose releases share one storage folder, which each reaches through a link.
+test('a nightly backup through a linked storage folder has the same names, and no path of the server', function () {
+    rename("{$this->temporary}/storage", "{$this->temporary}/shared");
+    symlink("{$this->temporary}/shared", "{$this->temporary}/storage");
+    loadBackupConfig();
+
+    expect(runTestBackup())->toBe(0, Artisan::output());
+
+    $files = ['app/private/files/uploads/finished.png', dumpInZip(), 'oauth-private.key', 'oauth-public.key'];
+    sort($files);
+
+    expect(filesInZip(openBackup('hub')))->toBe($files);
+});
+
 test('the hourly backup goes in its own folder and holds only the database', function () {
     expect(runHourlyTestBackup())->toBe(0, Artisan::output())
         ->and(backupsOnDisk('hub'))->toBe([]);

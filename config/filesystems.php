@@ -63,6 +63,8 @@ return [
             'use_path_style_endpoint' => true,
             'request_checksum_calculation' => 'when_required',
             'response_checksum_validation' => 'when_required',
+            // The SDK sets no limit of its own. These are seconds for each try, and three tries end within a minute.
+            'http' => ['connect_timeout' => 5, 'timeout' => 15],
             'throw' => true,
             'report' => false,
         ],
@@ -80,6 +82,8 @@ return [
             'use_path_style_endpoint' => true,
             'request_checksum_calculation' => 'when_required',
             'response_checksum_validation' => 'when_required',
+            // Longer than the files disk's, as one request can carry 16 MB of a backup.
+            'http' => ['connect_timeout' => 5, 'timeout' => 120],
             'throw' => true,
             'report' => false,
         ],

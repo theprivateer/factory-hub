@@ -7,6 +7,7 @@ use App\Actions\Uploads\ClearAbandonedUploads;
 use App\Models\GitHubDelivery;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schedule;
 
 Artisan::command('inspire', function () {
@@ -61,4 +62,15 @@ if (config('backup.backup.destination.disks') !== []) {
     Schedule::command('backup:monitor')
         ->dailyAt('23:00')
         ->name('check-backups');
+}
+
+// Keep it last, so that a minute's other tasks come first. Backups do nothing in maintenance mode, and neither does this,
+// so that the missed pings say so.
+if ($heartbeatUrl = config('hub.heartbeat_url')) {
+    Schedule::call(function (): void {
+        DB::select('select 1');
+    })
+        ->everyMinute()
+        ->name('heartbeat')
+        ->pingOnSuccess($heartbeatUrl);
 }
