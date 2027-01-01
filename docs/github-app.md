@@ -152,5 +152,5 @@ Look at the pull requests on the issue's page:
 | "Fixes · Open" or "Fixes · Draft" on one | It's waiting for that one. | Merge it, or move the issue by hand. |
 | "Merged", without "Fixes" | It didn't say it fixes the issue when it merged, it merged before Hub kept this, or the issue was made after the merge. | Move the issue by hand. |
 | "Fixes · Open", but it has merged on GitHub | Hub hasn't had or handled the delivery. | Check the worker, then the delivery (steps 6 and 8). |
-| "Fixes · Merged" on all that fix it, or "Fixes · Closed" on some | The issue was reopened after the merge, the last one that kept it open was closed or edited, or Hub first heard of the pull request after it merged. | Move the issue by hand. |
+| "Fixes · Merged" on all that fix it, or "Fixes · Closed" on some | The issue was reopened after the merge, the last one that kept it open was closed or edited, Hub first heard of the pull request after it merged, or the issue was made after the merge and the pull request was edited later to name it. | Move the issue by hand. |
 | The pull request isn't there | It doesn't name the issue, or Hub hasn't had or handled the delivery. | Check its text against the tables above, then the delivery (step 8). |
