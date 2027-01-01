@@ -131,7 +131,7 @@ php artisan github:catch-up
 
 It asks GitHub for every pull request that Hub shows as open or a draft, and links it and closes issues by the same rules as a delivery. So a merge that Hub missed usually closes its issue on the next run. It needs the two settings from step 4. With neither, the scheduler skips it and says nothing.
 
-**The first run may close several issues at once,** from all the merges Hub has missed so far. Any run can close an issue you reopened by hand, if the pull request that fixes it merged and Hub never heard.
+**The first run may close several issues at once,** from all the merges Hub has missed of pull requests it shows as open or a draft. Any run can close an issue you reopened by hand, if the pull request that fixes it merged and Hub never heard.
 
 It's safe to run by hand, at any time and more than once. To read particular pull requests, whatever Hub shows, give their addresses:
 
@@ -164,7 +164,7 @@ It prints a line for each pull request that wasn't simply read, then how many of
 |---|---|---|
 | names no issue | Hub has never linked it, and keeps nothing of it. | Nothing, or check its text against the tables below. |
 | from a fork | Hub ignores those. | Nothing. |
-| not found | It's been deleted, or the app can't see its repository. | If it should, check where the app is installed (step 3). |
+| not found | It's been deleted, the app can't see its repository, or its repository was renamed and another took the old name. One that Hub shows as open stays open, and can keep an issue open. A scheduled run doesn't log it. | If the app should see it, check where it's installed (step 3). If its repository was renamed, give its address under the new name. If it's gone for good, [remove it from Hub](#one-that-fails-every-hour). |
 | not a pull request's address | It has to be like `https://github.com/example/demo/pull/7`. | Correct it. |
 | failed | The line says why. | See below. |
 | not tried | The run stopped first, and says why. | See below. |
@@ -180,7 +180,7 @@ It prints a line for each pull request that wasn't simply read, then how many of
 | "GitHub is having trouble" or "GitHub couldn't be reached" | Wait. The run stops after 3 pull requests in a row. |
 | "GitHub's limit is reached" | Wait until the time it gives. |
 | "Another repository has that name now" | See [below](#one-that-fails-every-hour). |
-| "Its repository doesn't belong to the account…" | If you gave its address, nothing: Hub only reads your own account's pull requests. Otherwise, see [below](#one-that-fails-every-hour). |
+| "Its repository doesn't belong to the account…" | If Hub shows it as open or a draft, see [below](#one-that-fails-every-hour). Otherwise, nothing: Hub only reads your own account's pull requests. |
 | "Hub couldn't save it" | Wait. If it goes on, look at the database. |
 | "GitHub's answer couldn't be read", "GitHub's answer to signing in couldn't be read", "GitHub gave an answer Hub has no use for" or "GitHub sent Hub to another address that it won't follow" | Wait. If it goes on, Hub's code needs a change. |
 
@@ -193,7 +193,7 @@ Two failures are about one pull request that Hub shows as open or a draft, and c
 - **"Another repository has that name now":** its repository was renamed, and another took the old name. Give its address under the new name, and Hub keeps that from then on. If its repository was deleted or moved to another account instead, remove it from Hub.
 - **"Its repository doesn't belong to the account…":** its repository moved to another account. Remove it from Hub.
 
-To remove one, first find its id in Hub, with the name and number that the run printed:
+To remove one of these, or one that's "not found" and gone for good, first find its id in Hub, with the name and number that the run printed:
 
 ```
 php artisan tinker --execute 'echo App\Models\PullRequest::query()->where("repository_name", "example/demo")->where("number", 7)->get(["id", "title", "state"])->toJson(JSON_PRETTY_PRINT);'
