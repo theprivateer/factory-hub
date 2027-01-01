@@ -62,6 +62,25 @@ expect()->extend('toBeOne', function () {
 */
 
 /**
+ * What a config file gives with these environment variables, which are put back afterwards.
+ *
+ * @param  string  $file  in config/
+ * @param  array<string, string>  $settings
+ * @return array<string, mixed>
+ */
+function configFileWith(string $file, array $settings): array
+{
+    $previous = array_intersect_key($_SERVER, $settings);
+    $_SERVER = [...$_SERVER, ...$settings];
+
+    try {
+        return require config_path($file);
+    } finally {
+        $_SERVER = [...array_diff_key($_SERVER, $settings), ...$previous];
+    }
+}
+
+/**
  * Keep files on the R2 disk, with made-up settings. Signing a URL needs no network; give a handler to answer requests.
  */
 function useR2Disk(?callable $handler = null): void

@@ -61,20 +61,12 @@ test('files go on the local disk unless FILES_DISK names another', function () {
 });
 
 test("the backups' disk is the files' R2 disk with a bucket and token of its own", function () {
-    $settings = [
+    $disks = configFileWith('filesystems.php', [
         'BACKUPS_R2_ACCESS_KEY_ID' => 'backups-key',
         'BACKUPS_R2_SECRET_ACCESS_KEY' => 'backups-secret',
         'BACKUPS_R2_BUCKET' => 'example-hub-backups',
         'R2_ENDPOINT' => 'https://example.r2.cloudflarestorage.com',
-    ];
-    $previous = array_intersect_key($_SERVER, $settings);
-    $_SERVER = [...$_SERVER, ...$settings];
-
-    try {
-        $disks = (require config_path('filesystems.php'))['disks'];
-    } finally {
-        $_SERVER = [...array_diff_key($_SERVER, $settings), ...$previous];
-    }
+    ])['disks'];
 
     expect($disks['backups_r2'])->toMatchArray([
         'key' => 'backups-key',

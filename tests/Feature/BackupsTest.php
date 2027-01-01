@@ -66,22 +66,13 @@ afterEach(function () {
  */
 function loadBackupConfig(array $settings = [], array $changes = []): void
 {
-    $settings = [
+    config(['backup' => configFileWith('backup.php', [
         'BACKUP_DISK' => 'backups_test',
         'BACKUP_ARCHIVE_PASSWORD' => BACKUP_TEST_PASSWORD,
         'BACKUP_MAIL_TO' => 'you@example.com',
         'MAIL_FROM_ADDRESS' => 'hub@example.com',
         ...$settings,
-    ];
-    $previous = array_intersect_key($_SERVER, $settings);
-    $_SERVER = [...$_SERVER, ...$settings];
-
-    try {
-        config(['backup' => require config_path('backup.php')]);
-    } finally {
-        $_SERVER = [...array_diff_key($_SERVER, $settings), ...$previous];
-    }
-
+    ])]);
     config($changes);
     Config::rebind();
     app(Kernel::class)->setArtisan(null);
@@ -147,6 +138,14 @@ function openBackup(string $folder): ZipArchive
     $zip->setPassword(BACKUP_TEST_PASSWORD);
 
     return $zip;
+}
+
+/**
+ * Where a backup's zip has the dump of the database.
+ */
+function dumpInZip(): string
+{
+    return 'db-dumps/postgresql-'.DB::connection()->getDatabaseName().'.sql';
 }
 
 /**
@@ -238,8 +237,7 @@ test('the nightly backup holds the database, the Passport keys and the finished 
     expect(runTestBackup())->toBe(0, Artisan::output());
 
     $zip = openBackup('hub');
-    $dump = 'db-dumps/postgresql-'.DB::connection()->getDatabaseName().'.sql';
-    $files = ['app/private/files/uploads/finished.png', $dump, 'oauth-private.key', 'oauth-public.key'];
+    $files = ['app/private/files/uploads/finished.png', dumpInZip(), 'oauth-private.key', 'oauth-public.key'];
     sort($files);
 
     expect(filesInZip($zip))->toBe($files)
@@ -263,10 +261,9 @@ test('the hourly backup goes in its own folder and holds only the database', fun
         ->and(backupsOnDisk('hub'))->toBe([]);
 
     $zip = openBackup('hub-hourly');
-    $dump = 'db-dumps/postgresql-'.DB::connection()->getDatabaseName().'.sql';
 
-    expect(filesInZip($zip))->toBe([$dump])
-        ->and($zip->statName($dump)['encryption_method'])->toBe(ZipArchive::EM_AES_256)
+    expect(filesInZip($zip))->toBe([dumpInZip()])
+        ->and($zip->statName(dumpInZip())['encryption_method'])->toBe(ZipArchive::EM_AES_256)
         ->and(leftInBackupTemp())->toBe([]);
 });
 
@@ -274,7 +271,7 @@ test('the hourly backup goes in its own folder and holds only the database', fun
 test('the dump creates every table, carries the migrations as data, and gives nothing an owner or a grant', function () {
     expect(runHourlyTestBackup())->toBe(0, Artisan::output());
 
-    $dump = openBackup('hub-hourly')->getFromName('db-dumps/postgresql-'.DB::connection()->getDatabaseName().'.sql');
+    $dump = openBackup('hub-hourly')->getFromName(dumpInZip());
     $tables = array_column(Schema::getTables('public'), 'name');
     $migrations = DB::table('migrations')->get();
 
