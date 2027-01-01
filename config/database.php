@@ -99,6 +99,13 @@ return [
             'sslmode' => env('DB_SSLMODE', 'prefer'),
             // Errors are logged, and the values can be people's addresses.
             'mask_bindings_in_exception_messages' => true,
+            // How backups run pg_dump. Without owners or grants, whoever restores owns the tables, whatever their name.
+            'dump' => [
+                // The folder pg_dump is in, when it isn't on the PATH.
+                'dump_binary_path' => (string) env('DB_DUMP_BINARY_PATH', ''),
+                'timeout' => 600,
+                'add_extra_option' => '--no-owner --no-privileges',
+            ],
         ],
 
         'sqlsrv' => [
