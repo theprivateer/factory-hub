@@ -2,6 +2,7 @@
 
 use App\Actions\Connections\ClearUnusedClients;
 use App\Actions\GitHub\ClearOldDeliveries;
+use App\Actions\GitHub\GitHubApp;
 use App\Actions\Uploads\ClearAbandonedUploads;
 use App\Models\GitHubDelivery;
 use Illuminate\Foundation\Inspiring;
@@ -29,3 +30,10 @@ Schedule::call(fn () => app(ClearOldDeliveries::class)->handle())
 Schedule::command('queue:prune-failed', ['--hours' => GitHubDelivery::KEPT_DAYS * 24])
     ->dailyAt('03:45')
     ->name('prune-failed-jobs');
+
+// Skipped when Hub has no GitHub App to read as. With only one of its two settings it runs, and fails, to say so.
+Schedule::command('github:catch-up')
+    ->hourlyAt(20)
+    ->name('catch-up-pull-requests')
+    ->withoutOverlapping(60)
+    ->skip(fn (GitHubApp $gitHub): bool => $gitHub->isNotSetUp());

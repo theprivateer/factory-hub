@@ -39,14 +39,7 @@ class HandlePullRequestDelivery implements ShouldQueue
                 return;
             }
 
-            // Every delivery of the pull request, so that its jobs take turns, even before it has a row of its own. Never
-            // lock this one alone first: two jobs could then deadlock.
-            $deliveries = GitHubDelivery::query()
-                ->where('repository_id', $delivery->repository_id)
-                ->where('number', $delivery->number)
-                ->orderBy('id')
-                ->lockForUpdate()
-                ->get();
+            $deliveries = GitHubDelivery::lockAllOf($delivery->repository_id, $delivery->number);
 
             // Read again, as another job may have handled it, or it may have been cleared, while this one waited.
             $delivery = $deliveries->find($this->deliveryId);

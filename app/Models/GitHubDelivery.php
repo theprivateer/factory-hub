@@ -5,6 +5,7 @@ namespace App\Models;
 use Carbon\CarbonImmutable;
 use Database\Factories\GitHubDeliveryFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
@@ -14,6 +15,9 @@ use Illuminate\Database\Eloquent\Model;
  *
  * Deliveries can come out of order. `pull_request_updated_at` says which is newer, to the second, and `id` is the order
  * they came in.
+ *
+ * CatchUpPullRequests also makes one of what it reads from GitHub's API, a reading, so that the same rules decide. That's
+ * never saved, so it has no `id` or `delivery_id`, and counts as the last to come.
  *
  * @property int $id
  * @property string $delivery_id GitHub's own id for it, the same each time it's sent
@@ -46,11 +50,31 @@ class GitHubDelivery extends Model
      */
     public const array ACTIONS = ['opened', 'edited', 'closed', 'reopened', 'ready_for_review', 'converted_to_draft'];
 
+    /** The action of a reading, which GitHub never sends. */
+    public const string READ = 'read';
+
     /** How long a delivery is kept, in days. GitHub can send one again for 3. */
     public const int KEPT_DAYS = 30;
 
     /** Laravel would make it `git_hub_deliveries`. */
     protected $table = 'github_deliveries';
+
+    /**
+     * Lock every stored delivery of a pull request, in id order, so that whatever handles them takes turns, even before
+     * the pull request has a row of its own. Call it inside a transaction and before any other lock. Never lock one alone
+     * first: two jobs could then deadlock.
+     *
+     * @return Collection<int, self>
+     */
+    public static function lockAllOf(int $repositoryId, int $number): Collection
+    {
+        return self::query()
+            ->where('repository_id', $repositoryId)
+            ->where('number', $number)
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+    }
 
     /**
      * Get the attributes that should be cast.

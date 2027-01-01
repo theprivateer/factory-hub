@@ -1,6 +1,6 @@
 # Hub's GitHub App
 
-GitHub tells Hub about pull requests through a GitHub App, which sends them to `/webhooks/github`. There are two apps: **Hub**, for the hosted site, and **Hub (dev)**, for trying it on a development site through a tunnel. Hub uses them to link pull requests to its issues ([below](#linking-pull-requests-to-issues)), and to close an issue once the pull requests that fix it have merged ([below](#closing-issues)).
+GitHub tells Hub about pull requests through a GitHub App, which sends them to `/webhooks/github`. There are two apps: **Hub**, for the hosted site, and **Hub (dev)**, for trying it on a development site through a tunnel. Hub uses them to link pull requests to its issues ([below](#linking-pull-requests-to-issues)), and to close an issue once the pull requests that fix it have merged ([below](#closing-issues)). Each hour Hub also asks GitHub about the pull requests it shows as open, in case it missed something ([below](#catching-up)).
 
 The names and addresses here are made up. GitHub's own pages may word things differently. Anything marked (**check**) hasn't been confirmed there yet.
 
@@ -47,7 +47,26 @@ Open the app's settings (**Edit**), then **Install App**.
 
 ## 4. The private key
 
-Hub doesn't use one yet. If GitHub won't install the app without one (**check**), generate it and keep it somewhere safe, never in the repository.
+Hub signs in to GitHub with it, to catch up with what it missed ([below](#catching-up)). Without it, everything else still works. Make one for each app, and never use the same one for both.
+
+1. On GitHub: **Settings**, **Developer settings**, **GitHub Apps**, **Edit** beside the app. Under **Credentials**, **Key pairs**, choose **New key**. A `.pem` file downloads. GitHub keeps only the public half, so it can't be downloaded again.
+2. Turn the file into one line of base64:
+
+   ```
+   openssl base64 -A -in <the downloaded file>
+   ```
+
+3. Put that line, and the app's client ID (**check** where it's shown: it should be on the app's settings page), in that Hub's `.env`, and nowhere in the repository:
+
+   ```
+   GITHUB_APP_CLIENT_ID=<the client ID>
+   GITHUB_APP_PRIVATE_KEY=<the line of base64>
+   ```
+
+4. Where the config is cached, run `php artisan config:cache` again.
+5. Delete the downloaded file.
+
+Anyone with the key can read every pull request the app can, private ones included. It doesn't expire. If it may have leaked, make a new one, put it in `.env` as above, and then delete the old one on GitHub. Do that straight away.
 
 ## 5. The tunnel, for Hub (dev)
 
@@ -66,16 +85,16 @@ Then clear the deliveries, which hold the titles and text of private pull reques
 php artisan tinker --execute 'App\Models\GitHubDelivery::query()->delete(); App\Models\PullRequest::query()->delete();'
 ```
 
-For the deliveries, you can leave `php artisan schedule:work` running instead, which deletes each one after 30 days. `composer dev` doesn't start it, and without it they stay for good.
+For the deliveries, you can leave `php artisan schedule:work` running instead, which deletes each one after 30 days. `composer dev` doesn't start it, and without it they stay for good. With step 4's settings, it also catches up each hour with any pull requests you haven't cleared.
 
 ## 6. The worker, on the server
 
 - Keep `QUEUE_CONNECTION=database`, and `DB_QUEUE_CONNECTION` unset. A delivery and its job are saved together only because both are in Hub's own database.
 - Keep a worker running: `php artisan queue:work database --queue=default`.
 - Run `php artisan queue:restart` in the deploy script, so the worker picks up new code.
-- Run Laravel's scheduler. Deliveries hold the titles and text of private pull requests, and it deletes them after 30 days, with failed jobs of the same age. The titles of pull requests linked to issues stay.
+- Run Laravel's scheduler. Deliveries hold the titles and text of private pull requests, and it deletes them after 30 days, with failed jobs of the same age. The titles of pull requests linked to issues stay. It also catches up each hour ([below](#catching-up)).
 
-With no worker, deliveries wait for up to 30 days, and are then deleted unhandled. While the site is down or in maintenance mode they fail, and have to be sent again (step 8).
+With no worker, deliveries wait for up to 30 days, and are then deleted unhandled. While the site is down or in maintenance mode they fail. Catching up covers most of those, and the rest have to be sent again (step 8).
 
 ## 7. Check it
 
@@ -91,7 +110,7 @@ Open a test pull request. On the app's **Advanced** page, **Recent deliveries** 
 
 ## 8. When one fails
 
-GitHub doesn't try again by itself. Under **Recent deliveries**, open the delivery and choose **Redeliver**, within 3 days. It's safe to send one twice: Hub handles each delivery once.
+GitHub doesn't try again by itself. If Hub already shows the pull request as open or a draft, it catches up within the hour and there's nothing to do. Otherwise, such as for one opened while Hub was down, send the delivery again. Under **Recent deliveries**, open the delivery and choose **Redeliver**, within 3 days. It's safe to send one twice: Hub handles each delivery once.
 
 If Hub answered 202 but the job then failed, which is after 5 tries over about 20 minutes, either redeliver it or run it again on the server:
 
@@ -99,6 +118,59 @@ If Hub answered 202 but the job then failed, which is after 5 tries over about 2
 php artisan queue:failed
 php artisan queue:retry <id>
 ```
+
+## Catching up
+
+At 20 past each hour, the scheduler runs:
+
+```
+php artisan github:catch-up
+```
+
+It asks GitHub for every pull request that Hub shows as open or a draft, and links it and closes issues by the same rules as a delivery. So a merge that Hub missed closes its issue within about an hour. It needs the two settings from step 4. With neither, the scheduler skips it and says nothing.
+
+It's safe to run by hand, at any time and more than once: if nothing has changed on GitHub, nothing changes in Hub. To read particular pull requests, whatever Hub shows, give their addresses:
+
+```
+php artisan github:catch-up https://github.com/example/demo/pull/7 https://github.com/example/demo/pull/8
+```
+
+For a long list, put one on each line of a file: `xargs php artisan github:catch-up < urls.txt`.
+
+**What it doesn't do by itself:**
+
+- **Find a pull request Hub has never had,** such as one opened while Hub was down. If it's still open, its next delivery links it. If it has merged too, redeliver the merge within 3 days (step 8), which closes the issue as usual. Do that before giving its address here, or the merge is no longer new to Hub and closes nothing.
+- **Read one that Hub shows as closed or merged.** If one was closed, then reopened and merged while Hub was down, give its address.
+
+**Give the address of one that Hub has never had, and that has merged already,** and Hub links it and shows "Fixes · Merged", but leaves the issue alone. Move the issue by hand.
+
+If a merge's own delivery never came, what the pull request says now decides which issues it fixes, edits made after the merge included.
+
+It prints a line for each pull request that wasn't simply read, then how many of each:
+
+| What it prints | Why | What to do |
+|---|---|---|
+| names no issue | Hub has never linked it, and keeps nothing of it. | Nothing, or check its text against the tables below. |
+| from a fork | Hub ignores those. | Nothing. |
+| not found | It's been deleted, or the app can't see its repository. | If it should, check where the app is installed (step 3). |
+| not a pull request's address | It has to be like `https://github.com/example/demo/pull/7`. | Correct it. |
+| failed | The line says why. The others are still read. | See below. |
+| not tried | The run stopped first. | Nothing: the next run reads it, unless you gave its address. |
+
+| What a failure says | What to do |
+|---|---|
+| "Set GITHUB_APP_…" or "GITHUB_APP_PRIVATE_KEY isn't…" | Do step 4 again, and cache the config if it's cached. |
+| "GitHub wouldn't sign Hub in" | Check that the client ID and the key are the same app's, and that the key is still on GitHub. |
+| The app "isn't installed on any account", or is on more than one | Install it on your account only (step 3). |
+| "GitHub's limit is reached" | Nothing. A later run carries on. By hand, wait until the time it gives. |
+| "GitHub refused Hub" | Check the app's permissions (step 2) and that it's installed (step 3). |
+| "GitHub is having trouble" or "couldn't be reached" | Nothing, unless it goes on. It stops after 3 pull requests in a row. |
+| "GitHub's answer couldn't be read" | It names the fields. Hub's code needs a change. |
+| "Its repository doesn't belong to the account…" | Nothing. Hub only reads your own account's pull requests. |
+| "Another repository has that name now" | Nothing changes, as Hub has the pull request of a repository that had the name before. |
+| "Hub couldn't save it" | Nothing the first time, as the next run tries again. If it goes on, look at the database. |
+
+A run that fails ends with exit code 1 and one line in Hub's log, with the counts and the reasons but no repository's name. One that isn't found fails the run only if you gave its address.
 
 ## Linking pull requests to issues
 
@@ -137,7 +209,7 @@ A pull request says it fixes an issue with `Fixes`, `Closes` or `Resolves`, in a
 - **A merge into any branch counts,** not only into `main`.
 - **Any open status moves to Done,** Triage and Backlog included. An issue that's Done, Canceled or Duplicate already is left alone, and so are the issue's parent and sub-issues.
 - **What the pull request says when it merges is what counts.** Before then, an edit can add or remove `Fixes`. After it, an edit can still link an issue, but doesn't close it.
-- **If Hub has the pull request but missed its merge,** the next delivery that says it has merged counts instead. What the pull request says in that delivery decides, edits made after the merge included, and it closes the issue. Redelivering the merge after that changes nothing.
+- **If Hub has the pull request but missed its merge,** the next delivery that says it has merged counts instead, or [catching up](#catching-up) within the hour, whichever is first. What the pull request says then decides, edits made after the merge included, and it closes the issue. Redelivering the merge after that changes nothing.
 - **Each merge closes an issue once.** If you reopen the issue, only another pull request that fixes it, merging later, closes it again.
 - **Closing or editing the last pull request that kept an issue open doesn't close the issue,** even if the others have merged. Move it by hand.
 
@@ -151,6 +223,7 @@ Look at the pull requests on the issue's page:
 |---|---|---|
 | "Fixes · Open" or "Fixes · Draft" on one | It's waiting for that one. | Merge it, or move the issue by hand. |
 | "Merged", without "Fixes" | It didn't say it fixes the issue when it merged, it merged before Hub kept this, or the issue was made after the merge. | Move the issue by hand. |
-| "Fixes · Open", but it has merged on GitHub | Hub hasn't had or handled the delivery. | Check the worker, then the delivery (steps 6 and 8). |
+| "Fixes · Open", but it has merged on GitHub | Hub hasn't had or handled the delivery, and hasn't caught up yet. | Wait for the next hour's run, or [run it now](#catching-up). If it stays, check the scheduler and the worker (step 6). |
+| "Fixes · Closed", but it has merged on GitHub | It was reopened and merged while Hub was down. | [Catch up](#catching-up) with its address, which closes the issue. |
 | "Fixes · Merged" on all that fix it, or "Fixes · Closed" on some | The issue was reopened after the merge, the last one that kept it open was closed or edited, Hub first heard of the pull request after it merged, or the issue was made after the merge and the pull request was edited later to name it. | Move the issue by hand. |
-| The pull request isn't there | It doesn't name the issue, or Hub hasn't had or handled the delivery. | Check its text against the tables above, then the delivery (step 8). |
+| The pull request isn't there | It doesn't name the issue, or Hub hasn't had or handled the delivery. | Check its text against the tables above, then the delivery (step 8). After 3 days, [catch up](#catching-up) with its address, and move the issue by hand if it has merged. |

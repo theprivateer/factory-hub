@@ -6,9 +6,11 @@ use App\Models\User;
 use Dom\Element;
 use Dom\HTMLDocument;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
 use Illuminate\Routing\Route as RegisteredRoute;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -415,6 +417,92 @@ function deliver(array|string $payload, ?string $id = null, string $event = 'pul
     }
 
     return test()->call('POST', '/webhooks/github', $fields, server: $server, content: $body);
+}
+
+/**
+ * What the tests' GitHub App signs in with. GitHub gives a token of no fixed length or form.
+ */
+const GITHUB_TEST_CLIENT_ID = 'Iv0.made-up-client-id';
+const GITHUB_TEST_TOKEN = 'ghs_5005_made.up-installation_token';
+
+/**
+ * A private key as GitHub's PEM file has it, made when the tests run and never written down.
+ */
+function gitHubTestKey(): string
+{
+    static $pem = null;
+
+    if ($pem === null) {
+        openssl_pkey_export(openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]), $wrapped);
+        // PHP writes PKCS#8, and GitHub PKCS#1, which is what's inside it after the first 26 bytes.
+        $der = substr(base64_decode(preg_replace('/-----.+?-----|\s/', '', $wrapped)), 26);
+        $pem = "-----BEGIN RSA PRIVATE KEY-----\n".chunk_split(base64_encode($der), 64, "\n")."-----END RSA PRIVATE KEY-----\n";
+    }
+
+    return $pem;
+}
+
+/**
+ * Set Hub up to read from GitHub as its app.
+ */
+function useGitHubApp(): void
+{
+    config([
+        'services.github.app_client_id' => GITHUB_TEST_CLIENT_ID,
+        'services.github.app_private_key' => base64_encode(gitHubTestKey()),
+    ]);
+}
+
+/**
+ * A made-up pull request as GitHub's API gives it: what a delivery says of it, with its repository under `base`.
+ *
+ * @param  array<string, mixed>  $changes  by path, such as `title` or `base.repo.id`
+ * @return array<string, mixed>
+ */
+function pullRequestAnswer(array $changes = []): array
+{
+    $payload = pullRequestPayload();
+    $answer = $payload['pull_request'];
+    $answer['base']['repo'] = $payload['repository'];
+
+    foreach ($changes as $path => $value) {
+        data_set($answer, $path, $value);
+    }
+
+    return $answer;
+}
+
+/**
+ * Answer as GitHub's API. Anything else that's asked for fails the test.
+ *
+ * @param  Closure(string): mixed  $pullRequest  given a path such as `example/demo/pulls/7`, what GitHub has there: an
+ *                                               answer, a closure that makes a response, or null for none
+ * @param  array<string, Closure>  $signIn  a response to give instead, by `installations` or `token`
+ */
+function fakeGitHub(Closure $pullRequest, array $signIn = []): void
+{
+    Http::fake(function (Request $request) use ($pullRequest, $signIn) {
+        $asked = $request->method().' '.Str::after($request->url(), 'https://api.github.com/');
+
+        if ($asked === 'GET app/installations') {
+            return ($signIn['installations'] ?? fn () => Http::response([['id' => 5005, 'account' => ['id' => 3004]]]))($request);
+        }
+
+        if ($asked === 'POST app/installations/5005/access_tokens') {
+            return ($signIn['token'] ?? fn () => Http::response([
+                'token' => GITHUB_TEST_TOKEN,
+                'expires_at' => now()->addHour()->format('Y-m-d\TH:i:s\Z'),
+            ], 201))($request);
+        }
+
+        $answer = str_starts_with($asked, 'GET ') ? $pullRequest(Str::after($asked, 'GET repos/')) : null;
+
+        return match (true) {
+            $answer instanceof Closure => $answer($request),
+            is_array($answer) => Http::response($answer),
+            default => null,
+        };
+    });
 }
 
 /**
