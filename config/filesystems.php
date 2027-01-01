@@ -74,7 +74,8 @@ return [
             'key' => env('BACKUPS_R2_ACCESS_KEY_ID'),
             'secret' => env('BACKUPS_R2_SECRET_ACCESS_KEY'),
             'region' => 'auto',
-            'bucket' => env('BACKUPS_R2_BUCKET'),
+            // A string even when unset: null is a TypeError, which the backup commands don't catch, so nothing is emailed.
+            'bucket' => (string) env('BACKUPS_R2_BUCKET'),
             'endpoint' => env('R2_ENDPOINT'),
             'use_path_style_endpoint' => true,
             'request_checksum_calculation' => 'when_required',

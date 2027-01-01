@@ -38,9 +38,11 @@ The names here are made up. Cloudflare's, Forge's and other tools' wording may d
    BACKUPS_R2_SECRET_ACCESS_KEY=
    BACKUPS_R2_BUCKET=example-hub-backups
    R2_ENDPOINT=<the account's S3 endpoint>
-   BACKUP_ARCHIVE_PASSWORD=<a long random password>
+   BACKUP_ARCHIVE_PASSWORD=<the password>
    BACKUP_MAIL_TO=you@example.com
    ```
+
+   Make the password with `openssl rand -hex 32`, and **use only letters and digits**. In `.env` a `#` cuts an unquoted value short without a word, so the backups would open only with what came before it, not with the password you saved. A space stops Hub reading `.env` at all.
 
    `R2_ENDPOINT` is the one the files bucket uses, if Hub has one. `BACKUP_MAIL_TO` is one address: with none, or anything else, backups still run, nobody is emailed, and failures are only in Hub's log. Mail has to be set up too (`MAIL_MAILER` and its settings).
 
@@ -70,7 +72,9 @@ Leave `BACKUP_DISK` empty everywhere else. A second copy of Hub using the same b
 
 ## When an email comes
 
-Emails are sent at once, without the queue: one for each backup or clear-out that fails, and once a day for each set the check finds unhealthy. Nothing is sent when all is well. A run that's killed outright, such as by a restart or running out of memory, sends nothing: the daily check is what notices.
+Emails are sent at once, without the queue: one for each backup or clear-out that fails, and once a day for each set the check finds unhealthy. Nothing is sent when all is well. A run that's killed outright, such as by a restart or running out of memory, sends nothing: the daily check is what notices. It can leave an unencrypted dump in `storage/app/backup-temp*` until that set's next run.
+
+**While Hub is in maintenance mode, nothing is backed up or checked.**
 
 A failure email holds the error and a stack trace with server paths. `pg_dump`'s error can name the database, its user and host, and R2's the account's endpoint and the bucket. Hub's log has the same errors.
 
@@ -87,7 +91,7 @@ A failure email holds the error and a stack trace with server paths. `pg_dump`'s
 
 Everything changed after the backup you restore is lost, apart from what step 7 brings back from GitHub.
 
-1. **Download first.** In Cloudflare's dashboard, open the bucket, and **Download** the newest zip in `hub-hourly/` (the database) and the newest in `hub/` (keys and files) (**check**). Their names are the time they were made, in UTC.
+1. **Download first.** In Cloudflare's dashboard, open the bucket, and **Download** the newest zip in `hub-hourly/` (the database) and the newest in `hub/` (keys and files) (**check**). Their names are the time they were made, in UTC. To undo a mistake rather than replace a lost server, choose backups from before the damage, as the newest may already have it, and download them before clearing deletes them.
 2. Open each into a folder of its own with 7-Zip, which asks for the password (**check**: not tried on a Hub backup):
 
    ```
@@ -97,7 +101,14 @@ Everything changed after the backup you restore is lost, apart from what step 7 
 
    macOS's own `unzip` can't open AES-256. The dump is `db-dumps/postgresql-<database>.sql`. Use the newer of the two.
 
-3. On the new server, make an empty database and its user, on the same major version of Postgres or newer. Put the saved `.env` in place, with the same `APP_KEY` and the new database's settings, but **leave `BACKUP_DISK` empty until step 9**. A backup of the empty database would become the newest, and clearing could then delete the real ones. Keep the scheduler off until step 7, and restore before anything runs `migrate`, such as a deploy script.
+3. On the new server, use a Postgres at least as new as the `pg_dump` that made the dump; the dump's first lines give its version. Make an empty database that **Hub's database user owns**, as since Postgres 15 others can't create tables in it. Make the user first if the server hasn't:
+
+   ```
+   createuser -h 127.0.0.1 -U <a Postgres admin> --pwprompt <Hub's database user>
+   createdb -h 127.0.0.1 -U <a Postgres admin> -O <Hub's database user> <database>
+   ```
+
+   Put the saved `.env` in place, with the same `APP_KEY` and the new database's settings, but **leave `BACKUP_DISK` empty until step 9**. A backup of the empty database would become the newest, and clearing could then delete the real ones. Keep the scheduler off until step 7, and restore before anything runs `migrate`, such as a deploy script.
 4. Copy the dump to the server and load it. Any error undoes the lot. Use a `psql` at least as new as the `pg_dump` that made it, as recent dumps hold a `\restrict` line that older ones don't know.
 
    ```
@@ -105,7 +116,7 @@ Everything changed after the backup you restore is lost, apart from what step 7 
    ```
 
 5. Copy both `oauth-*.key` files into `storage/`, owned by the site's user, with `chmod 600` on the private one.
-6. With `FILES_DISK=files`, copy the nightly backup's `app/private/files` to `storage/app/private/files`. With `files_r2`, there's nothing to copy.
+6. With `FILES_DISK=files`, copy the nightly backup's `app/private/files` to `storage/app/private/files`, owned by the site's user, or uploads fail. With `files_r2`, there's nothing to copy.
 7. Deploy, run `php artisan migrate --force`, cache the config, and start the worker and the scheduler. GitHub jobs that were waiting when the backup was made run again, which is safe. On GitHub, [redeliver](github-app.md#8-when-one-fails) the deliveries sent since the backup that are under 3 days old. Then run `php artisan github:catch-up`, which only reads pull requests Hub shows as open or a draft ([what it misses](github-app.md#catching-up)).
 8. Check: `php artisan migrate:status` shows nothing pending, you can sign in, an issue with an image shows it, and a program's existing token still works.
 9. Set `BACKUP_DISK` again, cache the config, and run step 7 of [Setting up](#setting-up). Delete the downloads and the dump on the server.
@@ -115,10 +126,10 @@ Everything changed after the backup you restore is lost, apart from what step 7 
 The tests read a dump but don't restore one, so this is the only proof that a backup restores. Do it once the server has made its first nightly backup.
 
 1. Do steps 1 and 2 above.
-2. Make a database for this alone, **never the development one**, and load the dump into it. If Postgres's tools aren't on your PATH, give their full path (DBngin keeps them in `/Users/Shared/DBngin/postgresql/<version>/bin`).
+2. Make a database for this alone, **never the development one**, owned by the user that loads the dump, and load the dump into it. The Postgres server, `createdb` and `psql` have to be at least as new as the `pg_dump` that made the dump. If Postgres's tools aren't on your PATH, give their full path (DBngin keeps them in `/Users/Shared/DBngin/postgresql/<version>/bin`).
 
    ```
-   createdb -h 127.0.0.1 -U postgres hub_restore_test
+   createdb -h 127.0.0.1 -U postgres -O postgres hub_restore_test
    psql -v ON_ERROR_STOP=1 --single-transaction -h 127.0.0.1 -U postgres -d hub_restore_test -f postgresql-<database>.sql
    ```
 

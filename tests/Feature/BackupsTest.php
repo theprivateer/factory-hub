@@ -1,5 +1,6 @@
 <?php
 
+use Aws\CommandInterface;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Console\Kernel;
@@ -11,6 +12,7 @@ use Illuminate\Support\Facades\Schedule as ScheduleFacade;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Psr\Http\Message\RequestInterface;
 use Spatie\Backup\Config\Config;
 use Spatie\Backup\Tasks\Backup\DbDumperFactory;
 use Symfony\Component\Mailer\SentMessage;
@@ -109,6 +111,60 @@ function runTestBackup(array $options = []): int
 function runHourlyTestBackup(): int
 {
     return runTestBackup(['--only-db' => true, '--config' => 'backup.hourly']);
+}
+
+/**
+ * Back up to the R2 disk, with made-up settings but for one that isn't set at all. Its requests go to the handler and
+ * never out.
+ */
+function useBackupsR2DiskWithout(string $missing, callable $handler): void
+{
+    $disks = configFileWith('filesystems.php', [
+        'BACKUPS_R2_ACCESS_KEY_ID' => 'test-key',
+        'BACKUPS_R2_SECRET_ACCESS_KEY' => 'test-secret',
+        'BACKUPS_R2_BUCKET' => 'example-hub-backups',
+        'R2_ENDPOINT' => 'https://example.r2.cloudflarestorage.com',
+        $missing => null,
+    ])['disks'];
+
+    config(['filesystems.disks.backups_r2' => [...$disks['backups_r2'], 'handler' => $handler]]);
+    Storage::forgetDisk('backups_r2');
+    loadBackupConfig(['BACKUP_DISK' => 'backups_r2']);
+}
+
+/**
+ * With no key and secret the AWS SDK looks for others: in the environment, in the home folder's files and over the
+ * network. Keep it from all three, so that no test reads or sends a real one.
+ */
+function withoutOtherAwsCredentials(string $home, Closure $run): void
+{
+    $settings = [
+        'HOME' => $home,
+        'AWS_EC2_METADATA_DISABLED' => 'true',
+        'AWS_ACCESS_KEY_ID' => null,
+        'AWS_SECRET_ACCESS_KEY' => null,
+        'AWS_PROFILE' => null,
+        'AWS_SHARED_CREDENTIALS_FILE' => null,
+        'AWS_CONFIG_FILE' => null,
+        'AWS_ROLE_ARN' => null,
+        'AWS_WEB_IDENTITY_TOKEN_FILE' => null,
+        'AWS_CONTAINER_CREDENTIALS_RELATIVE_URI' => null,
+        'AWS_CONTAINER_CREDENTIALS_FULL_URI' => null,
+    ];
+    $previous = [];
+
+    foreach ($settings as $name => $value) {
+        $previous[$name] = getenv($name);
+        putenv($value === null ? $name : "{$name}={$value}");
+    }
+
+    try {
+        $run();
+    } finally {
+        foreach ($previous as $name => $value) {
+            putenv($value === false ? $name : "{$name}={$value}");
+        }
+    }
 }
 
 /**
@@ -314,6 +370,36 @@ test('no backup is made that would not be encrypted, and the reason is emailed',
     'no password' => [['BACKUP_ARCHIVE_PASSWORD' => ''], []],
     'encryption turned off' => [[], ['backup.backup.encryption' => 'none', 'backup.hourly.backup.encryption' => 'none']],
 ]);
+
+test('a bucket setting that is not there at all fails the check, the clear-out and the backup, and each is emailed', function (string $missing, ?string $asks) {
+    $hosts = [];
+    useBackupsR2DiskWithout($missing, function (CommandInterface $command, RequestInterface $request) use (&$hosts) {
+        $hosts[] = $request->getUri()->getHost();
+
+        throw new RuntimeException('The request was refused.');
+    });
+
+    withoutOtherAwsCredentials("{$this->temporary}/home", function () {
+        expect(Artisan::call('backup:monitor'))->toBe(1)
+            ->and(Artisan::call('backup:clean'))->toBe(1)
+            ->and(runHourlyTestBackup())->toBe(1)
+            ->and(leftInBackupTemp())->toBe([]);
+    });
+
+    // One for each set from the check, then one from the clear-out and one from the backup.
+    expect(array_column(sentBackupMail(), 'to'))->toBe(array_fill(0, 4, 'you@example.com'))
+        ->and(array_values(array_unique($hosts)))->toBe($asks === null ? [] : [$asks]);
+})->with([
+    'the bucket' => ['BACKUPS_R2_BUCKET', null],
+    'the key' => ['BACKUPS_R2_ACCESS_KEY_ID', null],
+    'the secret' => ['BACKUPS_R2_SECRET_ACCESS_KEY', null],
+    // With no endpoint the SDK asks Amazon instead.
+    'the endpoint' => ['R2_ENDPOINT', 's3.auto.amazonaws.com'],
+]);
+
+test('each set has a temporary folder of its own, as each run empties its folder first', function () {
+    expect(config('backup.hourly.backup.temporary_directory'))->not->toBe(config('backup.backup.temporary_directory'));
+});
 
 test('with a backup disk, the backups, clear-outs and check are scheduled', function () {
     expect(config('app.timezone'))->toBe('UTC')
