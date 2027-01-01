@@ -320,7 +320,7 @@ Every name in `.env.example` is here. `.env.example` is for development, so don'
 
 Do these in order. They leave some things behind that Hub can't delete, so upload nothing private:
 
-- **One test issue.** Make it in Hub before check 5, titled such as "Deployment check". It takes the next number in its project. Set it to Canceled at the end.
+- **One test issue.** Make it in Hub before check 5, titled such as "Deployment check". It takes the next number in its project.
 - **The files you finish uploading** to it. Hub has no way to delete a finished upload.
 
 Check 9 stops the scheduler for a while.

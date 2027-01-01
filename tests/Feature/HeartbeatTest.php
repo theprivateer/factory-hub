@@ -7,9 +7,7 @@ use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Console\Scheduling\Event;
-use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schedule as ScheduleFacade;
 
 const HEARTBEAT_TEST_URL = 'https://monitor.example.com/heartbeat/made-up';
 
@@ -32,12 +30,7 @@ function scheduleWithHeartbeatAt(?string $url): array
     // With a backup disk, so that the heartbeat has every other task to come after.
     config(['hub.heartbeat_url' => $url, 'backup.backup.destination.disks' => ['backups_test']]);
 
-    app()->instance(Schedule::class, $schedule = new Schedule);
-    ScheduleFacade::clearResolvedInstance(Schedule::class);
-
-    require base_path('routes/console.php');
-
-    return $schedule->events();
+    return reloadSchedule()->events();
 }
 
 /**
