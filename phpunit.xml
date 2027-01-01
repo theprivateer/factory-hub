@@ -33,6 +33,12 @@
         <env name="FILES_R2_SECRET_ACCESS_KEY" value=""/>
         <env name="FILES_R2_BUCKET" value=""/>
         <env name="R2_ENDPOINT" value=""/>
+        <env name="BACKUP_DISK" value=""/>
+        <env name="BACKUP_ARCHIVE_PASSWORD" value=""/>
+        <env name="BACKUP_MAIL_TO" value=""/>
+        <env name="BACKUPS_R2_ACCESS_KEY_ID" value=""/>
+        <env name="BACKUPS_R2_SECRET_ACCESS_KEY" value=""/>
+        <env name="BACKUPS_R2_BUCKET" value=""/>
         <env name="GITHUB_WEBHOOK_SECRET" value=""/>
         <env name="GITHUB_APP_CLIENT_ID" value=""/>
         <env name="GITHUB_APP_PRIVATE_KEY" value=""/>

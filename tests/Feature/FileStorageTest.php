@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 
@@ -57,6 +58,23 @@ test('files go on the local disk unless FILES_DISK names another', function () {
             $_SERVER['FILES_DISK'] = $previous;
         }
     }
+});
+
+test("the backups' disk is the files' R2 disk with a bucket and token of its own", function () {
+    $disks = configFileWith('filesystems.php', [
+        'BACKUPS_R2_ACCESS_KEY_ID' => 'backups-key',
+        'BACKUPS_R2_SECRET_ACCESS_KEY' => 'backups-secret',
+        'BACKUPS_R2_BUCKET' => 'example-hub-backups',
+        'R2_ENDPOINT' => 'https://example.r2.cloudflarestorage.com',
+    ])['disks'];
+
+    expect($disks['backups_r2'])->toMatchArray([
+        'key' => 'backups-key',
+        'secret' => 'backups-secret',
+        'bucket' => 'example-hub-backups',
+        'endpoint' => 'https://example.r2.cloudflarestorage.com',
+    ])->and(Arr::except($disks['backups_r2'], ['key', 'secret', 'bucket']))
+        ->toBe(Arr::except($disks['files_r2'], ['key', 'secret', 'bucket']));
 });
 
 test('a file put to a signed upload URL comes back unchanged from a signed download URL', function () {

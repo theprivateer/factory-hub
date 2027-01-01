@@ -37,3 +37,28 @@ Schedule::command('github:catch-up')
     ->name('catch-up-pull-requests')
     ->withoutOverlapping(60)
     ->skip(fn (GitHubApp $gitHub): bool => $gitHub->isNotSetUp());
+
+// Backups (config/backup.php), only with a disk to put them on. The hourly one is the database alone.
+if (config('backup.backup.destination.disks') !== []) {
+    Schedule::command('backup:clean')
+        ->dailyAt('15:00')
+        ->name('clear-old-backups');
+
+    Schedule::command('backup:clean', ['--config=backup.hourly'])
+        ->dailyAt('15:05')
+        ->name('clear-old-database-backups');
+
+    Schedule::command('backup:run')
+        ->dailyAt('15:30')
+        ->name('back-up-hub')
+        ->withoutOverlapping(120);
+
+    Schedule::command('backup:run', ['--only-db', '--config=backup.hourly'])
+        ->hourlyAt(40)
+        ->name('back-up-database')
+        ->withoutOverlapping(60);
+
+    Schedule::command('backup:monitor')
+        ->dailyAt('23:00')
+        ->name('check-backups');
+}

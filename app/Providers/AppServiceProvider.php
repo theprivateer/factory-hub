@@ -27,6 +27,9 @@ use Laravel\Passport\Bridge\AuthCodeRepository;
 use Laravel\Passport\Bridge\RefreshTokenRepository;
 use Laravel\Passport\Passport;
 use League\OAuth2\Server\AuthorizationServer;
+use RuntimeException;
+use Spatie\Backup\Config\Config as BackupSettings;
+use Spatie\Backup\Events\BackupManifestWasCreated;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AppServiceProvider extends ServiceProvider
@@ -67,6 +70,23 @@ class AppServiceProvider extends ServiceProvider
         $this->configureGates();
         $this->recordSignIns();
         $this->serveLocalDownloads();
+        $this->requireEncryptedBackups();
+    }
+
+    /**
+     * A backup holds private pull request text, addresses, sessions and sign-in tokens. With no password, or no AES in
+     * PHP's zip extension, the package makes a plain zip and says nothing, so stop before the zip: the package then
+     * reports the failure as it does any other.
+     */
+    protected function requireEncryptedBackups(): void
+    {
+        Event::listen(function (BackupManifestWasCreated $event): void {
+            $backup = app(BackupSettings::class)->backup;
+
+            if ($backup->password === null || ! $backup->encryption->shouldEncrypt()) {
+                throw new RuntimeException("Set BACKUP_ARCHIVE_PASSWORD: Hub doesn't make a backup that isn't encrypted.");
+            }
+        });
     }
 
     /**

@@ -67,6 +67,23 @@ return [
             'report' => false,
         ],
 
+        // Backups (config/backup.php), in a bucket of their own with its own token, so that a leaked files token or a
+        // mistake with one bucket doesn't take both.
+        'backups_r2' => [
+            'driver' => 's3',
+            'key' => env('BACKUPS_R2_ACCESS_KEY_ID'),
+            'secret' => env('BACKUPS_R2_SECRET_ACCESS_KEY'),
+            'region' => 'auto',
+            // A string even when unset: null is a TypeError, which the backup commands don't catch, so nothing is emailed.
+            'bucket' => (string) env('BACKUPS_R2_BUCKET'),
+            'endpoint' => env('R2_ENDPOINT'),
+            'use_path_style_endpoint' => true,
+            'request_checksum_calculation' => 'when_required',
+            'response_checksum_validation' => 'when_required',
+            'throw' => true,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),
