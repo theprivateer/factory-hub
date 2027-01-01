@@ -44,7 +44,8 @@ class GitHubWebhookController extends Controller
             'pull_request.state' => ['required', 'string', 'in:open,closed'],
             'pull_request.draft' => ['required', 'boolean:strict'],
             'pull_request.merged' => ['required', 'boolean:strict'],
-            'pull_request.updated_at' => ['required', 'string', 'date_format:Y-m-d\TH:i:sp,Y-m-d\TH:i:s.vp'],
+            // `p` takes UTC only as `Z`, and `P` only as `+00:00`.
+            'pull_request.updated_at' => ['required', 'string', 'date_format:Y-m-d\TH:i:sp,Y-m-d\TH:i:sP,Y-m-d\TH:i:s.vp,Y-m-d\TH:i:s.vP'],
         ]);
 
         if ($validator->fails()) {

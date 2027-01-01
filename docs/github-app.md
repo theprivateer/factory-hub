@@ -29,7 +29,7 @@ On GitHub: **Settings**, **Developer settings**, **GitHub Apps**, **New GitHub A
 | Name (34 characters at most, and not taken by anyone on GitHub) | such as "Example Hub" | such as "Example Hub (dev)" |
 | Homepage URL | Hub's address | the same |
 | Callback URL | empty | empty |
-| Webhook | Active, `https://hub.example.com/webhooks/github` | Active only while testing, the tunnel's address then `/webhooks/github` |
+| Webhook | Active, `https://hub.example.com/webhooks/github` | **Active** unticked and no address for now: step 5 sets both (**check** that GitHub allows this; if not, start step 5's tunnel first) |
 | Secret | its own, from step 1 | its own, from step 1 |
 | SSL verification | on | on |
 | Permissions | Pull requests: read-only. Metadata: read-only (**check** that it's there). Nothing else | the same |
@@ -51,11 +51,22 @@ Hub doesn't use one yet. If GitHub won't install the app without one (**check**)
 
 ## 5. The tunnel, for Hub (dev)
 
-1. Run `php artisan migrate`, and start a worker: `php artisan queue:work`, or `composer dev`, which includes one.
-2. In the site's folder, run `herd share`.
-3. Put the address it prints, then `/webhooks/github`, in the app's webhook URL. Do it again if the address changes (**check** whether it does each time).
+1. In the site's `.env`, check that `QUEUE_CONNECTION=database` and that `DB_QUEUE_CONNECTION` isn't set, as on the server (step 6).
+2. Run `php artisan migrate`, and start a worker: `php artisan queue:work`, or `composer dev`, which includes one.
+3. In the site's folder, run `herd share`.
+4. Put the address it prints, then `/webhooks/github`, in the app's webhook URL. Do it again if the address changes (**check** whether it does each time).
+5. Tick **Active** on the app, and save. Until then GitHub sends nothing. Do this each time you test, as you untick it afterwards.
+6. Test it, as in step 7.
 
 **A tunnel makes the whole development site public.** When you've finished, stop it and untick **Active** on the app.
+
+Then clear the deliveries, which hold the titles and text of private pull requests. This empties `github_deliveries` and nothing else:
+
+```
+php artisan tinker --execute 'App\Models\GitHubDelivery::query()->delete();'
+```
+
+Or leave `php artisan schedule:work` running, which deletes each one after 30 days. `composer dev` doesn't start it, and without it they stay for good.
 
 ## 6. The worker, on the server
 
@@ -64,7 +75,7 @@ Hub doesn't use one yet. If GitHub won't install the app without one (**check**)
 - Run `php artisan queue:restart` in the deploy script, so the worker picks up new code.
 - Run Laravel's scheduler. Deliveries hold the titles and text of private pull requests, and it deletes them after 30 days, with failed jobs of the same age.
 
-With no worker, deliveries wait and nothing is lost. While the site is down or in maintenance mode they fail, and have to be sent again (step 8).
+With no worker, deliveries wait for up to 30 days, and are then deleted unhandled. While the site is down or in maintenance mode they fail, and have to be sent again (step 8).
 
 ## 7. Check it
 

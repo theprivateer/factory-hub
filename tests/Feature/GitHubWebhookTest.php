@@ -193,6 +193,20 @@ test('a field of the wrong type is refused', function (string $field, mixed $val
     ['pull_request.updated_at', 1768469400],
 ]);
 
+// Both are put into the body as text, since json_encode() can't write either.
+test('a number too big to store is refused', function () {
+    $body = str_replace('"id":1001,', '"id":99999999999999999999,', json_encode(pullRequestPayload()), $replaced);
+
+    expect($replaced)->toBe(1);
+    expectUnreadable($body, ['repository.id']);
+});
+
+test('a body nested deeper than PHP reads is refused', function () {
+    $nested = str_repeat('[', 513).str_repeat(']', 513);
+
+    expectUnreadable('{"nested":'.$nested.','.substr(json_encode(pullRequestPayload()), 1), EVERY_FIELD);
+});
+
 test('a delivery id that is missing or not a UUID is refused', function (?string $id) {
     expectUnreadable(pullRequestPayload(), ['delivery_id'], $id ?? '', $id === null ? ['X-GitHub-Delivery' => null] : []);
 })->with(['missing' => [null], 'empty' => [''], 'not a UUID' => ["secret'; --"]]);
@@ -214,7 +228,13 @@ test("the pull request's time is stored in UTC", function (string $sent) {
     deliver(pullRequestPayload(['pull_request.updated_at' => $sent]))->assertStatus(202);
 
     expect(GitHubDelivery::query()->sole()->pull_request_updated_at->toDateTimeString())->toBe('2026-01-15 09:30:00');
-})->with(['2026-01-15T09:30:00Z', '2026-01-15T19:30:00+10:00', '2026-01-15T09:30:00.123Z']);
+})->with([
+    '2026-01-15T09:30:00Z',
+    '2026-01-15T09:30:00.123Z',
+    '2026-01-15T09:30:00+00:00',
+    '2026-01-15T09:30:00.123+00:00',
+    '2026-01-15T19:30:00+10:00',
+]);
 
 test('a delivery sent as a form is accepted', function () {
     $body = http_build_query(['payload' => json_encode(pullRequestPayload(['pull_request.title' => '  Kettle & lid  ']))]);
