@@ -155,6 +155,22 @@ test('pull requests are listed after the links and before the comments, oldest f
     $page->assertSeeInOrder([IssueLinkType::Related->label(), 'Pull requests', 'No comments yet.']);
 });
 
+test('a pull request that says it fixes the issue says so before its state', function () {
+    $this->issue->pullRequests()->attach(PullRequest::factory()->create(['number' => 1, 'title' => 'One', 'state' => PullRequestState::Merged]), ['fixes' => true]);
+    $this->issue->pullRequests()->attach(PullRequest::factory()->create(['number' => 2, 'title' => 'Two', 'state' => PullRequestState::Merged]));
+
+    expect(shownTexts(issuePage(), 'section li'))->toBe(['example/demo#1 One Fixes · Merged', 'example/demo#2 Two Merged']);
+});
+
+test('an issue GitHub closed says so in its changes, and still says who last worked on it', function () {
+    app(ChangeIssueStatus::class)->handle($this->person, $this->issue, IssueStatus::InProgress);
+    app(ChangeIssueStatus::class)->handle(Program::gitHub(), $this->issue, IssueStatus::Done);
+
+    $page = issuePage()->assertSeeInOrder(['Last worked on by', 'Ada Member'])->call('toggleChanges');
+
+    expect(implode(' | ', shownTexts($page, 'section li')))->toContain('GitHub Program moved it from In Progress to Done');
+});
+
 test("a pull request's text is shown as text", function () {
     $this->issue->pullRequests()->attach(PullRequest::factory()->create([
         'repository_name' => 'example/<i>demo</i>',

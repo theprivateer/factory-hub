@@ -18,6 +18,8 @@ use Laravel\Passport\HasApiTokens;
  * report sender. It signs in with personal access tokens through the `program` guard, and is the actor for what it
  * changes.
  *
+ * GitHub's never connects: it's only the actor for the issues CloseFixedIssues closes.
+ *
  * @property int $id
  * @property string $name
  * @property Carbon|null $created_at
@@ -43,6 +45,15 @@ class Program extends Model implements Actor, AuthenticatableContract, OAuthenti
     public static function findByName(string $name): ?self
     {
         return static::query()->whereRaw('lower(name) = ?', [mb_strtolower(trim($name))])->first();
+    }
+
+    /**
+     * GitHub's program, made the first time it's needed. createOrFirst() makes it in a savepoint, so when another worker
+     * makes it at the same moment, the transaction this is in carries on.
+     */
+    public static function gitHub(): self
+    {
+        return static::findByName('GitHub') ?? static::query()->createOrFirst(['name' => 'GitHub']);
     }
 
     public function actorName(): string

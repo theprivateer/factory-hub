@@ -14,6 +14,8 @@ use League\CommonMark\Parser\MarkdownParser;
  * Finds the issues a pull request names: by its branch, `feature/<key>-<number>`, or by an id in its title or body. The
  * title and body go by the pattern that links ids in Hub's own text, and the body is read as Markdown, so code and raw
  * HTML don't count. A link can't be removed, so this is stricter than FindMentionedIssues, which only looks them up.
+ *
+ * It says which of them the title or body says it fixes, too.
  */
 class FindNamedIssues
 {
@@ -22,33 +24,47 @@ class FindNamedIssues
      */
     private const string BRANCH = '/\Afeature\/([a-z][a-z0-9]{1,4}-[1-9][0-9]*+)(?=-|\z)/i';
 
+    /**
+     * `Fixes HUB-5`: the word in any case, and one id. It closes the issue, and a wrong close is easy to miss, so nothing
+     * looser counts, such as `Fixed HUB-5` or the second id in `Fixes HUB-5 and HUB-6`.
+     */
+    private const string FIXES = '/(?<![\p{L}\p{M}\p{N}_\/\-])(?i:fixes|closes|resolves):?\h++('.LinkIssueIdentifiers::IDENTIFIER.')/u';
+
     public function __construct(private FindMentionedIssues $findMentionedIssues) {}
 
     /**
-     * In two queries at most, and none when nothing is named. An id with no issue is left out.
+     * In two queries at most, and none when nothing is named. An id with no issue is left out. Those fixed are among those
+     * named.
      *
-     * @return array<string, Issue> by identifier
+     * @return array{named: array<string, Issue>, fixed: array<string, Issue>} each by identifier
      */
     public function handle(string $title, ?string $body, string $headBranch): array
     {
-        return $this->findMentionedIssues->handle($this->identifiers($title, $body, $headBranch));
+        $identifiers = $this->identifiers($title, $body, $headBranch);
+        $named = $this->findMentionedIssues->handle($identifiers['named']);
+
+        return ['named' => $named, 'fixed' => array_intersect_key($named, array_flip($identifiers['fixed']))];
     }
 
     /**
-     * The ids named, each once, whether or not there are such issues.
+     * The ids named and those fixed, each once, whether or not there are such issues.
      *
-     * @return list<string>
+     * @return array{named: list<string>, fixed: list<string>}
      */
     public function identifiers(string $title, ?string $body, string $headBranch): array
     {
-        $identifiers = preg_match(self::BRANCH, $headBranch, $branch) === 1 ? [strtoupper($branch[1])] : [];
+        $named = preg_match(self::BRANCH, $headBranch, $branch) === 1 ? [strtoupper($branch[1])] : [];
+        $fixed = [];
 
         foreach ([$title, ...$this->texts((string) $body)] as $text) {
             preg_match_all(LinkIssueIdentifiers::PATTERN, $text, $matches);
-            array_push($identifiers, ...$matches[0]);
+            array_push($named, ...$matches[0]);
+
+            preg_match_all(self::FIXES, $text, $matches);
+            array_push($fixed, ...$matches[1]);
         }
 
-        return array_values(array_unique($identifiers));
+        return ['named' => array_values(array_unique($named)), 'fixed' => array_values(array_unique($fixed))];
     }
 
     /**
