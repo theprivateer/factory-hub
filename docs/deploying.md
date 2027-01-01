@@ -129,6 +129,7 @@ Only uploads from a browser need the rule. Downloads are redirects.
    ```
 
    - **Put a value with a `#`, a space or a `$` in single quotes.** Unquoted, a `#` cuts the value short without a word, and a space stops Hub reading the settings at all.
+   - A value with a single quote in it can't go inside single quotes. Put it in double quotes instead, with a backslash before each `\`, `"` and `$` in it. So `it's$5` is written `"it's\$5"`.
    - For a Mailgun domain in the EU, `MAILGUN_ENDPOINT=api.eu.mailgun.net`.
    - Leave `BACKUP_DISK` empty until [step 13](#13-backups).
 
@@ -146,7 +147,8 @@ $CREATE_RELEASE()
 cd $FORGE_RELEASE_DIRECTORY
 
 $FORGE_COMPOSER install --no-dev --no-interaction --prefer-dist --optimize-autoloader
-npm ci && npm run build
+npm ci
+npm run build
 $FORGE_PHP artisan optimize
 $FORGE_PHP artisan migrate --force
 
@@ -155,6 +157,8 @@ $ACTIVATE_RELEASE()
 $RESTART_QUEUES()
 $FORGE_PHP artisan queue:restart
 ```
+
+Forge stops a deploy at the first command that fails, so a failed build never goes live (**check**). Keep `npm ci` and `npm run build` on lines of their own: joined into one line, a failed `npm ci` may not stop the deploy.
 
 Hub needs no `storage:link`. `queue:restart` reaches a worker however it was set up.
 
@@ -203,28 +207,38 @@ Open `https://hub.example.com`, give your address, and follow the link in the em
 
 The worker handles GitHub's deliveries. Sign-in emails and backup emails don't use it.
 
-**How you know,** on the server: `ps aux | grep '[q]ueue:work'` shows one worker. [Server check 8](#checks-on-the-real-server) shows it does a job.
+**How you know,** on the server, this shows Hub's one worker and no other site's:
+
+```bash
+ps aux | grep '[q]ueue:work' | grep hub.example.com
+```
+
+If it shows nothing, Forge's command may not have the site's folder in it (**check**). Run it without the last `grep`, and for each worker's process id (the second column), `ls -l /proc/<process id>/cwd` shows the folder it runs in. [Server check 8](#checks-on-the-real-server) shows the worker does a job.
 
 ## 11. The scheduler and its heartbeat
 
 1. **Forge:** turn on the site's **Laravel Scheduler**, which runs `schedule:run` every minute.
-2. Turn on **Monitor with heartbeats** for that scheduled job, and set **Notify me after** to a few minutes, such as 5. Forge gives an address for the job to ping. If the toggle's job doesn't offer it, make the scheduled job yourself instead, every minute, as the site's user: `php8.4 /home/forge/hub.example.com/current/artisan schedule:run` (**check**, including that your Forge plan has heartbeats).
+2. Turn on **Monitor with heartbeats** for that scheduled job, and set **Notify me after** to a few minutes, such as 5. Forge gives an address for the job to ping (**check**, including that your Forge plan has heartbeats).
+
+   If the toggle's job doesn't offer it, **turn the Laravel Scheduler toggle off first**, then make the scheduled job yourself, every minute, as the site's user, and turn on monitoring for that one: `php8.4 /home/forge/hub.example.com/current/artisan schedule:run` (**check**). With both on, `schedule:run` runs twice each minute and tasks run twice.
 3. **Forge,** the environment settings: add `HUB_HEARTBEAT_URL=<the address>`.
-4. **The server:** `php artisan config:cache`.
+4. **The server:** cache the settings, as [After changing a setting](#after-changing-a-setting) says.
 
 Each minute, once the database has answered, Hub pings the address. The pings stop, and Forge tells you, if the scheduler, the server or the database stops, or while Hub is in maintenance mode. It doesn't notice a stopped queue worker.
+
+A ping that fails writes the address to Hub's log, so anyone who can read the log could send pings of their own.
 
 **How you know:** `php artisan schedule:list` on the server shows `heartbeat` every minute, and within a few minutes Forge shows the heartbeat as healthy (**check**).
 
 ## 12. The GitHub App
 
-Follow [Hub's GitHub App](github-app.md) for the **Hub** app (not the dev one): its steps 1 to 4. Its settings go in the environment settings in Forge, then `php artisan config:cache` and `php artisan queue:restart` on the server. Its step 6 is done by steps 7, 10 and 11 here.
+Follow [Hub's GitHub App](github-app.md) for the **Hub** app (not the dev one): its steps 1 to 4. Its settings go in the environment settings in Forge, then follow [After changing a setting](#after-changing-a-setting), also where that guide says to cache the config. Its step 6 is done by steps 7, 10 and 11 here.
 
 **How you know:** [server check 8](#checks-on-the-real-server).
 
 ## 13. Backups
 
-Follow [Setting up](backups.md#setting-up) in the backups guide, which sets `BACKUP_DISK` and the rest. The backups have a bucket and a token of their own, apart from the files'.
+Follow [Setting up](backups.md#setting-up) in the backups guide, which sets `BACKUP_DISK` and the rest. The backups have a bucket and a token of their own, apart from the files'. Where that guide says to cache the config, follow [After changing a setting](#after-changing-a-setting).
 
 **How you know:** its step 7 lists a backup in each set.
 
@@ -246,6 +260,8 @@ php artisan queue:restart
 ```
 
 Until then, Hub carries on with the old settings.
+
+Even then, the website may keep the old settings until PHP-FPM is reloaded, while commands on the server already see the new ones (**check**). So after a change the website uses, reload PHP-FPM in Forge, or deploy the site again.
 
 ## Every setting
 
@@ -320,10 +336,21 @@ Every name in `.env.example` is here. `.env.example` is for development, so don'
 
 Do these in order. They leave some things behind that Hub can't delete, so upload nothing private:
 
-- **One test issue.** Make it in Hub before check 5, titled such as "Deployment check". It takes the next number in its project.
-- **The files you finish uploading** to it. Hub has no way to delete a finished upload.
+- **A test project,** "Deployment check", with the key `CHECK`.
+- **One test issue** in it.
+- **The files you finish uploading** to that issue. Hub has no way to delete a finished upload.
 
 Check 9 stops the scheduler for a while.
+
+**Before you start,** make the test project, on the server:
+
+```bash
+php artisan tinker --execute 'echo app(App\Actions\Projects\CreateProject::class)->handle("Deployment check", "CHECK")->key;'
+```
+
+It prints `CHECK`. It can only be made once: a second try is refused because the key has already been taken. Hub can't delete it. It has its own project because issues imported from elsewhere keep their numbers, so a test issue in a real project would take a number that an imported one needs.
+
+Then, in Hub, make one issue in that project, titled such as "Test the server". It's `CHECK-1`, and Hub can't delete it either.
 
 1. **The site.** On your computer:
 
@@ -366,7 +393,9 @@ Check 9 stops the scheduler for a while.
    php artisan upload:start /tmp/hub-check.txt --person=you@example.com
    ```
 
-   Run the `curl` command it prints, as it is, then `php artisan upload:finish <id> --person=you@example.com`. It should say "Finished upload". Put the Markdown it prints in the test issue.
+   **Before running anything else,** look at the address in quotes at the end of the `curl` command it prints. It has to start with your `R2_ENDPOINT`. If it starts with Hub's own address, `FILES_DISK` is wrong: set it to `files_r2`, cache the settings as [After changing a setting](#after-changing-a-setting) says, and run `upload:start` again. If it starts with anything else, fix `R2_ENDPOINT` in the same way.
+
+   Then run the `curl` command, as it is, and `php artisan upload:finish <id> --person=you@example.com`. It should say "Finished upload". Put the Markdown it prints in the test issue.
 
    Then check R2 refuses the wrong file. The second line below changes the file after the upload has started, and keeps its size:
 
@@ -379,7 +408,13 @@ Check 9 stops the scheduler for a while.
    printf 'other file\n' > /tmp/hub-swap.txt
    ```
 
-   Now run the `curl` command it printed. **It has to fail**, with `curl: (22)` and an error from R2 (**check**). Don't run `upload:finish`. **If `curl` succeeds, stop, and don't let anyone upload:** Hub checks only the size of a file on R2, so it needs a change.
+   Now run the `curl` command it printed. **It has to fail**. The command hides R2's own message, so you see only:
+
+   ```
+   curl: (22) The requested URL returned error: 400
+   ```
+
+   `400` is what to expect (**check**). A `403` more likely means the link had expired (it lasts 15 minutes) or R2 refused the signature, which doesn't prove R2 checks the file. In that case, start again from the first of these three commands and run the `curl` command straight away. Don't run `upload:finish`. **If `curl` succeeds, stop, and don't let anyone upload:** Hub checks only the size of a file on R2, so it needs a change.
 
    While you're here, start the two uploads that check 12 needs. Send the first with its `curl` command, and don't send the second or finish either. Note both ids.
 
@@ -398,11 +433,11 @@ Check 9 stops the scheduler for a while.
 
    In claude.ai, ask it to upload a short text file with `upload_file` and add it to the test issue. This tries something browsers don't: Hub writing to R2 itself, with an `x-amz-acl: private` header. If it fails, R2 has likely refused the header: backups send it too, and Hub needs a change.
 
-8. **GitHub and the worker.** In a repository where the app is installed, open a test pull request that names the test issue's id in its description, without `Fixes`, `Closes` or `Resolves`. On the app's **Advanced** page it shows a 202, and within a minute the issue shows the pull request, so the worker runs. On the server, `php artisan github:catch-up` ends with a count of what it read and no failure. Then close the pull request without merging it. It stays listed on the issue.
+8. **GitHub and the worker.** In a repository where the app is installed, open a test pull request that names the test issue, `CHECK-1`, in its description, without `Fixes`, `Closes` or `Resolves`. On the app's **Advanced** page it shows a 202, and within a minute the issue shows the pull request, so the worker runs. On the server, `php artisan github:catch-up` ends with a count of what it read and no failure. Then close the pull request without merging it. It stays listed on the issue.
 
 9. **The scheduler.** On the server, `php artisan schedule:list` shows 11 tasks, the backups and `heartbeat` among them. After the next 40 past the hour, `php artisan backup:list` shows a new hourly backup that you didn't make.
 
-   Then, **Forge:** turn the scheduler off until the heartbeat's alert comes, and on again. Nothing scheduled runs while it's off, backups included. The heartbeat should go back to healthy.
+   Then, **Forge:** turn off whichever runs the scheduler (step 11), the Laravel Scheduler toggle or the job you made, until the heartbeat's alert comes, and on again. Only one of the two is ever on. Nothing scheduled runs while it's off, backups included. The heartbeat should go back to healthy.
 
 10. **Backups.** The checks in [Setting up](backups.md#setting-up) have passed. Download the newest nightly zip from the bucket, and on your computer run `unzip -l <the zip>`, which lists the names without the password (**check**). They are `db-dumps/…`, `oauth-private.key`, `oauth-public.key` and perhaps some under `app/private/`. None starts `home/`. Delete the download.
 
