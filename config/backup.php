@@ -49,6 +49,8 @@ $config = [
 
                 'ignore_unreadable_directories' => false,
 
+                // Not resolved with realpath(), as the paths above aren't: on a server where storage is a link, the
+                // zip would then hold the server's own paths.
                 'relative_path' => storage_path(),
             ],
 

@@ -5,6 +5,7 @@ use App\Models\Program;
 use App\Models\User;
 use Dom\Element;
 use Dom\HTMLDocument;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Routing\Route as RegisteredRoute;
@@ -12,6 +13,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schedule as ScheduleFacade;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -94,6 +96,19 @@ function configFileWith(string $file, array $settings): array
             putenv($value === false ? $name : "{$name}={$value}");
         }
     }
+}
+
+/**
+ * The schedule, built again from routes/console.php, so that it follows the config as it is now.
+ */
+function reloadSchedule(): Schedule
+{
+    app()->instance(Schedule::class, $schedule = new Schedule);
+    ScheduleFacade::clearResolvedInstance(Schedule::class);
+
+    require base_path('routes/console.php');
+
+    return $schedule;
 }
 
 /**

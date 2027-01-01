@@ -21,7 +21,10 @@ class DatabaseSeeder extends Seeder
     {
         $this->seedConfiguredAdmin();
 
-        $this->seedAdmin('Test User', 'test@example.com');
+        // Nobody can receive mail there, but on the server it would be a second admin.
+        if (! app()->isProduction()) {
+            $this->seedAdmin('Test User', 'test@example.com');
+        }
 
         $this->seedProjects();
 

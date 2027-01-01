@@ -1,5 +1,8 @@
 <?php
 
+use Aws\CommandInterface;
+use Aws\Result;
+use GuzzleHttp\Promise\Create;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
@@ -73,9 +76,34 @@ test("the backups' disk is the files' R2 disk with a bucket and token of its own
         'secret' => 'backups-secret',
         'bucket' => 'example-hub-backups',
         'endpoint' => 'https://example.r2.cloudflarestorage.com',
-    ])->and(Arr::except($disks['backups_r2'], ['key', 'secret', 'bucket']))
-        ->toBe(Arr::except($disks['files_r2'], ['key', 'secret', 'bucket']));
+    ])->and(Arr::except($disks['backups_r2'], ['key', 'secret', 'bucket', 'http']))
+        ->toBe(Arr::except($disks['files_r2'], ['key', 'secret', 'bucket', 'http']));
 });
+
+test('a request to R2 gives up in time', function (string $disk, int $seconds) {
+    $options = [];
+
+    config([
+        "filesystems.disks.{$disk}.key" => 'test-key',
+        "filesystems.disks.{$disk}.secret" => 'test-secret',
+        "filesystems.disks.{$disk}.bucket" => 'test-bucket',
+        "filesystems.disks.{$disk}.endpoint" => 'https://example.r2.cloudflarestorage.com',
+        "filesystems.disks.{$disk}.handler" => function (CommandInterface $command) use (&$options) {
+            $options[] = $command['@http'];
+
+            return Create::promiseFor(new Result);
+        },
+    ]);
+    Storage::forgetDisk($disk);
+
+    Storage::disk($disk)->delete('a.txt');
+
+    expect($options)->toHaveCount(1)
+        ->and($options[0])->toMatchArray(['connect_timeout' => 5, 'timeout' => $seconds]);
+})->with([
+    'the files' => ['files_r2', 15],
+    'the backups' => ['backups_r2', 120],
+]);
 
 test('a file put to a signed upload URL comes back unchanged from a signed download URL', function () {
     $bytes = "\x00\x01\xff raw bytes\r\n".random_bytes(64);

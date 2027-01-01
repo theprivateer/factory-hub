@@ -2,13 +2,11 @@
 
 use Aws\CommandInterface;
 use Illuminate\Console\Scheduling\Event;
-use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Mail;
-use Illuminate\Support\Facades\Schedule as ScheduleFacade;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -272,12 +270,7 @@ function putOldBackup(string $folder, int $minutesAgo, int $megabytes = 0): stri
  */
 function scheduledBackupTasks(): array
 {
-    app()->instance(Schedule::class, $schedule = new Schedule);
-    ScheduleFacade::clearResolvedInstance(Schedule::class);
-
-    require base_path('routes/console.php');
-
-    return collect($schedule->events())
+    return collect(reloadSchedule()->events())
         ->filter(fn (Event $event): bool => str_contains((string) $event->command, 'backup:'))
         ->map(fn (Event $event): array => [
             'backup:'.Str::after($event->command, 'backup:'),
@@ -310,6 +303,20 @@ test('the nightly backup holds the database, the Passport keys and the finished 
     expect($zip->getFromName('oauth-private.key'))->toBeFalse()
         ->and(leftInBackupTemp())->toBe([])
         ->and(sentBackupMail())->toBe([]);
+});
+
+// As on a server whose releases share one storage folder, which each reaches through a link.
+test('a nightly backup through a linked storage folder has the same names, and no path of the server', function () {
+    rename("{$this->temporary}/storage", "{$this->temporary}/shared");
+    symlink("{$this->temporary}/shared", "{$this->temporary}/storage");
+    loadBackupConfig();
+
+    expect(runTestBackup())->toBe(0, Artisan::output());
+
+    $files = ['app/private/files/uploads/finished.png', dumpInZip(), 'oauth-private.key', 'oauth-public.key'];
+    sort($files);
+
+    expect(filesInZip(openBackup('hub')))->toBe($files);
 });
 
 test('the hourly backup goes in its own folder and holds only the database', function () {

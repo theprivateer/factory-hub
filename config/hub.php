@@ -21,4 +21,17 @@ return [
         'email' => env('HUB_ADMIN_EMAIL'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Heartbeat
+    |--------------------------------------------------------------------------
+    |
+    | An address outside Hub that the scheduler pings each minute, once the
+    | database has answered, so that something else notices when the pings
+    | stop. When it's empty, nothing is pinged (routes/console.php).
+    |
+    */
+
+    'heartbeat_url' => env('HUB_HEARTBEAT_URL'),
+
 ];
