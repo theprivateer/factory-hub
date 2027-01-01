@@ -137,6 +137,7 @@ A pull request says it fixes an issue with `Fixes`, `Closes` or `Resolves`, in a
 - **A merge into any branch counts,** not only into `main`.
 - **Any open status moves to Done,** Triage and Backlog included. An issue that's Done, Canceled or Duplicate already is left alone, and so are the issue's parent and sub-issues.
 - **What the pull request says when it merges is what counts.** Before then, an edit can add or remove `Fixes`. After it, an edit can still link an issue, but doesn't close it.
+- **If Hub has the pull request but missed its merge,** the next delivery that says it has merged counts instead. What the pull request says in that delivery decides, edits made after the merge included, and it closes the issue. Redelivering the merge after that changes nothing.
 - **Each merge closes an issue once.** If you reopen the issue, only another pull request that fixes it, merging later, closes it again.
 - **Closing or editing the last pull request that kept an issue open doesn't close the issue,** even if the others have merged. Move it by hand.
 
@@ -149,7 +150,7 @@ Look at the pull requests on the issue's page:
 | What it shows | Why | What to do |
 |---|---|---|
 | "Fixes · Open" or "Fixes · Draft" on one | It's waiting for that one. | Merge it, or move the issue by hand. |
-| "Merged", without "Fixes" | It didn't say it fixes the issue when it merged, or it merged before Hub kept this. | Move the issue by hand. |
+| "Merged", without "Fixes" | It didn't say it fixes the issue when it merged, it merged before Hub kept this, or the issue was made after the merge. | Move the issue by hand. |
 | "Fixes · Open", but it has merged on GitHub | Hub hasn't had or handled the delivery. | Check the worker, then the delivery (steps 6 and 8). |
-| "Fixes · Merged" on all that fix it | The issue was reopened after the merge, the last one that kept it open was closed or edited, or Hub first heard of the pull request after it merged. | Move the issue by hand. |
+| "Fixes · Merged" on all that fix it, or "Fixes · Closed" on some | The issue was reopened after the merge, the last one that kept it open was closed or edited, or Hub first heard of the pull request after it merged. | Move the issue by hand. |
 | The pull request isn't there | It doesn't name the issue, or Hub hasn't had or handled the delivery. | Check its text against the tables above, then the delivery (step 8). |

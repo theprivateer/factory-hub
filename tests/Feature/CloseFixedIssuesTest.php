@@ -279,6 +279,20 @@ describe('the order deliveries are handled in', function () {
             ->and(PullRequest::query()->sole()->state)->toBe(PullRequestState::Merged);
     })->with([true, false])->with(['with a row' => true, 'with none' => false])->with(['says merged' => true, 'says null' => null]);
 
+    test('a later edit that does not say it merged, handled before the merge arrives, does not stop the merge closing the issue', function () {
+        hear('opened', 'After HUB-1', 10);
+        hear('edited', 'Fixes HUB-2', 30, changes: ['pull_request.state' => 'closed', 'pull_request.merged' => null]);
+        expect(PullRequest::query()->sole()->state)->toBe(PullRequestState::Closed)
+            ->and(fixesOf($this->second))->toBe([7 => true]);
+
+        hear('merged', 'Fixes HUB-1', 20);
+
+        expect($this->first->refresh()->status)->toBe(IssueStatus::Done)
+            ->and($this->second->refresh()->status)->toBe(IssueStatus::InReview)
+            ->and([fixesOf($this->first), fixesOf($this->second)])->toBe([[7 => true], [7 => false]])
+            ->and(PullRequest::query()->sole()->state)->toBe(PullRequestState::Merged);
+    });
+
     test('an older job that sees the merge first closes what the merge says, before the link exists', function (string $older) {
         wait('opened', $older, 10);
         wait('merged', 'Fixes HUB-1', 20);
