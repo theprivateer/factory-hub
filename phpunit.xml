@@ -33,6 +33,7 @@
         <env name="FILES_R2_SECRET_ACCESS_KEY" value=""/>
         <env name="FILES_R2_BUCKET" value=""/>
         <env name="R2_ENDPOINT" value=""/>
+        <env name="GITHUB_WEBHOOK_SECRET" value=""/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>

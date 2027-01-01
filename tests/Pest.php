@@ -7,9 +7,11 @@ use Dom\Element;
 use Dom\HTMLDocument;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Routing\Route as RegisteredRoute;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Illuminate\Validation\ValidationException;
 use Laravel\Passport\Client;
@@ -347,4 +349,86 @@ function refusal(Closure $attempt): array
     }
 
     return [];
+}
+
+/**
+ * The secret the tests' GitHub deliveries are signed with.
+ */
+const GITHUB_TEST_SECRET = 'a-made-up-webhook-secret';
+
+/**
+ * Take GitHub's deliveries, on the real queue. What's logged isn't written anywhere.
+ */
+function useGitHubWebhook(): void
+{
+    config([
+        'services.github.webhook_secret' => GITHUB_TEST_SECRET,
+        'queue.default' => 'database',
+        'logging.default' => 'null',
+    ]);
+}
+
+/**
+ * A made-up `pull_request` payload in the shape GitHub sends.
+ *
+ * @param  array<string, mixed>  $changes  by path, such as `pull_request.title`
+ * @return array<string, mixed>
+ */
+function pullRequestPayload(array $changes = []): array
+{
+    $payload = json_decode((string) file_get_contents(__DIR__.'/Fixtures/GitHub/pull_request.json'), true, flags: JSON_THROW_ON_ERROR);
+
+    foreach ($changes as $path => $value) {
+        data_set($payload, $path, $value);
+    }
+
+    return $payload;
+}
+
+/**
+ * Send a delivery as GitHub does: signed, over the exact bytes sent.
+ *
+ * @param  array<string, mixed>|string  $payload  text is sent as it is
+ * @param  array<string, string|null>  $headers  null leaves one out
+ */
+function deliver(array|string $payload, ?string $id = null, string $event = 'pull_request', array $headers = []): TestResponse
+{
+    $body = is_string($payload) ? $payload : json_encode($payload, JSON_THROW_ON_ERROR);
+    $headers = array_filter([
+        'Content-Type' => 'application/json',
+        'X-GitHub-Event' => $event,
+        'X-GitHub-Delivery' => $id ?? (string) Str::uuid(),
+        'X-Hub-Signature-256' => 'sha256='.hash_hmac('sha256', $body, GITHUB_TEST_SECRET),
+        ...$headers,
+    ], fn (?string $value): bool => $value !== null);
+
+    $server = [];
+    foreach ($headers as $name => $value) {
+        $name = strtoupper(strtr($name, '-', '_'));
+        $server[$name === 'CONTENT_TYPE' ? $name : "HTTP_{$name}"] = $value;
+    }
+
+    // PHP reads a form's fields from the body itself. A test has to give both.
+    $fields = [];
+    if (($headers['Content-Type'] ?? null) === 'application/x-www-form-urlencoded') {
+        parse_str($body, $fields);
+    }
+
+    return test()->call('POST', '/webhooks/github', $fields, server: $server, content: $body);
+}
+
+/**
+ * Run a real worker until no job is ready.
+ */
+function runQueueWorker(): void
+{
+    // The memory limit is for the whole process, which other tests have filled: past it, the worker stops early.
+    $status = Artisan::call('queue:work', ['connection' => 'database', '--stop-when-empty' => true, '--sleep' => 0, '--memory' => 4096]);
+
+    // The worker leaves its own handlers behind, and Ctrl-C would no longer stop the tests.
+    if (extension_loaded('pcntl')) {
+        array_map(fn (int $signal): bool => pcntl_signal($signal, SIG_DFL), [SIGQUIT, SIGTERM, SIGINT, SIGUSR2, SIGCONT, SIGALRM]);
+    }
+
+    expect($status)->toBe(0);
 }

@@ -1,7 +1,9 @@
 <?php
 
 use App\Actions\Connections\ClearUnusedClients;
+use App\Actions\GitHub\ClearOldDeliveries;
 use App\Actions\Uploads\ClearAbandonedUploads;
+use App\Models\GitHubDelivery;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -18,3 +20,12 @@ Schedule::call(fn () => app(ClearAbandonedUploads::class)->handle())
 Schedule::call(fn () => app(ClearUnusedClients::class)->handle())
     ->dailyAt('03:15')
     ->name('clear-unused-clients');
+
+Schedule::call(fn () => app(ClearOldDeliveries::class)->handle())
+    ->dailyAt('03:30')
+    ->name('clear-old-github-deliveries');
+
+// Failed jobs are kept as long as the deliveries they're for: 30 days.
+Schedule::command('queue:prune-failed', ['--hours' => GitHubDelivery::KEPT_DAYS * 24])
+    ->dailyAt('03:45')
+    ->name('prune-failed-jobs');
