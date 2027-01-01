@@ -10,6 +10,7 @@ use App\Actions\Markdown\RenderMarkdown;
 use App\Enums\IssueLinkType;
 use App\Enums\IssuePriority;
 use App\Enums\IssueStatus;
+use App\Enums\PullRequestState;
 use App\Models\Comment;
 use App\Models\Initiative;
 use App\Models\Issue;
@@ -19,6 +20,7 @@ use App\Models\Label;
 use App\Models\LabelGroup;
 use App\Models\Program;
 use App\Models\Project;
+use App\Models\PullRequest;
 use App\Models\Upload;
 use App\Models\User;
 use Dom\Element;
@@ -124,6 +126,51 @@ test('all five kinds of link are shown under their headings, with HTML escaped',
     }
     expect(shownTexts($page, 'section li'))->toHaveCount(5)
         ->and(issueDocument($page)->querySelectorAll('section li i'))->toHaveCount(0);
+});
+
+test('pull requests are listed after the links and before the comments, oldest first, each with its state', function () {
+    app(LinkIssues::class)->handle($this->person, $this->issue, IssueLinkType::Related, Issue::factory()->inProject($this->hub)->create(['title' => 'Other']));
+    foreach (PullRequestState::cases() as $index => $state) {
+        $this->issue->pullRequests()->attach(PullRequest::factory()->create([
+            'number' => $index + 1,
+            'title' => "A {$state->value} one",
+            'url' => "https://github.example.com/example/demo/pull/{$index}",
+            'state' => $state,
+        ]));
+    }
+
+    $page = issuePage();
+
+    expect(shownTexts($page, 'section li'))->toBe([
+        'HUB-2 Other Triage',
+        'example/demo#1 A draft one Draft',
+        'example/demo#2 A open one Open',
+        'example/demo#3 A merged one Merged',
+        'example/demo#4 A closed one Closed',
+    ]);
+    $link = issueDocument($page)->querySelectorAll('section li a')->item(1);
+    expect($link->getAttribute('href'))->toBe('https://github.example.com/example/demo/pull/0')
+        ->and($link->hasAttribute('target'))->toBeFalse()
+        ->and($link->hasAttribute('wire:navigate'))->toBeFalse();
+    $page->assertSeeInOrder([IssueLinkType::Related->label(), 'Pull requests', 'No comments yet.']);
+});
+
+test("a pull request's text is shown as text", function () {
+    $this->issue->pullRequests()->attach(PullRequest::factory()->create([
+        'repository_name' => 'example/<i>demo</i>',
+        'title' => '<img src=x onerror=alert(1)>',
+        'url' => 'https://github.example.com/a"><script>alert(2)</script>',
+    ]));
+
+    $page = issueDocument(issuePage());
+
+    expect($page->querySelectorAll('section img, section i, section script'))->toHaveCount(0)
+        ->and($page->querySelector('section li a')->textContent)->toContain('<img src=x onerror=alert(1)>')
+        ->and($page->querySelector('section li a')->getAttribute('href'))->toBe('https://github.example.com/a"><script>alert(2)</script>');
+});
+
+test('with no pull requests there is no section for them', function () {
+    issuePage()->assertDontSee('Pull requests');
 });
 
 test('the branch name follows a new title', function () {
@@ -1123,6 +1170,7 @@ test('the number of queries does not grow with the comments, links, sub-issues, 
             Comment::factory()->for($this->issue)->by(User::factory()->create())->create();
             Comment::factory()->for($this->issue)->by(Program::factory()->create())->create();
             Issue::factory()->create(['parent_id' => $this->issue->id]);
+            $this->issue->pullRequests()->attach(PullRequest::factory()->create());
             app(LinkIssues::class)->handle($this->person, $this->issue, IssueLinkType::Related, Issue::factory()->create());
             $this->issue->labels()->attach(Label::factory()->inGroup(LabelGroup::factory()->create())->create());
 

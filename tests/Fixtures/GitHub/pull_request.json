@@ -37,7 +37,13 @@
     "head": {
       "label": "example:feature/demo-12-the-kettle-leaks",
       "ref": "feature/demo-12-the-kettle-leaks",
-      "sha": "1111111111111111111111111111111111111111"
+      "sha": "1111111111111111111111111111111111111111",
+      "repo": {
+        "id": 1001,
+        "full_name": "example/demo",
+        "fork": false,
+        "private": true
+      }
     },
     "base": {
       "label": "example:main",

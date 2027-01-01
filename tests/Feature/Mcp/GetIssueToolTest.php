@@ -7,12 +7,14 @@ use App\Actions\Issues\LinkIssues;
 use App\Enums\IssueLinkType;
 use App\Enums\IssuePriority;
 use App\Enums\IssueStatus;
+use App\Enums\PullRequestState;
 use App\Models\Initiative;
 use App\Models\Issue;
 use App\Models\Label;
 use App\Models\LabelGroup;
 use App\Models\Program;
 use App\Models\Project;
+use App\Models\PullRequest;
 use App\Models\Upload;
 use App\Models\User;
 use Laravel\Passport\ClientRepository;
@@ -62,6 +64,17 @@ test('an issue comes with every field filled, for a program and for a person', f
         Label::factory()->create(['name' => 'ready'])->id,
     ]);
 
+    $issue->pullRequests()->attach([
+        PullRequest::factory()->create([
+            'number' => 7, 'title' => 'Stop the leak', 'state' => PullRequestState::Merged,
+            'url' => 'https://github.example.com/example/demo/pull/7',
+        ])->id,
+        PullRequest::factory()->create([
+            'repository_id' => 1002, 'repository_name' => 'example/demo-app', 'number' => 3, 'title' => 'Show the leak',
+            'state' => PullRequestState::Draft, 'url' => 'https://github.example.com/example/demo-app/pull/3',
+        ])->id,
+    ]);
+
     $this->travelTo('2026-12-29 08:00:00');
     $issue->recordStatus(IssueStatus::InProgress, $factory);
     app(AddComment::class)->handle($factory, $issue, 'Picked up.');
@@ -86,7 +99,10 @@ test('an issue comes with every field filled, for a program and for a person', f
         'parent' => null,
         'sub_issues' => [summaryOf($child)],
         'links' => ['related' => [], 'blocks' => [], 'blocked_by' => [], 'duplicate_of' => [], 'duplicated_by' => []],
-        'pull_requests' => null,
+        'pull_requests' => [
+            ['repo' => 'example/demo', 'number' => 7, 'title' => 'Stop the leak', 'state' => 'merged', 'url' => 'https://github.example.com/example/demo/pull/7'],
+            ['repo' => 'example/demo-app', 'number' => 3, 'title' => 'Show the leak', 'state' => 'draft', 'url' => 'https://github.example.com/example/demo-app/pull/3'],
+        ],
         'files' => [['id' => $upload->id, 'name' => 'shot.png', 'mime_type' => 'image/png', 'size' => 48211, 'url' => url("/uploads/{$upload->id}")]],
         'branch' => 'feature/hub-12-the-kettle-leaks',
         'comment_count' => 2,
@@ -135,7 +151,7 @@ test('an issue with nothing filled in has every field, empty', function () {
             'parent' => null,
             'sub_issues' => [],
             'links' => ['related' => [], 'blocks' => [], 'blocked_by' => [], 'duplicate_of' => [], 'duplicated_by' => []],
-            'pull_requests' => null,
+            'pull_requests' => [],
             'files' => [],
             'branch' => 'feature/hub-1-bare',
             'comment_count' => 0,

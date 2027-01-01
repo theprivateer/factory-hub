@@ -34,9 +34,9 @@ class RenderMarkdown
     private const int COLLECT_ABOVE_BYTES = 10 * 1024;
 
     /**
-     * The limits keep hostile text from using up the server's memory or time.
+     * The limits keep hostile text from using up the server's memory or time. FindNamedIssues parses with them too.
      */
-    private const array OPTIONS = [
+    public const array OPTIONS = [
         'html_input' => 'escape',
         'allow_unsafe_links' => false,
         'max_nesting_level' => 100,
