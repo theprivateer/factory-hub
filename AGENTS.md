@@ -14,6 +14,10 @@ npm run build && composer ci:check
 
 `composer ci:check` is Pint in test mode, PHPStan, the JavaScript tests (`npm test`, which runs `tests/js` with Node's own test runner) and the whole Pest suite. Run it on the commit being pushed, not an earlier one. Say in the reply what was run and how it went. If something fails that isn't from the change being pushed, say so rather than pushing anyway. To turn CI back on, enable the workflow under the repository's Actions tab (it's `.github/workflows/tests.yml`), after adding the Flux Pro credentials as secrets, the way Caitlin's workflow uses them.
 
+## Deploying
+
+Push to deploy is off in Forge, so pushing or merging `main` changes nothing live. Deploys go through the `deploy-website` skill (`.claude/skills/deploy-website`), which checks whether what's merged needs a deploy at all, runs the checks, looks at migrations and anything the server needs first, deploys with the Forge CLI and confirms the new commit is live. A deploy is a production change, migrations included, so it happens only when Phil asks or agrees. Hub is on Forge, so the Laravel Cloud rules below don't apply. This repository is public: real server values (host, address and Forge ids) never go in it.
+
 <laravel-boost-guidelines>
 === foundation rules ===
 

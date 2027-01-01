@@ -44,7 +44,7 @@ Point `hub.example.com` **straight at the server**, not through a proxy (in Clou
 
 1. Make a site for `hub.example.com` from Hub's repository, branch `main`, with PHP 8.4.
 2. Turn **zero-downtime deployments** on. It can only be chosen when the site is made.
-3. Turn **push to deploy** off, so that merging changes nothing live.
+3. Turn **push to deploy** off, so that merging changes nothing live. Later deploys are [step 15](#15-deploying-from-now-on).
 4. Make sure `storage` is a path shared between releases, and add it if it isn't (**check** whether Forge adds it by itself). It holds the keys that apps' tokens are signed with, and unshared, each deploy loses them.
 5. Add **Composer credentials** for `composer.fluxui.dev`: your Flux account's email and licence key.
 6. Turn on the **certificate** (Let's Encrypt).
@@ -249,6 +249,31 @@ Follow [Setting up](backups.md#setting-up) in the backups guide, which sets `BAC
 **Don't run `php artisan program:token` in Forge's Commands panel,** whose history may keep what a command prints. The same goes for `config:show`, which prints secrets.
 
 **How you know:** the token is listed under its program, and **Last used** fills in once the program calls.
+
+## 15. Deploying from now on
+
+A merge doesn't deploy. To deploy, ask Claude Code, in the main checkout, to deploy Hub: it follows the [`deploy-website` skill](../.claude/skills/deploy-website/SKILL.md).
+
+**Your computer,** once:
+
+1. Install the Forge CLI and sign in (**check**):
+
+   ```bash
+   composer global require laravel/forge-cli
+   forge login
+   ```
+
+2. In the main checkout, make `.claude/deploy-website.local` with these three lines, and your own values: the site's address, how you reach the server over SSH, and the server's Forge id.
+
+   ```
+   SITE=hub.example.com
+   SSH=forge@203.0.113.10
+   FORGE_SERVER_ID=1234567
+   ```
+
+**Never commit that file.** Git ignores it.
+
+**How you know:** `git status` doesn't list the file, and `ssh <SSH> 'git -C ~/hub.example.com/current rev-parse HEAD'`, with your `SSH` value, prints a commit (**check**). After the next merge it prints the same one until you deploy.
 
 ## After changing a setting
 
