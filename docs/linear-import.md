@@ -34,7 +34,7 @@ LINEAR_REPORTERS="Robin=robin@example.com, Sam=sam@example.com"
 
 On your own computer, in a checkout of Hub. Your `.env` needs `HUB_ADMIN_EMAIL`, your address in Hub: you're the one who made what the import brings in. Set `HUB_ADMIN_NAME` too, or your name is taken from your address. It also needs [`LINEAR_REPORTERS`](#the-reporters).
 
-**Every command here starts with `DB_URL= DB_DATABASE=…`. Don't leave that off:** without it, the command changes your development database, and the import doesn't ask first. `DB_DATABASE` names the database to use, and the empty `DB_URL` stops one in `.env` from winning over it.
+**Every command here that uses a database starts with `DB_URL= DB_DATABASE=…`, or names it at the end. Don't leave that off:** without it, the command changes your development database, and the import doesn't ask first. `DB_DATABASE` names the database to use, and the empty `DB_URL` stops one in `.env` from winning over it.
 
 1. Clear any cached config, as with one the database named in a command is ignored. Then check:
 
@@ -45,17 +45,15 @@ On your own computer, in a checkout of Hub. Your `.env` needs `HUB_ADMIN_EMAIL`,
 
    **It has to show `hub_dry_run`.** If it shows anything else, stop.
 
-2. Make a database with Hub's own projects and labels in it, and you as an admin, and import into it:
+2. Make a database with Hub's own projects, labels and programs in it, and you as an admin, and import into it:
 
    ```bash
    createdb -h 127.0.0.1 -U postgres hub_dry_run
    DB_URL= DB_DATABASE=hub_dry_run php artisan migrate --seed
-   DB_URL= DB_DATABASE=hub_dry_run php artisan program:create Caitlin
-   DB_URL= DB_DATABASE=hub_dry_run php artisan program:create "Capture processor"
    DB_URL= DB_DATABASE=hub_dry_run php artisan linear:import
    ```
 
-   The two programs are who made the reports and the voice memos. On the server they're there already, or the import says so.
+   Two of the programs, Caitlin and the capture processor, are who made the reports and the voice memos. `--seed` makes them here. On the server they're there already, or the import says so.
 
    The import's first line names the database. Look at the projects and labels under "made": Hub's own list didn't have them. They're new in Linear, or they're retired labels that got through ([below](#retired-labels)).
 
@@ -70,7 +68,7 @@ On your own computer, in a checkout of Hub. Your `.env` needs `HUB_ADMIN_EMAIL`,
    Then check the issues:
 
    - **How many:** "Read from Linear" has as many as Linear does today, archived ones and the trash included. Those made and skipped add up to it.
-   - **Numbers:** the highest in each project, under "made in", is Linear's newest there.
+   - **Numbers:** the highest in each project, under "made in", is Linear's newest there, unless the newest is in the trash or has moved to another team. One in the trash is under "skipped".
    - **Reporters:** look at a few reports, old and new, for the right reporter, made by Caitlin. Look at every issue the notes list about reporters.
    - **Voice memos, sub-issues and links:** look at a few of each. Include the links of an archived issue, as Linear may leave them out without saying so (**check**).
    - **Duplicates:** each has its original. The notes list those that became Canceled, and links that became Related.
@@ -106,7 +104,15 @@ On your own computer, in a checkout of Hub. Your `.env` needs `HUB_ADMIN_EMAIL`,
    DB_URL= DB_DATABASE=hub_dry_run_empty php artisan linear:import
    ```
 
-5. Drop both databases:
+5. Last, make an issue in the first database, to see that Hub carries on from Linear's numbers, with a project's key in place of `<KEY>` and the one in `HUB_ADMIN_EMAIL` in place of `<your address>`:
+
+   ```bash
+   DB_URL= DB_DATABASE=hub_dry_run php artisan issue:create <KEY> "Next number" <your address>
+   ```
+
+   Its number should be one more than the highest Linear has used there, the trash included. Don't import into that database again: this issue would be in the way of Linear's next one.
+
+6. Drop both databases:
 
    ```bash
    dropdb -h 127.0.0.1 -U postgres hub_dry_run
@@ -149,6 +155,7 @@ Once you've moved to Hub for good, delete the key from Linear, delete `LINEAR_AP
   - **Mentions of issues** in a description show as `<issue …>` tags for now.
 - **Issues** come with everything in [Issues](#issues) below, archived ones too.
 - **Left out:** archived teams and labels, retired labels, projects in Linear's trash, and the Reporter group with its labels, as the reporter is a person in Hub. An archived team's projects are left out too, unless they're in another team. What Linear gives of these is listed as skipped, with the reason. It doesn't give archived teams and labels, and may not give retired labels ([below](#retired-labels)) or projects in the trash (**check**).
+- **Names in the Reporter group** are never printed. A label or group with one of those names, or that an earlier run brought in before Linear's label moved there, is listed as "(a name in Reporter)".
 - **Retired since the last run:** a label that an earlier run brought in is retired in Hub too, once every copy of it is retired in Linear, if Linear says so ([below](#retired-labels)). It stays on the issues that have it.
 - **Gone from Linear:** left alone in Hub, with a note. So is the initiative of a project that's now in the trash, or has left that team. But a new project with the same name in that team takes over its initiative, without a note. The old description stays in its history.
 
@@ -160,13 +167,13 @@ An issue is the one it became before, by its id in Linear, whatever its title or
 
 | In Hub | From Linear |
 |---|---|
-| Number | The same one. Gaps stay, and the next new issue gets the one after Linear's highest, the trash included. |
+| Number | The same one. Gaps stay, and the next new issue gets the one after the highest Linear has used there. That counts issues in the trash, and those that have moved to another team since. |
 | Title, description, priority | The same. |
 | Status | The one with the same name and type. |
 | Labels | The same. One that's been retired stays on the issues that have it. One that Hub never had is left off, with a note. |
 | Initiative | The one Linear's project became in the issue's project. None, with a note, if that project was left out. |
 | Created, updated, started and completed | The same, to the second. |
-| Parent and links | The same, across projects too. |
+| Parent and links | The same, across projects too, unless the other issue was left out. |
 | Reporter | The person on its Reporter label, or else in its "Sent by … through Caitlin" line, or else you. |
 | Who made it | Caitlin, if it has that line or the label `user-reported`. Or else the capture processor, if it has the label `voice-memo`. Or else you. Set once, and never changed. |
 
@@ -183,7 +190,7 @@ An issue is the one it became before, by its id in Linear, whatever its title or
   | Duplicate of several | A duplicate of the one Hub made first, and related to the others, with a note |
   | A "duplicate of" link, in another status | That status, and the link becomes Related, with a note |
 
-- **Links to an issue that was left out** are left out too, with a note.
+- **Links to an issue that was left out** are left out too, with a note. A sub-issue whose parent was left out comes with no parent, and a note.
 
 ### What a later run undoes
 

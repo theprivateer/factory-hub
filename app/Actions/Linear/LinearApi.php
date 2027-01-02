@@ -25,7 +25,7 @@ use stdClass;
  * @phpstan-type LinearLabel array{id: string, name: string, color: string, description: string|null, isGroup: bool, groupType: 'singleSelect'|'multiSelect'|null, createdAt: string, parent: array{id: string}|null, team: array{key: string}|null, retiredBy: array{id: string}|null}
  * @phpstan-type LinearProject array{id: string, name: string, description: string, content: string|null, trashed: bool|null, createdAt: string, status: array{type: 'backlog'|'planned'|'started'|'paused'|'completed'|'canceled'}, teams: array{nodes: list<array{id: string, key: string}>, pageInfo: array{hasNextPage: false}}}
  * @phpstan-type LinearRelation array{id: string, type: 'blocks'|'duplicate'|'related'|'similar', relatedIssue: array{id: string}}
- * @phpstan-type LinearIssue array{id: string, number: int, title: string, description: string|null, priority: int, createdAt: string, updatedAt: string, startedAt: string|null, completedAt: string|null, trashed: bool|null, labelIds: list<string>, state: array{name: string, type: string}, team: array{id: string, key: string}, project: array{id: string}|null, parent: array{id: string}|null, relations: array{nodes: list<LinearRelation>, pageInfo: array{hasNextPage: false}}}
+ * @phpstan-type LinearIssue array{id: string, number: int, title: string, description: string|null, priority: int, createdAt: string, updatedAt: string, startedAt: string|null, completedAt: string|null, trashed: bool|null, labelIds: list<string>, previousIdentifiers: list<string>, state: array{name: string, type: string}, team: array{id: string, key: string}, project: array{id: string}|null, parent: array{id: string}|null, relations: array{nodes: list<LinearRelation>, pageInfo: array{hasNextPage: false}}}
  */
 class LinearApi
 {
@@ -172,7 +172,8 @@ class LinearApi
      * gives each link once, on the issue it goes from.
      *
      * A page is smaller than the others', as the links multiply what it costs. An issue with more links than are asked for
-     * is a failure, so that none is missed. Labels are only their ids, which come whole.
+     * is a failure, so that none is missed. Labels are only their ids, which come whole, and so do the identifiers an issue
+     * had before it moved between teams.
      *
      * @return list<LinearIssue>
      *
@@ -183,7 +184,7 @@ class LinearApi
         /** @var list<LinearIssue> $issues */
         $issues = $this->everyPage(
             'issues',
-            'id number title description priority createdAt updatedAt startedAt completedAt trashed labelIds state { name type } team { id key } project { id } parent { id } relations(first: 50) { nodes { id type relatedIssue { id } } pageInfo { hasNextPage } }',
+            'id number title description priority createdAt updatedAt startedAt completedAt trashed labelIds previousIdentifiers state { name type } team { id key } project { id } parent { id } relations(first: 50) { nodes { id type relatedIssue { id } } pageInfo { hasNextPage } }',
             [
                 'id' => ['required', 'string', 'max:255', self::NO_NULL_BYTE],
                 // Linear's schema has both of these as floats, such as 5.0.
@@ -197,6 +198,8 @@ class LinearApi
                 'completedAt' => self::TIME_OR_NULL,
                 'trashed' => ['present', 'nullable', 'boolean:strict'],
                 'labelIds.*' => ['required', 'string', 'max:255', self::NO_NULL_BYTE],
+                // Any text, as one that isn't an identifier is passed over.
+                'previousIdentifiers.*' => ['string'],
                 'state' => ['required', 'array', 'required_array_keys:name,type'],
                 'state.name' => ['filled', 'string', self::NO_NULL_BYTE],
                 'state.type' => ['filled', 'string', 'in:triage,backlog,unstarted,started,completed,canceled,duplicate'],
@@ -218,7 +221,7 @@ class LinearApi
             ],
             notEmpty: ['startedAt', 'completedAt', 'trashed', 'project', 'parent'],
             arguments: ', includeArchived: true',
-            lists: ['labelIds', 'relations.nodes'],
+            lists: ['labelIds', 'previousIdentifiers', 'relations.nodes'],
             pageSize: self::ISSUES_PAGE_SIZE,
         );
 

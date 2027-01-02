@@ -54,26 +54,32 @@ class ImportLabels
     public function handle(array $all, ImportReport $report): array
     {
         $inLinear = array_column($all, null, 'id');
-        $this->refuseUnknownGroups($inLinear, $report);
-
-        $leftOut = $this->leftOut($inLinear);
-
-        $reporters = $this->reporterNames($all);
-
-        foreach ($leftOut as $id => $reason) {
-            // A reporter's name isn't printed.
-            $report->skip($this->kind($inLinear[$id]), isset($reporters[$id]) ? 'a label in Reporter' : trim($inLinear[$id]['name']), $reason);
-        }
-
-        $kept = array_diff_key($inLinear, $leftOut);
-        $groups = $this->merged(array_filter($kept, fn (array $label): bool => $label['isGroup']));
-        $labels = $this->merged(array_filter($kept, fn (array $label): bool => ! $label['isGroup']));
 
         // What Hub had before this run.
         $hubGroups = LabelGroup::query()->orderBy('id')->get();
         $hubLabels = Label::query()->orderBy('id')->get();
         $groupIds = LinearRecord::idsOf(LabelGroup::class);
         $labelIds = LinearRecord::idsOf(Label::class);
+
+        // A reporter's name isn't printed, nor the one that Hub has for a label that's a reporter's now.
+        $reporters = $this->reporterNames($all);
+        $report->hideReporters([
+            ...array_values($reporters),
+            ...array_values($hubGroups->only(array_intersect_key($groupIds, $reporters))->map(fn (LabelGroup $group): string => $group->name)->all()),
+            ...array_values($hubLabels->only(array_intersect_key($labelIds, $reporters))->map(fn (Label $label): string => $label->name)->all()),
+        ]);
+
+        $this->refuseUnknownGroups($inLinear, $report);
+
+        $leftOut = $this->leftOut($inLinear);
+
+        foreach ($leftOut as $id => $reason) {
+            $report->skip($this->kind($inLinear[$id]), isset($reporters[$id]) ? 'a label in Reporter' : trim($inLinear[$id]['name']), $reason);
+        }
+
+        $kept = array_diff_key($inLinear, $leftOut);
+        $groups = $this->merged(array_filter($kept, fn (array $label): bool => $label['isGroup']));
+        $labels = $this->merged(array_filter($kept, fn (array $label): bool => ! $label['isGroup']));
 
         $groupMatches = $this->matched($groups, $hubGroups, $groupIds);
         $labelMatches = $this->matched($labels, $hubLabels, $labelIds);
@@ -343,7 +349,7 @@ class ImportLabels
             $still = array_keys(array_diff_key($before, $names));
 
             if ($newNames !== []) {
-                $list = implode(' and ', $newNames);
+                $list = $report->withoutReporters(implode(' and ', $newNames), ...array_values($newNames));
                 $report->note($kind, $record->name, $still === []
                     ? "it's {$list} in Linear now. Hub still has this one too."
                     : "some of its copies are {$list} in Linear now.");

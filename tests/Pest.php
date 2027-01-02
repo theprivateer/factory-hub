@@ -729,6 +729,7 @@ function linearIssue(string $identifier, array $changes = [], string $status = '
         'completedAt' => null,
         'trashed' => null,
         'labelIds' => $labels,
+        'previousIdentifiers' => [],
         'state' => ['name' => $status, 'type' => $types[$status]],
         'team' => ['id' => "team-{$key}", 'key' => $key],
         'project' => null,

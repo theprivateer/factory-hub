@@ -474,23 +474,32 @@ class ImportIssues
     }
 
     /**
-     * Have each project carry on after the highest number Linear gave for its team, those in the trash included, so that a
-     * number Linear has used is never another issue's.
+     * Have each project carry on after the highest number that Linear has used there, so that none is ever another issue's.
+     * Those in the trash count, and so do the numbers that issues had before they moved to another team, which Linear gives
+     * only as identifiers: one that names no project of Hub's is passed over.
      *
      * @param  list<LinearIssue>  $all
      * @param  array<string, Project>  $projects
      */
     private function raiseCounters(array $all, array $projects, ImportReport $report): void
     {
+        $inHub = Project::query()->orderBy('id')->get()->keyBy('key');
         $highest = [];
 
         foreach ($all as $issue) {
-            $teamId = $issue['team']['id'];
-            $highest[$teamId] = max($highest[$teamId] ?? 0, $issue['number']);
+            $used = array_map(Issue::identifierParts(...), $issue['previousIdentifiers']);
+
+            if (isset($projects[$issue['team']['id']])) {
+                $used[] = [$projects[$issue['team']['id']]->key, $issue['number']];
+            }
+
+            foreach (array_filter($used) as [$key, $number]) {
+                $highest[$key] = max($highest[$key] ?? 0, $number);
+            }
         }
 
-        foreach (array_intersect_key($projects, $highest) as $teamId => $project) {
-            if ($project->raiseLastIssueNumber($highest[$teamId])) {
+        foreach ($inHub->intersectByKeys($highest) as $key => $project) {
+            if ($project->raiseLastIssueNumber($highest[$key])) {
                 $report->savedUnlisted();
             }
         }
@@ -583,8 +592,11 @@ class ImportIssues
         try {
             $this->ensureLabelsCanBeAdded->handle(new Collection($retired->all()), new Collection($active->all()));
         } catch (ValidationException $exception) {
+            // The message names labels and their group.
+            $names = [...array_column($found, 'name'), ...array_map(fn (Label $label): string => (string) $label->group?->name, $found)];
+
             foreach (Arr::flatten($exception->errors()) as $message) {
-                $report->refuseIssue($message, $identifier);
+                $report->refuseIssue($report->withoutReporters($message, ...$names), $identifier);
             }
 
             return null;

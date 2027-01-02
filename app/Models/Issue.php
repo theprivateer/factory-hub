@@ -556,7 +556,7 @@ class Issue extends Model
      *
      * @return array{string, int}|null
      */
-    private static function identifierParts(string $identifier): ?array
+    public static function identifierParts(string $identifier): ?array
     {
         if (preg_match('/^([a-z][a-z0-9]*)-([0-9]+)\z/i', $identifier, $matches) !== 1) {
             return null;

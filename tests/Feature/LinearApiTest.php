@@ -288,7 +288,7 @@ test('it reads issues with everything Hub needs of them, every page, archived on
         linearIssue('GRDN-1', [
             'priority' => 4, 'startedAt' => '2025-03-05T00:00:00.000Z', 'completedAt' => '2025-03-06T00:00:00Z', 'trashed' => false, 'project' => ['id' => 'project-Pond liner'],
         ], 'Done', ['label-Leak', 'label-Drip'], array_map(fn (string $type): array => linearRelation('GRDN-1', $type, 'SHED-2'), ['blocks', 'duplicate', 'related', 'similar']), 'SHED-2'),
-        linearIssue('SHED-2', ['description' => null, 'trashed' => true]),
+        linearIssue('SHED-2', ['description' => null, 'trashed' => true, 'previousIdentifiers' => ['GRDN-2', 'not one', '']]),
         linearIssue('GRDN-3', ['description' => '', 'number' => Issue::NUMBER_MAX]),
     ];
     fakeLinear([linearTeam('GRDN', 'Garden')], issues: [[...$issues[0], 'number' => 1.0, 'priority' => 4.0], $issues[1], $issues[2]]);
@@ -322,7 +322,7 @@ test('an issue with a field missing is a failure', function (string $field, ?str
         ->toBe("Linear's answer isn't in the form Hub expects. In issues, look at: ".($named ?? $field).'.');
 })->with([
     ['id'], ['number'], ['title'], ['description'], ['priority'], ['createdAt'], ['updatedAt'], ['startedAt'], ['completedAt'],
-    ['trashed'], ['labelIds'], ['state'], ['team'], ['project'], ['parent'],
+    ['trashed'], ['labelIds'], ['previousIdentifiers'], ['state'], ['team'], ['project'], ['parent'],
     ['relations', 'relations, relations.pageInfo.hasNextPage, relations.nodes'],
 ]);
 
@@ -353,6 +353,11 @@ test('an issue with a field in another form is a failure', function (string $pat
     'text for the labels' => ['labelIds', LINEAR_PRIVATE_TEXT],
     'an empty object for the labels' => ['labelIds', (object) []],
     'a null label' => ['labelIds', [null], 'labelIds.0'],
+    'no list of old identifiers' => ['previousIdentifiers', null],
+    'text for the old identifiers' => ['previousIdentifiers', LINEAR_PRIVATE_TEXT],
+    'an empty object for the old identifiers' => ['previousIdentifiers', (object) []],
+    'a null old identifier' => ['previousIdentifiers', ['GRDN-5', null], 'previousIdentifiers.1'],
+    'a number for an old identifier' => ['previousIdentifiers', [5], 'previousIdentifiers.0'],
     'an unknown type of status' => ['state.type', LINEAR_PRIVATE_TEXT],
     'a status with no name' => ['state.name', ''],
     'a status with no type' => ['state', ['name' => LINEAR_PRIVATE_TEXT], 'state'],

@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use SensitiveParameter;
 
 /**
  * What an import from Linear made, changed and skipped, and any problems, which mean that nothing was saved. It's
@@ -93,6 +94,9 @@ class ImportReport
 
     private bool $hasSavedUnlisted = false;
 
+    /** @var array<array-key, true> by name, in lower case */
+    private array $reporterNames = [];
+
     /**
      * @param  int  $teams  how many Linear gave
      * @param  int  $labels  how many Linear gave, groups included
@@ -100,6 +104,27 @@ class ImportReport
      * @param  int  $issues  how many Linear gave
      */
     public function __construct(private readonly int $teams, private readonly int $labels, private readonly int $projects = 0, private readonly int $issues = 0) {}
+
+    /**
+     * Keep these names, of the people Linear's Reporter labels stand for, out of every line about a label or a group. Call
+     * it before anything else.
+     *
+     * @param  list<string>  $names
+     */
+    public function hideReporters(#[SensitiveParameter] array $names): void
+    {
+        $this->reporterNames = array_fill_keys(array_map($this->lowered(...), $names), true);
+    }
+
+    /**
+     * Text that quotes names of labels or groups, without any that are a reporter's.
+     */
+    public function withoutReporters(#[SensitiveParameter] string $text, #[SensitiveParameter] string ...$names): string
+    {
+        $hidden = array_filter($names, fn (string $name): bool => isset($this->reporterNames[$this->lowered($name)]));
+
+        return strtr($text, array_fill_keys(array_map(trim(...), $hidden), '(a name in Reporter)'));
+    }
 
     /**
      * Do something with one of Hub's actions. If the action refuses, that's a problem, and the import carries on to find
@@ -116,7 +141,7 @@ class ImportReport
             return $do();
         } catch (ValidationException $exception) {
             foreach (Arr::flatten($exception->errors()) as $message) {
-                $this->refuse($kind, $name, $message);
+                $this->refuse($kind, $name, $this->isOfLabels($kind) ? $this->withoutReporters($message, $name) : $message);
             }
 
             return null;
@@ -143,7 +168,7 @@ class ImportReport
         }
 
         if ($before === null) {
-            $this->made[$kind][] = $name;
+            $this->made[$kind][] = $this->shown($kind, $name);
 
             return $saved;
         }
@@ -169,7 +194,7 @@ class ImportReport
      */
     public function change(string $kind, string $name, array $what): void
     {
-        $this->changed[$kind][] = "{$name} (".implode(', ', $what).')';
+        $this->changed[$kind][] = "{$this->shown($kind, $name)} (".implode(', ', $what).')';
     }
 
     /**
@@ -177,17 +202,17 @@ class ImportReport
      */
     public function skip(string $kind, string $name, string $reason): void
     {
-        $this->skipped[$kind][] = "{$name} ({$reason})";
+        $this->skipped[$kind][] = "{$this->shown($kind, $name)} ({$reason})";
     }
 
     public function note(string $kind, string $name, string $note): void
     {
-        $this->notes[] = Str::singular($kind)." {$name}: {$note}";
+        $this->notes[] = Str::singular($kind)." {$this->shown($kind, $name)}: {$note}";
     }
 
     public function refuse(string $kind, string $name, string $reason): void
     {
-        $this->problems[] = Str::singular($kind)." {$name}: {$reason}";
+        $this->problems[] = Str::singular($kind)." {$this->shown($kind, $name)}: {$reason}";
     }
 
     /**
@@ -409,6 +434,24 @@ class ImportReport
         }
 
         return $lines;
+    }
+
+    /**
+     * A name as it's printed. A project or an initiative can share one with a reporter, and is named all the same.
+     */
+    private function shown(string $kind, string $name): string
+    {
+        return $this->isOfLabels($kind) ? $this->withoutReporters($name, $name) : $name;
+    }
+
+    private function isOfLabels(string $kind): bool
+    {
+        return in_array($kind, [self::GROUPS, self::LABELS], true);
+    }
+
+    private function lowered(#[SensitiveParameter] string $name): string
+    {
+        return mb_strtolower(trim($name));
     }
 
     /**

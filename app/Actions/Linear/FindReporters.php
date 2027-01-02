@@ -162,7 +162,8 @@ class FindReporters
     }
 
     /**
-     * The name in the footer of a report, and whether there's only a line that's nearly one. Code is passed over.
+     * The name in the footer of a report, and whether there's only a line that's nearly one. Code is passed over, in
+     * a list item too.
      *
      * @return array{string|null, bool}
      */
@@ -172,7 +173,7 @@ class FindReporters
         $isNearlyFooter = false;
 
         foreach (explode("\n", Issue::normaliseLineEndings((string) $description)) as $line) {
-            if ($code->isCode($line)) {
+            if ($code->isCode($line) || $code->isCodeInItem()) {
                 continue;
             }
 

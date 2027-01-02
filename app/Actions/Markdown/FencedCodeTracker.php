@@ -4,14 +4,16 @@ namespace App\Actions\Markdown;
 
 /**
  * Reads Markdown a line at a time and says which lines are in a fenced code block that a line with no indent can't end,
- * by CommonMark's rules. SplitCollapsibleSections uses it to leave the markers in code alone.
+ * by CommonMark's rules. SplitCollapsibleSections uses it to leave the markers in code alone. FindReporters, which reads
+ * indented lines too, also asks isCodeInItem().
  *
  * - A fence is three or more backticks or tildes, indented at most 3 spaces. A backtick fence has no backtick after it
  *   on its line. It closes at the same character, at least as many times, with nothing after it, or at the end.
  * - A fence in a list item belongs to the item, whether it's on the item's own line (`1. ```bash`) or a later one. Any
  *   line indented as far as the item's content is in the item, and the first line that isn't ends the item and its fence,
- *   closed or not. So such a fence never holds a line with no indent, and is only followed so that its lines aren't taken
- *   for fences of their own. Only the outermost item matters, since a line in a nested item is in that one too.
+ *   closed or not. So such a fence never holds a line with no indent, and is followed so that its lines aren't taken for
+ *   fences of their own, and for isCodeInItem(). Only the outermost item matters, since a line in a nested item is in
+ *   that one too.
  * - A line that carries on a paragraph in an item stays in it without being indented.
  *
  * Limits: HTML blocks and tables count as paragraphs, and so does indented code in a list item. A quote whose text carries
@@ -33,6 +35,9 @@ class FencedCodeTracker
     /** The run of characters that opened a block in that item. */
     private ?string $itemFence = null;
 
+    /** Whether the line just read is in that block, or is the fence at either end of it. */
+    private bool $isItemCode = false;
+
     /** Whether the line above is a paragraph's, so that plain text carries it on. */
     private bool $inParagraph = false;
 
@@ -46,10 +51,12 @@ class FencedCodeTracker
     }
 
     /**
-     * Read the next line. Whether it's in a block, or is the fence at either end of one.
+     * Read the next line. Whether it's in a block, or is the fence at either end of one, but not a block in a list item.
      */
     public function isCode(string $line): bool
     {
+        $this->isItemCode = false;
+
         if ($this->fence !== null) {
             $this->fence = $this->closesFence($line, $this->fence) ? null : $this->fence;
 
@@ -77,6 +84,14 @@ class FencedCodeTracker
         }
 
         return $this->fence !== null;
+    }
+
+    /**
+     * Whether the line that isCode() just read is in a block in a list item, or is the fence at either end of one.
+     */
+    public function isCodeInItem(): bool
+    {
+        return $this->isItemCode;
     }
 
     /**
@@ -141,6 +156,7 @@ class FencedCodeTracker
         if ($this->itemFence !== null) {
             $this->itemFence = $this->closesFence(substr($line, $start), $this->itemFence) ? null : $this->itemFence;
             $this->inParagraph = false;
+            $this->isItemCode = true;
 
             return;
         }
@@ -151,6 +167,7 @@ class FencedCodeTracker
 
         $text = substr($line, $start);
         $this->itemFence = $this->openingFence($text);
+        $this->isItemCode = $this->itemFence !== null;
         $this->inParagraph = $text !== '' && $this->itemFence === null && ! $this->endsParagraph($text);
     }
 

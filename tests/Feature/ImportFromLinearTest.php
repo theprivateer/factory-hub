@@ -422,6 +422,86 @@ describe('a label that has changed in Linear since an earlier run', function () 
         'in the Reporter group' => [fn (): array => [linearGroup('Reporter'), linearLabel('ready', [], 'SHED', 'group-Reporter')]],
     ]);
 
+    test('is never named once it is in the Reporter group, on a second run too', function (array $before, array $after, string $line, int $exitCode = 0) {
+        importThenChange($before, [linearGroup('Reporter'), ...$after]);
+
+        $output = importFromLinear($exitCode);
+        $rows = rowsFromLinear();
+        $this->travel(1)->hour();
+        $again = importFromLinear($exitCode);
+
+        expect($output)->toContain($line)
+            ->and(rowsFromLinear())->toBe($rows);
+
+        foreach ([$output, $again] as $printed) {
+            expect($printed)->not->toContain('Zanzibar')
+                ->and($printed)->not->toContain('ZANZIBAR')
+                ->and($printed)->not->toContain('Quagga');
+        }
+
+        if ($exitCode === 0) {
+            expect($again)->toEndWith('Nothing changed: Hub already matches Linear.');
+        }
+    })->with([
+        'left as it is' => [
+            fn (): array => [linearLabel('Zanzibar')],
+            fn (): array => [linearLabel('Zanzibar', group: 'group-Reporter')],
+            "Label (a name in Reporter): it's left out now, but not every copy is known to be retired. Left as it is.",
+        ],
+        'under another name there' => [
+            fn (): array => [linearLabel('Zanzibar')],
+            fn (): array => [linearLabel('Quagga', ['id' => 'label-Zanzibar'], group: 'group-Reporter')],
+            "Label (a name in Reporter): it's left out now, but not every copy is known to be retired. Left as it is.",
+        ],
+        'retired there' => [
+            fn (): array => [linearLabel('Zanzibar')],
+            fn (): array => [linearLabel('Zanzibar', ['retiredBy' => ['id' => 'person-1']], group: 'group-Reporter')],
+            'changed: (a name in Reporter) (retired)',
+        ],
+        'with a copy outside it that has changed' => [
+            fn (): array => [linearLabel('Zanzibar', team: 'GRDN'), linearLabel('Zanzibar', team: 'SHED')],
+            fn (): array => [linearLabel('ZANZIBAR', ['id' => 'label-Zanzibar-GRDN', 'color' => '#111111'], 'GRDN'), linearLabel('Zanzibar', [], 'SHED', 'group-Reporter')],
+            'changed: (a name in Reporter) (name, colour)',
+        ],
+        'with copies outside it that differ' => [
+            fn (): array => [],
+            fn (): array => [linearLabel('Zanzibar'), linearLabel('Zanzibar', ['color' => '#111111'], 'GRDN'), linearLabel('Zanzibar', [], 'SHED', 'group-Reporter')],
+            "Label (a name in Reporter): its copies differ (colour). Used the workspace's.",
+        ],
+        'with a copy that has another name now' => [
+            fn (): array => [linearLabel('Zanzibar', team: 'GRDN'), linearLabel('Zanzibar', team: 'SHED'), linearLabel('prepared')],
+            fn (): array => [linearLabel('prepared'), linearLabel('prepared', ['id' => 'label-Zanzibar-GRDN'], 'GRDN'), linearLabel('Zanzibar', [], 'SHED', 'group-Reporter')],
+            'Label (a name in Reporter): some of its copies are prepared in Linear now.',
+        ],
+        'with another label that has its name now' => [
+            fn (): array => [linearLabel('ready'), linearLabel('Zanzibar')],
+            fn (): array => [linearLabel('Zanzibar', ['id' => 'label-ready']), linearLabel('Quagga', ['id' => 'label-Zanzibar'], group: 'group-Reporter')],
+            "Label ready: it's (a name in Reporter) in Linear now. Hub still has this one too.",
+        ],
+        'with a retired copy outside it' => [
+            fn (): array => [linearLabel('Zanzibar')],
+            fn (): array => [linearLabel('Zanzibar', group: 'group-Reporter'), linearLabel('zanzibar', ['retiredBy' => ['id' => 'person-1'], 'name' => 'ZANZIBAR'])],
+            'skipped: (a name in Reporter) (retired in Linear)',
+        ],
+        'when a group is refused its name' => [
+            fn (): array => [linearLabel('Zanzibar')],
+            fn (): array => [linearLabel('Zanzibar', group: 'group-Reporter'), linearGroup('Zanzibar')],
+            "Label group (a name in Reporter): There's already a label or group called (a name in Reporter).",
+            1,
+        ],
+        'when it was a group' => [
+            fn (): array => [linearGroup('Zanzibar')],
+            fn (): array => [linearLabel('Quagga', ['id' => 'group-Zanzibar'], group: 'group-Reporter')],
+            "Label group (a name in Reporter): it's left out now, but not every copy is known to be retired. Left as it is.",
+        ],
+        'when the group of its copy is not given' => [
+            fn (): array => [linearLabel('Zanzibar')],
+            fn (): array => [linearLabel('Zanzibar', group: 'group-Reporter'), linearLabel('Zanzibar', [], 'SHED', 'group-Nowhere')],
+            "Label (a name in Reporter): Its group isn't among the groups Linear gave.",
+            1,
+        ],
+    ]);
+
     test('is retired when the copies that are still it have been, and the rest have become something else', function (array $became) {
         Label::factory()->create(['name' => 'prepared']);
         importThenChange([linearLabel('ready', team: 'GRDN'), linearLabel('ready', team: 'SHED')], [

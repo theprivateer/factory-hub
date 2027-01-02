@@ -420,6 +420,56 @@ describe('numbers', function () {
         expectTheImportToHold();
     });
 
+    test('can pass from the last of more than 200 issues to the first', function () {
+        $import = function (array $moves = []): void {
+            $issues = array_map(fn (int $number): array => linearIssue("GRDN-{$number}", ['description' => null, ...$moves["issue-GRDN-{$number}"] ?? []]), range(1, 203));
+            // All on one page, which is quicker.
+            fakeLinear([linearTeam('GRDN', 'Garden'), linearTeam('SHED', 'Shed')], instead: fn (string $list) => $list !== 'issues' ? null : Http::response([
+                'data' => ['issues' => ['nodes' => $issues, 'pageInfo' => ['hasNextPage' => false, 'endCursor' => null]]],
+            ]));
+            importFromLinear();
+        };
+        $import();
+        [$first, $last] = [Issue::query()->orderBy('id')->firstOrFail(), Issue::query()->orderByDesc('id')->firstOrFail()];
+        $from = array_flip(LinearRecord::idsOf(Issue::class));
+
+        $import([
+            $from[$first->id] => ['number' => $last->number],
+            $from[$last->id] => ['number' => 1, 'team' => ['id' => 'team-SHED', 'key' => 'SHED']],
+        ]);
+
+        expect(Issue::query()->count())->toBe(203)
+            ->and(hubIssue("GRDN-{$last->number}")->id)->toBe($first->id)
+            ->and(hubIssue('SHED-1')->id)->toBe($last->id);
+        expectTheImportToHold();
+    });
+
+    test('that an issue had before it moved to another team are never given out again', function () {
+        Project::factory()->create(['key' => 'POND']);
+
+        importIssues([
+            linearIssue('GRDN-3'),
+            linearIssue('SHED-1', ['previousIdentifiers' => ['GRDN-8', 'GRDN-2', 'ROAD-9', 'pond-4']]),
+            linearIssue('SHED-2', ['trashed' => true, 'previousIdentifiers' => ['GRDN-12']]),
+            linearIssue('ROAD-1', ['previousIdentifiers' => ['SHED-6']]),
+            linearIssue('SHED-3', ['previousIdentifiers' => ['', 'GRDN', 'GRDN-', 'GRDN-x', '-50', 'GRDN-50 ', 'GRDN-99999999999999999999', "GRDN-50\0"]]),
+        ]);
+
+        expect(Project::query()->orderBy('key')->pluck('last_issue_number', 'key')->all())->toBe(['GRDN' => 12, 'POND' => 4, 'SHED' => 6]);
+        expectTheImportToHold();
+        expect(madeInHub()->number)->toBe(13);
+    });
+
+    test('that an issue had before never take the counter down, and a run that only raises it says it is done', function () {
+        importIssues([linearIssue('GRDN-9'), linearIssue('SHED-1', ['previousIdentifiers' => ['GRDN-4']])]);
+        expect(Project::findByKey('GRDN')->last_issue_number)->toBe(9);
+        expectTheImportToHold();
+
+        expect(importIssues([linearIssue('GRDN-9'), linearIssue('SHED-1', ['previousIdentifiers' => ['GRDN-4', 'GRDN-10']])]))->toEndWith('Done.')
+            ->and(Project::findByKey('GRDN')->last_issue_number)->toBe(10);
+        expectTheImportToHold();
+    });
+
     test('are refused to one that moves onto a number another keeps', function () {
         importIssues([linearIssue('GRDN-1')]);
         madeInHub('SHED');
@@ -632,6 +682,10 @@ describe('reporters', function () {
         'with the website' => ['Sent by Robin '.FOOTER_END.', from the website in a made-up browser. And more.'],
         'with a full stop' => ['Sent by Robin (child) through Caitlin on Sat 3 Jan 2026 at 9:05pm.'],
         'after some code' => ["```\nSent by Sam ".FOOTER_END."\n```\nSent by Robin ".FOOTER_END],
+        'after a list with some code' => ["- Like this:\n  ```\n  Sent by Sam ".FOOTER_END."\n  ```\n\nSent by Robin ".FOOTER_END],
+        'a bullet after one with some code' => ["- Like this:\n  ```\n  Sent by Sam ".FOOTER_END."\n  ```\n- Sent by Robin ".FOOTER_END],
+        'in a bullet, after its code' => ["- ~~~\n  Sent by Sam ".FOOTER_END."\n  ~~~\n  Sent by Robin ".FOOTER_END],
+        'after code in a list that never ends' => ["1. ```\n   Sent by Sam ".FOOTER_END."\n\nSent by Robin ".FOOTER_END],
     ]);
 
     test('are not in ordinary text, a quote or code', function (string $description, bool $isNearly) {
@@ -647,6 +701,11 @@ describe('reporters', function () {
         'mid-line' => ['It says: Sent by Robin '.FOOTER_END, false],
         'a quote' => ['> Sent by Robin '.FOOTER_END, false],
         'a code block' => ["~~~\nSent by Robin ".FOOTER_END."\n~~~", false],
+        'code in a bullet' => ["- The footer looks like this:\n  ```\n  Sent by Robin ".FOOTER_END."\n  ```", false],
+        'code in a numbered list' => ["1. The footer looks like this:\n\n   ```text\n   Sent by Robin ".FOOTER_END."\n   ```\n2. More.", false],
+        'code with tildes in a bullet' => ["* ~~~\n  Sent by Robin ".FOOTER_END."\n  ~~~", false],
+        'code with tildes in a numbered list' => ["1. The footer:\n   ~~~\n   Sent by Robin ".FOOTER_END."\n   ~~~", false],
+        'nearly one, in code in a bullet' => ["- The footer:\n  ```\n  Sent by Robin through Caitlin yesterday\n  ```", false],
         'indented code' => ['    Sent by Robin '.FOOTER_END, false],
         'nearly one' => ['Sent by Robin through Caitlin yesterday', true],
         'with a word run on' => ['Sent by Robin '.FOOTER_END.'ish', true],
@@ -695,6 +754,15 @@ describe('reporters', function () {
             ->not->toContain('Sam')
             ->not->toContain('Robin')
             ->not->toContain('example.com');
+    });
+
+    test('have no name printed in a refusal of two labels from a group', function () {
+        $labels = [linearGroup('Kind'), linearLabel('Robin', group: 'group-Kind'), linearLabel('Leak', group: 'group-Kind')];
+        importIssues([], $labels);
+
+        expect(refusedImport([linearIssue('GRDN-1', labels: ['label-Robin', 'label-Leak'])], [...$labels, linearGroup('Reporter'), linearLabel('Robin', ['id' => 'person'], group: 'group-Reporter')]))
+            ->toContain('Issue GRDN-1: An issue can have only one Kind label: Leak and (a name in Reporter).')
+            ->not->toContain('Robin');
     });
 
     test('are refused when the setting cannot be read, without quoting it', function (string $setting) {
@@ -1156,28 +1224,60 @@ test('a run over many unchanged issues makes no more queries than one over a few
     expect($queriesFor($issues))->toBe($few);
 });
 
-test('the guide\'s commands make the programs and remove an issue that is in the way', function () {
-    $guide = (string) file_get_contents(base_path('docs/linear-import.md'));
-    // Once for each of the dry run's databases.
-    expect(preg_match_all('/php artisan program:create "?([^"\n]+)"?$/m', $guide, $programs))->toBe(4);
+test('the guide\'s dry run works from start to end, in each of its databases', function (string $database, array $programs) {
+    $this->ada->delete();
+    fakeLinear(
+        [linearTeam('GRDN', 'Garden')],
+        [linearLabel('voice-memo')],
+        projects: [linearProject('Pond liner')],
+        issues: [
+            linearIssue('GRDN-1', ['description' => 'Sent by Robin '.FOOTER_END]),
+            linearIssue('GRDN-2', labels: ['label-voice-memo']),
+            linearIssue('GRDN-9', ['trashed' => true]),
+        ],
+    );
+    $dryRun = Str::before(Str::after((string) file_get_contents(base_path('docs/linear-import.md')), "\n## A dry run\n"), "\n## ");
+    preg_match_all("/^ *DB_URL= DB_DATABASE={$database} php artisan (.+)$/m", $dryRun, $matches);
+    $outputs = [];
 
-    foreach (array_unique($programs[1]) as $name) {
-        expect(Artisan::call('program:create', ['name' => $name]))->toBe(0);
+    foreach ($matches[1] as $command) {
+        $command = strtr($command, ['<KEY-1>' => 'GRDN-1', '<KEY>' => 'GRDN', '<name>' => 'Pond liner', '<your address>' => 'ada@example.com']);
+        // Given as text, a command loses its backslashes.
+        $code = preg_match("/\Atinker --execute '([^']+)'\z/", $command, $tinker) === 1
+            ? Artisan::call('tinker', ['--execute' => $tinker[1]])
+            : Artisan::call($command);
+        $outputs[] = $output = Artisan::output();
+
+        expect($code)->toBe(0, "{$command}\n{$output}");
     }
 
+    $imports = array_keys($matches[1], 'linear:import', true);
+
+    expect($imports)->toHaveCount(2)
+        ->and($outputs[$imports[0]])->toContain('Made by: 1 by Caitlin, 1 by the capture processor, 0 by you.')
+        ->and($outputs[$imports[1]])->toContain('Nothing changed: Hub already matches Linear.')
+        ->and(Program::query()->orderBy('name')->pluck('name')->all())->toBe($programs);
+
+    if ($database === 'hub_dry_run') {
+        // The last command makes the next one, after the one in the trash.
+        expect(hubIssue('GRDN-10')->reporter->email)->toBe('ada@example.com')
+            ->and(implode($outputs))->toContain('"title": "Job GRDN-1"');
+    }
+})->with([
+    'with Hub\'s own projects, labels and programs' => ['hub_dry_run', ['Caitlin', 'Capture processor', 'Factory']],
+    'with nothing in it' => ['hub_dry_run_empty', ['Caitlin', 'Capture processor']],
+]);
+
+test('the guide\'s command removes an issue that is in the way', function () {
     importIssues([]);
     app(AddComment::class)->handle($this->ada, madeInHub(), 'Soon.');
 
-    expect(preg_match("/tinker --execute '([^']*toJson[^']*)'/", $guide, $matches))->toBe(1)
-        ->and(Artisan::call('tinker', ['--execute' => str_replace('<KEY-1>', 'GRDN-1', $matches[1])]))->toBe(0)
-        ->and(Artisan::output())->toContain('"title": "Made in Hub"');
-
-    expect(preg_match("/tinker --execute '([^']*findByIdentifier[^']*delete[^']*)'/", $guide, $matches))->toBe(1)
+    expect(preg_match("/tinker --execute '([^']*findByIdentifier[^']*delete[^']*)'/", (string) file_get_contents(base_path('docs/linear-import.md')), $matches))->toBe(1)
         ->and(Artisan::call('tinker', ['--execute' => str_replace('<KEY-1>', 'GRDN-1', $matches[1])]))->toBe(0)
         ->and(Comment::query()->count())->toBe(0);
 
-    importIssues([linearIssue('GRDN-1', ['description' => 'Sent by Robin '.FOOTER_END]), linearIssue('GRDN-2', labels: ['label-voice-memo'])], [linearLabel('voice-memo')]);
-    expect(Issue::query()->count())->toBe(2);
+    importIssues([linearIssue('GRDN-1')]);
+    expect(Issue::query()->sole()->title)->toBe('Job GRDN-1');
     expectTheImportToHold();
 });
 
