@@ -22,6 +22,7 @@ use stdClass;
  *
  * @phpstan-type LinearTeam array{id: string, name: string, key: string}
  * @phpstan-type LinearLabel array{id: string, name: string, color: string, description: string|null, isGroup: bool, groupType: 'singleSelect'|'multiSelect'|null, createdAt: string, parent: array{id: string}|null, team: array{key: string}|null, retiredBy: array{id: string}|null}
+ * @phpstan-type LinearProject array{id: string, name: string, description: string, content: string|null, trashed: bool|null, createdAt: string, status: array{type: 'backlog'|'planned'|'started'|'paused'|'completed'|'canceled'}, teams: array{nodes: list<array{id: string, key: string}>, pageInfo: array{hasNextPage: false}}}
  */
 class LinearApi
 {
@@ -35,6 +36,9 @@ class LinearApi
 
     /** Postgres can't keep a null byte. */
     private const string NO_NULL_BYTE = 'not_regex:/\x00/';
+
+    /** How Linear writes a time, always in UTC. */
+    private const array TIME = ['required', 'string', 'regex:/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z\z/', 'date'];
 
     /**
      * Check the key without asking Linear anything.
@@ -97,7 +101,7 @@ class LinearApi
                 'description' => ['present', 'nullable', 'string', self::NO_NULL_BYTE],
                 'isGroup' => ['required', 'boolean:strict'],
                 'groupType' => ['present', 'nullable', 'string', 'in:singleSelect,multiSelect'],
-                'createdAt' => ['required', 'string', 'regex:/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z\z/', 'date'],
+                'createdAt' => self::TIME,
                 'parent' => ['present', 'nullable', 'array', 'required_array_keys:id'],
                 'parent.id' => ['filled', 'string'],
                 'team' => ['present', 'nullable', 'array', 'required_array_keys:key'],
@@ -113,17 +117,60 @@ class LinearApi
     }
 
     /**
+     * Every project the key can see, archived ones too, with its teams. One in the trash has `trashed`, if Linear gives it
+     * at all.
+     *
+     * The number of teams is limited, as what a query costs is multiplied by it. A project in more of them is a failure,
+     * so that none is missed. One with no teams isn't, as Linear gives only those the key can see.
+     *
+     * @return list<LinearProject>
+     *
+     * @throws LinearReadFailed
+     */
+    public function projects(): array
+    {
+        /** @var list<LinearProject> $projects */
+        $projects = $this->everyPage(
+            'projects',
+            'id name description content trashed createdAt status { type } teams(first: 10) { nodes { id key } pageInfo { hasNextPage } }',
+            [
+                'id' => ['required', 'string', 'max:255', self::NO_NULL_BYTE],
+                'name' => ['required', 'string', self::NO_NULL_BYTE],
+                'description' => ['present', 'string', self::NO_NULL_BYTE],
+                'content' => ['present', 'nullable', 'string', self::NO_NULL_BYTE],
+                'trashed' => ['present', 'nullable', 'boolean:strict'],
+                'createdAt' => self::TIME,
+                'status' => ['required', 'array', 'required_array_keys:type'],
+                'status.type' => ['filled', 'string', 'in:backlog,planned,started,paused,completed,canceled'],
+                'teams' => ['required', 'array', 'required_array_keys:nodes,pageInfo'],
+                'teams.nodes.*' => ['required', 'array'],
+                'teams.nodes.*.id' => ['required', 'string', 'max:255', self::NO_NULL_BYTE],
+                'teams.nodes.*.key' => ['required', 'string', self::NO_NULL_BYTE],
+                'teams.pageInfo' => ['filled', 'array', 'required_array_keys:hasNextPage'],
+                'teams.pageInfo.hasNextPage' => ['filled', 'boolean:strict', 'declined'],
+            ],
+            notEmpty: ['trashed'],
+            arguments: ', includeArchived: true',
+            lists: ['teams.nodes'],
+        );
+
+        return $projects;
+    }
+
+    /**
      * Read a list to its end, and check everything in it. Something given twice, as when the list changes between pages,
      * is kept once.
      *
      * @param  string  $list  the list's name in Linear's API
      * @param  array<string, list<string>>  $rules  for each thing in it
      * @param  list<string>  $notEmpty  fields that can be null but not empty text
+     * @param  string  $arguments  more of the list's arguments, each after a comma
+     * @param  list<string>  $lists  fields that have to be a list, by path, and can be an empty one
      * @return list<array<string, mixed>>
      */
-    private function everyPage(string $list, string $fields, array $rules, array $notEmpty = []): array
+    private function everyPage(string $list, string $fields, array $rules, array $notEmpty = [], string $arguments = '', array $lists = []): array
     {
-        $query = "query (\$first: Int, \$after: String) { {$list}(first: \$first, after: \$after) { nodes { {$fields} } pageInfo { hasNextPage endCursor } } }";
+        $query = "query (\$first: Int, \$after: String) { {$list}(first: \$first, after: \$after{$arguments}) { nodes { {$fields} } pageInfo { hasNextPage endCursor } } }";
         $found = [];
         $read = [];
         $after = null;
@@ -139,7 +186,7 @@ class LinearApi
             }
 
             foreach ($nodes as $node) {
-                $node = $this->checked($node, $list, $rules, $notEmpty);
+                $node = $this->checked($node, $list, $rules, $notEmpty, $lists);
                 $found[$node['id']] ??= $node;
             }
 
@@ -158,19 +205,23 @@ class LinearApi
     /**
      * @param  array<string, list<string>>  $rules
      * @param  list<string>  $notEmpty
+     * @param  list<string>  $lists
      * @return array<string, mixed>
      */
-    private function checked(mixed $node, string $list, array $rules, array $notEmpty): array
+    private function checked(mixed $node, string $list, array $rules, array $notEmpty, array $lists): array
     {
         if (! $node instanceof stdClass) {
             throw $this->unreadable($list, 'nodes');
         }
 
+        // Before it's made an array, where an empty object would look like an empty list.
+        $notLists = array_filter($lists, fn (string $field): bool => ! is_array(data_get($node, $field)));
+
         /** @var array<string, mixed> $node */
         $node = json_decode((string) json_encode($node), true);
 
         // Only the fields' names: the messages could quote what's in them.
-        $wrong = Validator::make($node, $rules)->errors()->keys();
+        $wrong = [...Validator::make($node, $rules)->errors()->keys(), ...$notLists];
 
         foreach ($notEmpty as $field) {
             if (is_string($node[$field] ?? null) && trim($node[$field]) === '') {

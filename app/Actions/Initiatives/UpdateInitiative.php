@@ -22,6 +22,8 @@ use Illuminate\Validation\ValidationException;
  *
  * What did change is kept with the actor, a person or a program: a change for the name, another for the summary, and the
  * description as its next version, all with the same time.
+ *
+ * The summary and description are marked sensitive to keep them out of a logged error's trace.
  */
 class UpdateInitiative
 {
@@ -33,8 +35,8 @@ class UpdateInitiative
         Initiative $initiative,
         string $fingerprint,
         string $name,
-        ?string $summary,
-        ?string $description,
+        #[\SensitiveParameter] ?string $summary,
+        #[\SensitiveParameter] ?string $description,
     ): Initiative {
         $texts = Initiative::normaliseTexts($name, $summary, $description);
 

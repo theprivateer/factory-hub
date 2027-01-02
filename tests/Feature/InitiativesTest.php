@@ -15,6 +15,7 @@ use App\Models\Issue;
 use App\Models\Program;
 use App\Models\Project;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -60,6 +61,19 @@ test('an initiative starts in the backlog', function () {
         ->status->toBe(InitiativeStatus::Backlog)
         ->summary->toBeNull()
         ->description->toBeNull();
+});
+
+test('an initiative is made now, or when it is said to have been, in UTC', function () {
+    $this->travelTo('2026-01-15 10:00:00');
+    $create = app(CreateInitiative::class);
+
+    $new = $create->handle($this->person, $this->project, 'Search')->fresh();
+    $old = $create->handle($this->person, $this->project, 'Labels', createdAt: CarbonImmutable::parse('2025-03-04T05:06:07.890+10:00'))->fresh();
+
+    expect($new->created_at->toDateTimeString())->toBe('2026-01-15 10:00:00')
+        ->and($old->created_at->toDateTimeString())->toBe('2025-03-03 19:06:07')
+        ->and($old->updated_at->toDateTimeString())->toBe('2026-01-15 10:00:00')
+        ->and($old->descriptionVersions()->sole()->created_at->toDateTimeString())->toBe('2026-01-15 10:00:00');
 });
 
 test('a name is required, and trimmed', function () {

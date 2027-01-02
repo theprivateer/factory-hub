@@ -10,7 +10,7 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * What an import from Linear made, changed and skipped, and any problems, which mean that nothing was saved. It's
- * printed, so it holds names and the fields that changed, and never a description or an id.
+ * printed, so it holds names and the fields that changed, and never a summary, a description or an id.
  */
 class ImportReport
 {
@@ -20,12 +20,16 @@ class ImportReport
 
     public const string LABELS = 'Labels';
 
+    public const string INITIATIVES = 'Initiatives';
+
     /** What each column is called in the report. A change to any other isn't reported. */
     private const array FIELDS = [
         'name' => 'name',
         'key' => 'key',
         'type' => 'type',
         'colour' => 'colour',
+        'summary' => 'summary',
+        'status' => 'status',
         'description' => 'description',
         'label_group_id' => 'group',
     ];
@@ -51,12 +55,34 @@ class ImportReport
     /**
      * @param  int  $teams  how many Linear gave
      * @param  int  $labels  how many Linear gave, groups included
+     * @param  int  $projects  how many Linear gave
      */
-    public function __construct(private readonly int $teams, private readonly int $labels) {}
+    public function __construct(private readonly int $teams, private readonly int $labels, private readonly int $projects = 0) {}
 
     /**
-     * Save something with one of Hub's actions, and keep what came of it. If the action refuses, that's a problem, and
-     * the import carries on to find any others.
+     * Do something with one of Hub's actions. If the action refuses, that's a problem, and the import carries on to find
+     * any others.
+     *
+     * @template TResult
+     *
+     * @param  Closure(): TResult  $do
+     * @return TResult|null null when it was refused
+     */
+    public function attempt(string $kind, string $name, Closure $do): mixed
+    {
+        try {
+            return $do();
+        } catch (ValidationException $exception) {
+            foreach (Arr::flatten($exception->errors()) as $message) {
+                $this->refuse($kind, $name, $message);
+            }
+
+            return null;
+        }
+    }
+
+    /**
+     * Save something with one of Hub's actions, and keep what came of it or why it was refused.
      *
      * @template TRecord of Model
      *
@@ -68,13 +94,9 @@ class ImportReport
     {
         $before = $existing?->getAttributes();
 
-        try {
-            $saved = $save();
-        } catch (ValidationException $exception) {
-            foreach (Arr::flatten($exception->errors()) as $message) {
-                $this->refuse($kind, $name, $message);
-            }
+        $saved = $this->attempt($kind, $name, $save);
 
+        if ($saved === null) {
             return null;
         }
 
@@ -127,7 +149,7 @@ class ImportReport
     }
 
     /**
-     * The database refused something, which isn't said to be any one thing.
+     * A problem that isn't with any one thing of Linear's.
      */
     public function refuseAll(string $reason): void
     {
@@ -149,7 +171,7 @@ class ImportReport
 
     public function read(): string
     {
-        return "Read from Linear: {$this->teams} ".Str::plural('team', $this->teams).", {$this->labels} labels and groups.";
+        return "Read from Linear: {$this->teams} ".Str::plural('team', $this->teams).", {$this->labels} labels and groups, {$this->projects} ".Str::plural('project', $this->projects).'.';
     }
 
     /**
@@ -161,7 +183,7 @@ class ImportReport
     {
         $lines = [];
 
-        foreach ([self::PROJECTS, self::GROUPS, self::LABELS] as $kind) {
+        foreach ([self::PROJECTS, self::GROUPS, self::LABELS, self::INITIATIVES] as $kind) {
             $listed = [
                 'made' => $this->made[$kind] ?? [],
                 'changed' => $this->changed[$kind] ?? [],
