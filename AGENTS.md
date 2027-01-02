@@ -16,7 +16,7 @@ npm run build && composer ci:check
 
 ## Deploying
 
-Push to deploy is off in Forge, so pushing or merging `main` changes nothing live. Deploys go through the `deploy-website` skill (`.claude/skills/deploy-website`), which checks whether what's merged needs a deploy at all, runs the checks, looks at migrations and anything the server needs first, deploys with the Forge CLI and confirms the new commit is live. A deploy is a production change, migrations included, so it happens only when Phil asks or agrees. Hub is on Forge, so the Laravel Cloud rules below don't apply. This repository is public: real server values (host, address and Forge ids) never go in it.
+Push to deploy is off in Forge, so pushing or merging `main` changes nothing live. Deploys go through the `deploy-website` skill (`.claude/skills/deploy-website`), which checks whether what's merged needs a deploy at all, runs the checks, looks at migrations and anything the server needs first, deploys with the Forge CLI and confirms that the deploy finished and the commit is live. A deploy is a production change, migrations included, so it happens only when Phil asks or agrees. Hub is on Forge, so the Laravel Cloud rules below don't apply. This repository is public: real server values (host, address and Forge ids) never go in it.
 
 <laravel-boost-guidelines>
 === foundation rules ===
