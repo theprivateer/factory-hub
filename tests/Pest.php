@@ -6,6 +6,7 @@ use App\Models\User;
 use Dom\Element;
 use Dom\HTMLDocument;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Log\Events\MessageLogged;
@@ -14,6 +15,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schedule as ScheduleFacade;
 use Illuminate\Support\Facades\Storage;
@@ -22,6 +24,8 @@ use Illuminate\Testing\TestResponse;
 use Illuminate\Validation\ValidationException;
 use Laravel\Passport\Client;
 use Livewire\Features\SupportTesting\Testable;
+use Spatie\Backup\Config\Config;
+use Symfony\Component\Mailer\SentMessage;
 use Tests\TestCase;
 
 /*
@@ -98,6 +102,41 @@ function configFileWith(string $file, array $settings): array
             putenv($value === false ? $name : "{$name}={$value}");
         }
     }
+}
+
+const BACKUP_TEST_PASSWORD = 'a-made-up-archive-password';
+
+/**
+ * Load config/backup.php as it would be with these settings, and have the commands built again, as each keeps the config
+ * it was built with. A command run with --config leaves its own config behind, so load again after one.
+ *
+ * @param  array<string, string>  $settings  environment variables
+ * @param  array<string, mixed>  $changes  to the loaded config, by key
+ */
+function loadBackupConfig(array $settings = [], array $changes = []): void
+{
+    config(['backup' => configFileWith('backup.php', [
+        'BACKUP_DISK' => 'backups_test',
+        'BACKUP_ARCHIVE_PASSWORD' => BACKUP_TEST_PASSWORD,
+        'BACKUP_MAIL_TO' => 'you@example.com',
+        'MAIL_FROM_ADDRESS' => 'hub@example.com',
+        ...$settings,
+    ])]);
+    config($changes);
+    Config::rebind();
+    app(Kernel::class)->setArtisan(null);
+}
+
+/**
+ * @return list<array{to: string, from: string, text: string}>
+ */
+function sentBackupMail(): array
+{
+    return Mail::mailer()->getSymfonyTransport()->messages()->map(fn (SentMessage $message): array => [
+        'to' => $message->getOriginalMessage()->getTo()[0]->getAddress(),
+        'from' => $message->getOriginalMessage()->getFrom()[0]->getAddress(),
+        'text' => $message->getOriginalMessage()->getTextBody(),
+    ])->values()->all();
 }
 
 /**

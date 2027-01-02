@@ -1,6 +1,6 @@
 # Backups
 
-Hub backs up to a private R2 bucket with [spatie/laravel-backup](https://spatie.be/docs/laravel-backup): the database every hour, and the database, the Passport keys and the files kept on the server every night. Each zip is encrypted with AES-256. The settings are in `config/backup.php` and the times in `routes/console.php`.
+Hub backs up to a private R2 bucket with [spatie/laravel-backup](https://spatie.be/docs/laravel-backup): the database every hour, and the database, the Passport keys and the files kept on the server every night. Each zip is encrypted with AES-256. With files in R2, finished uploads are also copied into that bucket every night, as they are ([putting them back](#putting-uploaded-files-back)). The settings are in `config/backup.php` and the times in `routes/console.php`.
 
 The names here are made up. Cloudflare's, Forge's and other tools' wording may differ. Anything marked (**check**) hasn't been tried.
 
@@ -10,6 +10,11 @@ The names here are made up. Cloudflare's, Forge's and other tools' wording may d
 |---|---|---|---|---|
 | Hourly | 40 past each hour | `hub-hourly/` | The database | 2 days |
 | Nightly | 15:30 | `hub/` | The database, both Passport keys and `storage/app/private` | 7 days |
+| Copied uploads | 16:25 | `hub-files/` | Finished uploads kept in R2 (`FILES_DISK=files_r2`), one object each | For good |
+
+- **The copies aren't zips, and Hub doesn't encrypt them,** just as it doesn't the originals. So they open in Cloudflare without the archive's password, and whoever gets the backups token can read every attachment, not only encrypted zips.
+- **The copy only adds.** It never deletes or writes over anything in the backups bucket. It takes only what's missing, and checks each file against its SHA-256 before sending it.
+- **Nothing below applies to the copies:** they're never cleared, have no size limit, and are in neither `backup:list` nor the daily check.
 
 - **Clearing runs once a day**, at 15:00 for the nightly set and 15:05 for the hourly one. So the schedule leaves at most 8 nightly backups, and up to about 72 hourly ones just before a clear-out.
 - **The newest backup in each set is never deleted,** however old.
@@ -21,15 +26,19 @@ The names here are made up. Cloudflare's, Forge's and other tools' wording may d
 | The database, all of it | Hourly and nightly | Everything is lost. |
 | `storage/oauth-private.key` and `oauth-public.key` | Nightly | Every program's token stops working and needs a new one. Connected apps may have to connect again. |
 | Files kept on the server (`FILES_DISK=files`) | Nightly, under `app/private/files/uploads` | Their images and attachments give a 404. Those added since that night are lost. |
-| **Files in R2** (`FILES_DISK=files_r2`) | **No. These backups don't hold them.** | Losing the server doesn't lose them. Deleting them, or losing the files bucket or the Cloudflare account, does: R2 keeps no old versions. |
+| **Files in R2** (`FILES_DISK=files_r2`) | Not in the zips. Copied each night to `hub-files/` | Losing the server doesn't lose them, and one deleted from the files bucket, or lost with it, can be [put back](#putting-uploaded-files-back). Lost for good: those added since the last copy, and everything if the Cloudflare account goes, as both buckets are in it. R2 keeps no old versions. |
 | `.env`, with `APP_KEY` | **No, on purpose:** it holds the archive's password and the bucket's keys | Keep a copy in a password manager. Without `BACKUP_ARCHIVE_PASSWORD` **no backup opens**. Without `APP_KEY` no data is lost, but everyone signs in again and apps connected through OAuth have to reconnect. |
 | Unfinished uploads, code, the Flux Pro licence, logs, cache files | No | The code comes from GitHub, and the licence from the Flux account. |
 
-**Whoever has the server can delete its backups,** as its token must be able to, to clear old ones.
+**Whoever has the server can delete its backups,** as its token must be able to, to clear old ones. The bucket lock in [Setting up](#setting-up) stops that for the copied uploads, though not for the zips.
 
 ## Setting up
 
 1. In Cloudflare, make a private R2 bucket for backups alone, such as `example-hub-backups`, and leave public access off. Then make an API token with **Object Read & Write** on that bucket only: R2's **Overview**, **Account Details**, **Manage** beside API Tokens (**check**). The secret is shown once.
+
+   **With files in R2, lock the copies.** In the bucket's settings, add a bucket lock rule for the prefix `hub-files/`, with no end date (**check** where). R2 then refuses to delete or write over anything under it, whichever token asks, with `409 ObjectLockedByBucketPolicy`. A rule can be removed in the dashboard, or by a token that may change the bucket's settings, which the server's Object Read & Write one shouldn't be able to (**check**).
+
+   The prefix has to be exactly `hub-files/`. A rule for `hub` would also cover `hub/` and `hub-hourly/`, and old backups could no longer be cleared.
 2. Put these in the server's `.env`:
 
    ```
@@ -65,18 +74,28 @@ The names here are made up. Cloudflare's, Forge's and other tools' wording may d
    php artisan backup:list
    ```
 
-8. `php artisan schedule:list` should show two backups, two clear-outs and the check. The scheduler has to be running every minute.
+   With files in R2, copy the uploads too, then run it a second time:
+
+   ```
+   php artisan upload:back-up
+   ```
+
+   The first run ends with how many it copied and `Problems: 0.`, and the second with `Copied: 0.` With nothing uploaded yet, both copy none.
+
+8. `php artisan schedule:list` should show two backups, two clear-outs and the check, and with files in R2 `upload:back-up` at 16:25 UTC. The scheduler has to be running every minute.
 9. **Have something outside Hub watch the scheduler,** such as Forge's heartbeats, set up as [the deploying guide's heartbeat step](deploying.md#11-the-scheduler-and-its-heartbeat) says (**check**). If the scheduler, the server or the database stops, there are no backups and no check, and Hub can't say so.
 
 Leave `BACKUP_DISK` empty everywhere else. A second copy of Hub using the same bucket would clear out production's backups.
 
 ## When an email comes
 
-Emails are sent at once, without the queue: one for each backup or clear-out that fails, and once a day for each set the check finds unhealthy. Nothing is sent when all is well. A run that's killed outright, such as by a restart or running out of memory, sends nothing: the daily check is what notices. It can leave an unencrypted dump in `storage/app/backup-temp*` until that set's next run.
+Emails are sent at once, without the queue: one for each backup or clear-out that fails, one for a copy of uploaded files with any problem, and once a day for each set the check finds unhealthy. Nothing is sent when all is well. A backup or clear-out that's killed outright, such as by a restart or running out of memory, sends nothing: the daily check is what notices. It can leave an unencrypted dump in `storage/app/backup-temp*` until that set's next run.
 
-**While Hub is in maintenance mode, nothing is backed up or checked.**
+**The daily check doesn't look at the copied uploads.** A copy that's killed every night isn't noticed, and nor is one that has dropped out of the schedule. A killed copy can also leave one file, unencrypted and up to 25 MB, in the server's temporary folder.
 
-A failure email holds the error and a stack trace with server paths. `pg_dump`'s error can name the database, its user and host, and R2's the account's endpoint and the bucket. Hub's log has the same errors.
+**While Hub is in maintenance mode, nothing is backed up, copied or checked.**
+
+A failure email holds the error and a stack trace with server paths. `pg_dump`'s error can name the database, its user and host, and R2's the account's endpoint and the bucket. Hub's log has the same errors. The copy's email names uploads by their paths, never by the names they were given.
 
 | It says | What to do |
 |---|---|
@@ -86,6 +105,51 @@ A failure email holds the error and a stack trace with server paths. `pg_dump`'s
 | It can't connect to the disk, or can't write a file, or the destination can't be reached | Check the four bucket settings, and that the token is still there and has Object Read & Write on that bucket. |
 | There are no backups, or the latest is too old | Look for an earlier failure email and in Hub's log, and check the scheduler is running. Then run that set's command by hand. |
 | Too much storage | Run `php artisan backup:list`. Clearing brings a set under its limit once a day. If it keeps coming back, the limit in `config/backup.php` needs raising. |
+| "Copying uploaded files to the backups bucket failed" | See below. |
+
+### When the copy of uploaded files fails
+
+The email has the counts and up to 20 problems, each with the upload's path, such as `uploads/<id>.png`. `php artisan upload:back-up` prints them all, and tries again, so run it once you've put something right. Where R2 or the network failed, Hub's log has the whole error.
+
+| It says | What to do |
+|---|---|
+| "failed: before it finished" | Nothing more was copied. Check the settings of both buckets, and that both tokens are still there. |
+| "missing from the files bucket" | Hub has a record of the upload, but neither bucket has the file. If you have the original, upload it to that path in the files bucket. If not, [remove its record](#removing-a-file-on-purpose), or it's named every night. If **every** upload is said to be missing, check `FILES_R2_BUCKET` first. |
+| "doesn't match its SHA-256" | It wasn't copied. A download that was cut off does this, and the next night tries again. If it keeps coming back, the file in the files bucket isn't the one that was uploaded: put the original back, or [remove it](#removing-a-file-on-purpose). |
+| "the file in the backups bucket is … bytes" | The copy is wrong, and is left alone. Delete that file under `hub-files/` in Cloudflare, [lifting the lock](#removing-a-file-on-purpose) first and adding it again after. The next run makes the copy again. |
+| "couldn't be copied" | The words in brackets are R2's code or the kind of error. The next night tries again. `ObjectLockedByBucketPolicy` can mean a send that had worked was tried again and refused by the lock (**check**); the next run should be clean. |
+| "Stopped early" | 10 files in a row failed, so not all were tried. A bucket is likely out of reach: check the settings and tokens of both. |
+
+## Putting uploaded files back
+
+For files kept in R2. The copies are in the backups bucket, under `hub-files/uploads/`.
+
+**One file.** An upload's id is in its address in Hub. In Cloudflare, download `hub-files/uploads/<id>.<ext>` from the backups bucket, and upload it into `uploads/` in the files bucket, **only if it isn't there** (**check** that the dashboard does both). Its name has to stay the same.
+
+**Everything that's missing.** On the server, as the user the site runs as:
+
+```
+php artisan upload:restore
+```
+
+It copies back each finished upload that the files bucket doesn't have, checking it against its SHA-256. It never writes over a file that's there: one with the wrong size is named and left, so delete it from the files bucket and run the command again. It sends no email. It needs `FILES_DISK=files_r2` and `BACKUP_DISK`.
+
+If the files bucket itself is gone, make it again first, CORS rule and token included ([the deploying guide's R2 step](deploying.md#5-r2-for-files)), and put its settings in `.env`.
+
+### Removing a file on purpose
+
+Take it out of **both** buckets, then delete its record. Deleted from the files bucket alone, `upload:restore` would bring it back. Deleted from both with its record left, the nightly email names it.
+
+1. Delete `uploads/<id>.<ext>` from the files bucket.
+2. With the lock on, remove the `hub-files/` rule in the backups bucket's settings (**check**). While it's off, nothing protects any copy.
+3. Delete `hub-files/uploads/<id>.<ext>` from the backups bucket, then **add the rule again**.
+4. On the server, delete the record. It prints `1`:
+
+   ```
+   php artisan tinker --execute 'echo App\Models\Upload::query()->whereKey("<id>")->delete();'
+   ```
+
+Descriptions and comments that link to it will give a 404. The database's backups still hold the record until they're cleared.
 
 ## Restoring onto a new server
 
@@ -116,10 +180,10 @@ Everything changed after the backup you restore is lost, apart from what step 7 
    ```
 
 5. Copy both `oauth-*.key` files into `storage/`, owned by the site's user, with `chmod 600` on the private one.
-6. With `FILES_DISK=files`, copy the nightly backup's `app/private/files` to `storage/app/private/files`, owned by the site's user, or uploads fail. With `files_r2`, there's nothing to copy.
+6. With `FILES_DISK=files`, copy the nightly backup's `app/private/files` to `storage/app/private/files`, owned by the site's user, or uploads fail. With `files_r2`, there's nothing to copy if the files bucket is still there. If it's gone, or has lost files, step 9 puts them back.
 7. Deploy, run `php artisan migrate --force`, cache the config, and start the worker and the scheduler. GitHub jobs that were waiting when the backup was made run again, which is safe. On GitHub, [redeliver](github-app.md#8-when-one-fails) the deliveries sent since the backup that are under 3 days old. Then run `php artisan github:catch-up`, which only reads pull requests Hub shows as open or a draft ([what it misses](github-app.md#catching-up)).
 8. Check: `php artisan migrate:status` shows nothing pending, you can sign in, an issue with an image shows it, and a program's existing token still works.
-9. Set `BACKUP_DISK` again, cache the config, and run step 7 of [Setting up](#setting-up). Delete the downloads and the dump on the server.
+9. Set `BACKUP_DISK` again and cache the config. If files in R2 were lost, [make the files bucket again if need be](#putting-uploaded-files-back) and run `php artisan upload:restore`, then try step 8's image again. An upload made after the last copy is reported as missing from the backups bucket. Then run step 7 of [Setting up](#setting-up), and delete the downloads and the dump on the server.
 
 ## Testing a restore, on a Mac
 

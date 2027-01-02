@@ -2,22 +2,17 @@
 
 use Aws\CommandInterface;
 use Illuminate\Console\Scheduling\Event;
-use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Psr\Http\Message\RequestInterface;
 use Spatie\Backup\Config\Config;
 use Spatie\Backup\Tasks\Backup\DbDumperFactory;
-use Symfony\Component\Mailer\SentMessage;
 use Symfony\Component\Process\ExecutableFinder;
 use Tests\TestCase;
-
-const BACKUP_TEST_PASSWORD = 'a-made-up-archive-password';
 
 /**
  * Backups of a made-up storage folder onto a disk in another temporary folder, so that no test reads the real storage
@@ -56,27 +51,6 @@ afterEach(function () {
         pcntl_signal(SIGINT, SIG_DFL);
     }
 });
-
-/**
- * Load config/backup.php as it would be with these settings, and have the commands built again, as each keeps the config
- * it was built with. A command run with --config leaves its own config behind, so load again after one.
- *
- * @param  array<string, string>  $settings  environment variables
- * @param  array<string, mixed>  $changes  to the loaded config, by key
- */
-function loadBackupConfig(array $settings = [], array $changes = []): void
-{
-    config(['backup' => configFileWith('backup.php', [
-        'BACKUP_DISK' => 'backups_test',
-        'BACKUP_ARCHIVE_PASSWORD' => BACKUP_TEST_PASSWORD,
-        'BACKUP_MAIL_TO' => 'you@example.com',
-        'MAIL_FROM_ADDRESS' => 'hub@example.com',
-        ...$settings,
-    ])]);
-    config($changes);
-    Config::rebind();
-    app(Kernel::class)->setArtisan(null);
-}
 
 /**
  * Run a real backup, having checked that pg_dump will be given the tests' database and no other.
@@ -232,18 +206,6 @@ function leftInBackupTemp(): array
         ...File::glob(storage_path('app/backup-temp/*')),
         ...File::glob(storage_path('app/backup-temp-hourly/*')),
     ];
-}
-
-/**
- * @return list<array{to: string, from: string, text: string}>
- */
-function sentBackupMail(): array
-{
-    return Mail::mailer()->getSymfonyTransport()->messages()->map(fn (SentMessage $message): array => [
-        'to' => $message->getOriginalMessage()->getTo()[0]->getAddress(),
-        'from' => $message->getOriginalMessage()->getFrom()[0]->getAddress(),
-        'text' => $message->getOriginalMessage()->getTextBody(),
-    ])->values()->all();
 }
 
 /**
@@ -462,6 +424,47 @@ test('a clear-out deletes the oldest backups past the size limit, kept days or n
     'nightly, past 2000 MB' => [[], 'hub', 1001],
     'hourly, past 1000 MB' => [['--config' => 'backup.hourly'], 'hub-hourly', 501],
 ]);
+
+// The copy of uploaded files (docs/backups.md). Old, and bigger than either set may be.
+function putCopiedUpload(): string
+{
+    $path = 'hub-files/uploads/copied.png';
+    Storage::disk('backups_test')->put($path, 'x');
+    $handle = fopen(Storage::disk('backups_test')->path($path), 'r+');
+    ftruncate($handle, 3000 * 1024 * 1024);
+    fclose($handle);
+    touch(Storage::disk('backups_test')->path($path), now()->subYear()->getTimestamp());
+
+    return $path;
+}
+
+test('neither clear-out, past its size limit, touches the copied uploads', function (array $options, string $folder, int $megabytes) {
+    $copy = putCopiedUpload();
+    $newest = putOldBackup($folder, 60, $megabytes);
+    putOldBackup($folder, 120, $megabytes);
+
+    expect(Artisan::call('backup:clean', $options))->toBe(0)
+        ->and(backupsOnDisk($folder))->toBe([$newest])
+        ->and(backupsOnDisk('hub-files'))->toBe([$copy]);
+})->with([
+    'nightly' => [[], 'hub', 1001],
+    'hourly' => [['--config' => 'backup.hourly'], 'hub-hourly', 501],
+]);
+
+test('the check does not count the copied uploads', function () {
+    $this->travelTo('2027-03-20 23:00:00');
+    putCopiedUpload();
+
+    // With nothing else there, neither set has a backup.
+    expect(Artisan::call('backup:monitor'))->toBe(1)
+        ->and(sentBackupMail())->toHaveCount(2);
+
+    putOldBackup('hub', 1);
+    putOldBackup('hub-hourly', 1);
+
+    expect(Artisan::call('backup:monitor'))->toBe(0, Artisan::output())
+        ->and(sentBackupMail())->toHaveCount(2);
+});
 
 test('the check emails about a set that is missing, too old or too big, without the queue', function (?array $nightly, ?array $hourly, array $unhealthy) {
     config(['queue.default' => 'database']);
