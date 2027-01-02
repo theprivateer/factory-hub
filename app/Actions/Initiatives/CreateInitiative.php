@@ -6,6 +6,7 @@ use App\Contracts\Actor;
 use App\Enums\InitiativeStatus;
 use App\Models\Initiative;
 use App\Models\Project;
+use Carbon\CarbonInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -16,19 +17,25 @@ use Illuminate\Validation\ValidationException;
  *
  * The actor is whoever makes it, a person or a program. They're kept on the initiative and on version 1 of its
  * description, which it gets even with none.
+ *
+ * The summary and description are marked sensitive to keep them out of a logged error's trace.
  */
 class CreateInitiative
 {
     /**
+     * @param  CarbonInterface|null  $createdAt  when it was made, for one brought in from elsewhere, or null for now. Version 1
+     *                                           of its description is always from now
+     *
      * @throws ValidationException
      */
     public function handle(
         Actor $actor,
         Project $project,
         string $name,
-        ?string $summary = null,
+        #[\SensitiveParameter] ?string $summary = null,
         InitiativeStatus $status = InitiativeStatus::Backlog,
-        ?string $description = null,
+        #[\SensitiveParameter] ?string $description = null,
+        ?CarbonInterface $createdAt = null,
     ): Initiative {
         $texts = Initiative::normaliseTexts($name, $summary, $description);
 
@@ -55,6 +62,11 @@ class CreateInitiative
         $initiative = new Initiative(['name' => $texts['name'], 'summary' => $texts['summary'], 'status' => $status]);
         $initiative->project()->associate($project);
         $initiative->setActor($actor);
+
+        if ($createdAt !== null) {
+            // Eloquent saves a time as it reads, whatever its timezone.
+            $initiative->setAttribute('created_at', $createdAt->copy()->utc());
+        }
 
         try {
             DB::transaction(fn () => $initiative->recordDescription($texts['description'], $actor));

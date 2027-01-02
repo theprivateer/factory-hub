@@ -210,6 +210,70 @@ test('a label with a field in another form is a failure', function (string $fiel
     'a team with no key' => ['team', (object) []],
 ]);
 
+test('it reads projects with everything Hub needs of them, every page, archived ones too', function () {
+    $projects = [
+        linearProject('Pond liner', ['description' => 'Stop the leak.', 'content' => "# Plan\n\nDig.", 'trashed' => false], ['GRDN', 'SHED'], 'started'),
+        linearProject('New roof', ['content' => '', 'trashed' => true, 'createdAt' => '2025-03-04T05:06:07Z'], status: 'paused'),
+        linearProject('Old fence', status: 'canceled'),
+    ];
+    fakeLinear([], projects: $projects);
+
+    expect(app(LinearApi::class)->projects())->toBe($projects);
+
+    $queries = Http::recorded()->map(fn (array $pair): string => $pair[0]['query'])->values();
+    expect($queries)->toHaveCount(2)
+        ->and($queries[0])->toContain('projects(first: $first, after: $after, includeArchived: true)')
+        ->and($queries[0])->toContain('teams(first: 10)');
+});
+
+test('a workspace with no projects is not a failure', function () {
+    fakeLinear([linearTeam('GRDN', 'Garden')]);
+
+    expect(app(LinearApi::class)->projects())->toBe([]);
+});
+
+test('a project with a field missing is a failure', function (string $field, ?string $named = null) {
+    $project = linearProject(LINEAR_PRIVATE_TEXT, ['description' => LINEAR_PRIVATE_TEXT, 'content' => LINEAR_PRIVATE_TEXT]);
+    fakeLinear([], projects: [linearProject('Pond liner'), Arr::except($project, $field)]);
+
+    expect(linearFailure(fn () => app(LinearApi::class)->projects()))
+        ->toBe("Linear's answer isn't in the form Hub expects. In projects, look at: ".($named ?? $field).'.');
+})->with([
+    ['id'], ['name'], ['description'], ['content'], ['trashed'], ['createdAt'], ['status'],
+    ['teams', 'teams, teams.pageInfo.hasNextPage'],
+]);
+
+test('a project with a field in another form is a failure', function (string $path, mixed $value, ?string $named = null) {
+    $project = linearProject(LINEAR_PRIVATE_TEXT, ['description' => LINEAR_PRIVATE_TEXT, 'content' => LINEAR_PRIVATE_TEXT]);
+    data_set($project, $path, $value);
+    fakeLinear([], projects: [$project]);
+
+    expect(linearFailure(fn () => app(LinearApi::class)->projects()))
+        ->toBe("Linear's answer isn't in the form Hub expects. In projects, look at: ".($named ?? $path).'.');
+})->with([
+    'a null summary' => ['description', null],
+    'a summary with a null byte' => ['description', LINEAR_PRIVATE_TEXT."\0"],
+    'a list for a description' => ['content', [LINEAR_PRIVATE_TEXT]],
+    'a description with a null byte' => ['content', LINEAR_PRIVATE_TEXT."\0"],
+    'a number for whether it is in the trash' => ['trashed', 1],
+    'empty text for whether it is in the trash' => ['trashed', ''],
+    'a time that is not one' => ['createdAt', 'tomorrow'],
+    'an unknown type of status' => ['status.type', LINEAR_PRIVATE_TEXT],
+    'an empty type of status' => ['status.type', ''],
+    'no type of status' => ['status.type', null],
+    'a status with no type' => ['status', ['name' => LINEAR_PRIVATE_TEXT], 'status'],
+    'no list of teams' => ['teams.nodes', null],
+    'no teams' => ['teams.nodes', []],
+    'teams as an object' => ['teams.nodes', ['first' => ['id' => 'team-GRDN', 'key' => 'GRDN']]],
+    'a null team' => ['teams.nodes.0', null, 'teams.nodes.0, teams.nodes.0.id, teams.nodes.0.key'],
+    'a team with no id' => ['teams.nodes.0', ['key' => 'GRDN'], 'teams.nodes.0.id'],
+    'a team with no key' => ['teams.nodes.0', ['id' => 'team-GRDN'], 'teams.nodes.0.key'],
+    'more teams than were asked for' => ['teams.pageInfo.hasNextPage', true],
+    'not saying whether there are more teams' => ['teams.pageInfo', [], 'teams.pageInfo, teams.pageInfo.hasNextPage'],
+    'a null for whether there are more teams' => ['teams.pageInfo.hasNextPage', null],
+    'text for whether there are more teams' => ['teams.pageInfo.hasNextPage', 'false'],
+]);
+
 test('it tries three times when Linear is down, a second apart', function (Closure $answer, string $reason) {
     linearAnswers($answer);
 

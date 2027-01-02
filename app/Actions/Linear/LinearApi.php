@@ -22,6 +22,7 @@ use stdClass;
  *
  * @phpstan-type LinearTeam array{id: string, name: string, key: string}
  * @phpstan-type LinearLabel array{id: string, name: string, color: string, description: string|null, isGroup: bool, groupType: 'singleSelect'|'multiSelect'|null, createdAt: string, parent: array{id: string}|null, team: array{key: string}|null, retiredBy: array{id: string}|null}
+ * @phpstan-type LinearProject array{id: string, name: string, description: string, content: string|null, trashed: bool|null, createdAt: string, status: array{type: 'backlog'|'planned'|'started'|'paused'|'completed'|'canceled'}, teams: array{nodes: non-empty-list<array{id: string, key: string}>, pageInfo: array{hasNextPage: false}}}
  */
 class LinearApi
 {
@@ -35,6 +36,9 @@ class LinearApi
 
     /** Postgres can't keep a null byte. */
     private const string NO_NULL_BYTE = 'not_regex:/\x00/';
+
+    /** How Linear writes a time, always in UTC. */
+    private const array TIME = ['required', 'string', 'regex:/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z\z/', 'date'];
 
     /**
      * Check the key without asking Linear anything.
@@ -97,7 +101,7 @@ class LinearApi
                 'description' => ['present', 'nullable', 'string', self::NO_NULL_BYTE],
                 'isGroup' => ['required', 'boolean:strict'],
                 'groupType' => ['present', 'nullable', 'string', 'in:singleSelect,multiSelect'],
-                'createdAt' => ['required', 'string', 'regex:/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z\z/', 'date'],
+                'createdAt' => self::TIME,
                 'parent' => ['present', 'nullable', 'array', 'required_array_keys:id'],
                 'parent.id' => ['filled', 'string'],
                 'team' => ['present', 'nullable', 'array', 'required_array_keys:key'],
@@ -113,17 +117,59 @@ class LinearApi
     }
 
     /**
+     * Every project the key can see, archived ones too, with its teams. One in the trash has `trashed`, if Linear gives it
+     * at all.
+     *
+     * The number of teams is limited, as what a query costs is multiplied by it. A project in more of them is a failure,
+     * so that none is missed.
+     *
+     * @return list<LinearProject>
+     *
+     * @throws LinearReadFailed
+     */
+    public function projects(): array
+    {
+        /** @var list<LinearProject> $projects */
+        $projects = $this->everyPage(
+            'projects',
+            'id name description content trashed createdAt status { type } teams(first: 10) { nodes { id key } pageInfo { hasNextPage } }',
+            [
+                'id' => ['required', 'string', 'max:255', self::NO_NULL_BYTE],
+                'name' => ['required', 'string', self::NO_NULL_BYTE],
+                'description' => ['present', 'string', self::NO_NULL_BYTE],
+                'content' => ['present', 'nullable', 'string', self::NO_NULL_BYTE],
+                'trashed' => ['present', 'nullable', 'boolean:strict'],
+                'createdAt' => self::TIME,
+                'status' => ['required', 'array', 'required_array_keys:type'],
+                'status.type' => ['filled', 'string', 'in:backlog,planned,started,paused,completed,canceled'],
+                'teams' => ['required', 'array', 'required_array_keys:nodes,pageInfo'],
+                'teams.nodes' => ['filled', 'list'],
+                'teams.nodes.*' => ['required', 'array'],
+                'teams.nodes.*.id' => ['required', 'string', 'max:255', self::NO_NULL_BYTE],
+                'teams.nodes.*.key' => ['required', 'string', self::NO_NULL_BYTE],
+                'teams.pageInfo' => ['filled', 'array', 'required_array_keys:hasNextPage'],
+                'teams.pageInfo.hasNextPage' => ['filled', 'boolean:strict', 'declined'],
+            ],
+            notEmpty: ['trashed'],
+            arguments: ', includeArchived: true',
+        );
+
+        return $projects;
+    }
+
+    /**
      * Read a list to its end, and check everything in it. Something given twice, as when the list changes between pages,
      * is kept once.
      *
      * @param  string  $list  the list's name in Linear's API
      * @param  array<string, list<string>>  $rules  for each thing in it
      * @param  list<string>  $notEmpty  fields that can be null but not empty text
+     * @param  string  $arguments  more of the list's arguments, each after a comma
      * @return list<array<string, mixed>>
      */
-    private function everyPage(string $list, string $fields, array $rules, array $notEmpty = []): array
+    private function everyPage(string $list, string $fields, array $rules, array $notEmpty = [], string $arguments = ''): array
     {
-        $query = "query (\$first: Int, \$after: String) { {$list}(first: \$first, after: \$after) { nodes { {$fields} } pageInfo { hasNextPage endCursor } } }";
+        $query = "query (\$first: Int, \$after: String) { {$list}(first: \$first, after: \$after{$arguments}) { nodes { {$fields} } pageInfo { hasNextPage endCursor } } }";
         $found = [];
         $read = [];
         $after = null;

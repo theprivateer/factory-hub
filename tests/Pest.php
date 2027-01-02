@@ -675,21 +675,48 @@ function linearGroup(string $name, array $changes = [], ?string $team = null): a
 }
 
 /**
+ * A made-up project as Linear's API gives it, with no summary or description.
+ *
+ * @param  array<string, mixed>  $changes
+ * @param  list<string>  $teams  their keys
+ * @return array<string, mixed>
+ */
+function linearProject(string $name, array $changes = [], array $teams = ['GRDN'], string $status = 'backlog'): array
+{
+    return [
+        'id' => "project-{$name}",
+        'name' => $name,
+        'description' => '',
+        'content' => null,
+        'trashed' => null,
+        'createdAt' => '2025-03-04T05:06:07.890Z',
+        'status' => ['type' => $status],
+        'teams' => [
+            'nodes' => array_map(fn (string $key): array => ['id' => "team-{$key}", 'key' => $key], $teams),
+            'pageInfo' => ['hasNextPage' => false],
+        ],
+        ...$changes,
+    ];
+}
+
+/**
  * Answer as Linear's API, two things to a page, with only the fields that are asked for. Call it again to change what
  * Linear has. Anything else that's asked for fails the test.
  *
  * @param  list<array<string, mixed>>  $teams
  * @param  list<array<string, mixed>>  $labels
- * @param  (Closure(string, int, Request): mixed)|null  $instead  given `teams` or `issueLabels` and the page's number, a
- *                                                                response to give instead, or null for the usual one
+ * @param  (Closure(string, int, Request): mixed)|null  $instead  given `teams`, `issueLabels` or `projects` and the page's
+ *                                                                number, a response to give instead, or null for the
+ *                                                                usual one
+ * @param  list<array<string, mixed>>  $projects
  */
-function fakeLinear(array $teams, array $labels = [], ?Closure $instead = null): void
+function fakeLinear(array $teams, array $labels = [], ?Closure $instead = null, array $projects = []): void
 {
     config(['services.linear.api_key' => LINEAR_TEST_KEY]);
 
     // The first fake to answer wins, so there's only ever one, and it reads what Linear has now.
     $isFaked = app()->bound('tests.linear');
-    app()->instance('tests.linear', ['teams' => $teams, 'issueLabels' => $labels, 'instead' => $instead]);
+    app()->instance('tests.linear', ['teams' => $teams, 'issueLabels' => $labels, 'projects' => $projects, 'instead' => $instead]);
 
     if ($isFaked) {
         return;
@@ -702,7 +729,8 @@ function fakeLinear(array $teams, array $labels = [], ?Closure $instead = null):
 
         $linear = app('tests.linear');
         ['query' => $query, 'variables' => $variables] = $request->data();
-        $list = str_contains($query, 'issueLabels(') ? 'issueLabels' : 'teams';
+        // The first list in it, as a project has a list of teams too.
+        $list = Str::match('/(teams|issueLabels|projects)\(/', $query);
         $start = (int) Str::after((string) $variables['after'], 'cursor-');
         $answer = $linear['instead'] === null ? null : $linear['instead']($list, intdiv($start, 2) + 1, $request);
 

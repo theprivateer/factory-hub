@@ -124,7 +124,7 @@ class Initiative extends Model
      *
      * @return array{name: string, summary: string|null, description: string|null}
      */
-    public static function normaliseTexts(string $name, ?string $summary, ?string $description): array
+    public static function normaliseTexts(string $name, #[\SensitiveParameter] ?string $summary, #[\SensitiveParameter] ?string $description): array
     {
         $summary = Issue::normaliseTitle($summary ?? '');
 
@@ -138,7 +138,7 @@ class Initiative extends Model
     /**
      * A hash of the three texts, the same for texts that would be saved as the same.
      */
-    public static function fingerprintOf(string $name, ?string $summary, ?string $description): string
+    public static function fingerprintOf(string $name, #[\SensitiveParameter] ?string $summary, #[\SensitiveParameter] ?string $description): string
     {
         return hash('sha256', serialize(self::normaliseTexts($name, $summary, $description)));
     }
@@ -156,9 +156,10 @@ class Initiative extends Model
      * Keep a change to a field with its actor, and the initiative's `updated_at` as its time. The values are as people
      * read them. The caller saves the change itself first, and leaves out one that changes nothing.
      *
-     * Call it inside a transaction, with the initiative row locked.
+     * Call it inside a transaction, with the initiative row locked. The values are marked sensitive to keep a summary out
+     * of a logged error's trace.
      */
-    public function recordChange(InitiativeField $field, ?string $old, ?string $new, Actor $actor): void
+    public function recordChange(InitiativeField $field, #[\SensitiveParameter] ?string $old, #[\SensitiveParameter] ?string $new, Actor $actor): void
     {
         $change = new InitiativeChange([
             'field' => $field,

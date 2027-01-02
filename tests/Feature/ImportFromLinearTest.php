@@ -1,24 +1,38 @@
 <?php
 
+use App\Actions\Initiatives\ChangeInitiative;
+use App\Actions\Initiatives\CreateInitiative;
+use App\Actions\Initiatives\UpdateInitiative;
 use App\Actions\Labels\RetireLabel;
+use App\Actions\Linear\ImportFromLinear;
+use App\Actions\Linear\ImportInitiatives;
 use App\Actions\Linear\ImportLabels;
 use App\Actions\Linear\ImportReport;
 use App\Actions\Linear\LinearApi;
+use App\Enums\InitiativeStatus;
 use App\Enums\LabelGroupType;
+use App\Enums\Role;
+use App\Models\DescriptionVersion;
+use App\Models\Initiative;
+use App\Models\InitiativeChange;
 use App\Models\Label;
 use App\Models\LabelGroup;
 use App\Models\LinearRecord;
 use App\Models\Project;
+use App\Models\User;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 beforeEach(function () {
     $this->travelTo('2026-01-15 10:00:00');
     Sleep::fake();
+    config(['hub.admin.email' => 'ada@example.com']);
+    $this->ada = User::factory()->create(['name' => 'Ada Admin', 'email' => 'ada@example.com']);
 });
 
 /**
@@ -41,7 +55,7 @@ function importFromLinear(int $exitCode = 0): string
  */
 function rowsFromLinear(): array
 {
-    return collect(['projects', 'label_groups', 'labels', 'linear_records'])
+    return collect(['projects', 'label_groups', 'labels', 'linear_records', 'initiatives', 'initiative_changes', 'description_versions'])
         ->mapWithKeys(fn (string $table): array => [$table => DB::table($table)->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all()])
         ->all();
 }
@@ -83,8 +97,8 @@ test('an empty Hub gets the projects, the groups and the labels, and a second ru
     ]);
 
     expect(importFromLinear())->toBe(<<<'TEXT'
-        Bringing Linear's teams and labels into the database factory_hub_testing.
-        Read from Linear: 3 teams, 5 labels and groups.
+        Bringing Linear's teams, labels and projects into the database factory_hub_testing.
+        Read from Linear: 3 teams, 5 labels and groups, 0 projects.
 
         Projects: 3 made, 0 changed, 0 unchanged, 0 skipped.
          made: Garden (GRDN)
@@ -97,6 +111,7 @@ test('an empty Hub gets the projects, the groups and the labels, and a second ru
         Labels: 2 made, 0 changed, 0 unchanged, 0 skipped.
          made: Leak
          made: ready
+        Initiatives: 0 made, 0 changed, 0 unchanged, 0 skipped.
 
         Done.
         TEXT);
@@ -751,7 +766,485 @@ test('a line that is not valid UTF-8 is still printed', function () {
     fakeLinear([linearTeam('GRDN', 'Garden')]);
     DB::connection()->setDatabaseName("hub\xFF\x9Bdry");
 
-    expect(importFromLinear())->toContain("Bringing Linear's teams and labels into the database hub??dry.");
+    expect(importFromLinear())->toContain("Bringing Linear's teams, labels and projects into the database hub??dry.");
+});
+
+/**
+ * Import these projects of Linear's, with the teams Garden (GRDN) and Shed (SHED).
+ *
+ * @param  list<array<string, mixed>>  $projects
+ */
+function importInitiatives(array $projects, int $exitCode = 0): string
+{
+    fakeLinear([linearTeam('GRDN', 'Garden'), linearTeam('SHED', 'Shed')], projects: $projects);
+
+    return importFromLinear($exitCode);
+}
+
+/**
+ * Hub's initiatives, as their names by id.
+ *
+ * @return array<int, string>
+ */
+function initiativesInHub(string $project = 'GRDN'): array
+{
+    return Initiative::query()->whereRelation('project', 'key', $project)->orderBy('id')->pluck('name', 'id')->all();
+}
+
+function hubInitiative(string $name, string $project = 'GRDN'): Initiative
+{
+    return Initiative::query()->whereRelation('project', 'key', $project)->where('name', $name)->sole();
+}
+
+/**
+ * An initiative's history, as the field, the old value and the new one.
+ *
+ * @return list<array{string, string|null, string|null}>
+ */
+function initiativeHistory(Initiative $initiative): array
+{
+    return $initiative->fieldChanges()->get()
+        ->map(fn (InitiativeChange $change): array => [$change->field->value, $change->old_value, $change->new_value])
+        ->all();
+}
+
+describe('Linear\'s projects', function () {
+    test('become initiatives in their teams\' projects, with everything printed but their texts', function () {
+        $output = importInitiatives([
+            linearProject('Pond liner', ['description' => ' Stop the leak. ', 'content' => "# Plan\r\n\r\nDig.\n"], ['GRDN', 'SHED'], 'started'),
+            linearProject('New roof', [], ['SHED'], 'completed'),
+            linearProject('Old fence', ['trashed' => true]),
+        ]);
+
+        expect($output)->toBe(<<<'TEXT'
+            Bringing Linear's teams, labels and projects into the database factory_hub_testing.
+            Read from Linear: 2 teams, 0 labels and groups, 3 projects.
+
+            Projects: 2 made, 0 changed, 0 unchanged, 0 skipped.
+             made: Garden (GRDN)
+             made: Shed (SHED)
+            Label groups: 0 made, 0 changed, 0 unchanged, 0 skipped.
+            Labels: 0 made, 0 changed, 0 unchanged, 0 skipped.
+            Initiatives: 3 made, 0 changed, 0 unchanged, 1 skipped.
+             made: Pond liner (GRDN)
+             made: Pond liner (SHED)
+             made: New roof (SHED)
+             skipped: Old fence (it's in Linear's trash)
+            Notes:
+             Initiative Pond liner: it's in several teams in Linear (GRDN, SHED), so each of their projects has one.
+
+            Done.
+            TEXT);
+
+        $liner = hubInitiative('Pond liner');
+        $version = $liner->descriptionVersions()->sole();
+
+        expect($liner->only('summary', 'status', 'description'))->toBe(['summary' => 'Stop the leak.', 'status' => InitiativeStatus::InProgress, 'description' => "# Plan\n\nDig."])
+            ->and($liner->actor->is($this->ada))->toBeTrue()
+            ->and($liner->created_at->toDateTimeString())->toBe('2025-03-04 05:06:07')
+            ->and($liner->updated_at->toDateTimeString())->toBe('2026-01-15 10:00:00')
+            ->and($version->only('version', 'body'))->toBe(['version' => 1, 'body' => "# Plan\n\nDig."])
+            ->and($version->actor->is($this->ada))->toBeTrue()
+            ->and($version->created_at->toDateTimeString())->toBe('2026-01-15 10:00:00')
+            ->and(hubInitiative('New roof', 'SHED')->only('summary', 'description'))->toBe(['summary' => null, 'description' => null])
+            ->and(initiativesInHub('SHED'))->toHaveCount(2)
+            ->and(InitiativeChange::query()->count())->toBe(0);
+        expectASecondRunToChangeNothing();
+    });
+
+    test('have the status that their type in Linear stands for', function (string $type, InitiativeStatus $status) {
+        importInitiatives([linearProject('Pond liner', status: $type)]);
+
+        expect(hubInitiative('Pond liner')->status)->toBe($status);
+        expectASecondRunToChangeNothing();
+    })->with([
+        ['backlog', InitiativeStatus::Backlog],
+        ['planned', InitiativeStatus::Planned],
+        ['paused', InitiativeStatus::Planned],
+        ['started', InitiativeStatus::InProgress],
+        ['completed', InitiativeStatus::Completed],
+        ['canceled', InitiativeStatus::Canceled],
+    ]);
+
+    test('keep the whole of a long description, and its issue tags show as text', function () {
+        $tag = '<issue id="made-up" label="GRDN-1" href="https://example.com/GRDN-1" />';
+        $content = "{$tag} 👩\u{200D}🌾\n\n| Job | Link |\n|---|---|\n| Dig | [here](<https://example.com/dig>) |\n\n".str_repeat("- Dig \u{00E9} deeper.  \n", 3000).'The end.';
+        importInitiatives([linearProject('Pond liner', ['content' => $content])]);
+
+        $initiative = hubInitiative('Pond liner');
+        expect(strlen($content))->toBeGreaterThan(50 * 1024)
+            ->and($initiative->description)->toBe($content)
+            ->and($initiative->descriptionVersions()->sole()->body)->toBe($content);
+
+        $this->actingAs($this->ada)->get("/initiatives/{$initiative->id}")->assertOk()
+            ->assertSee('<issue id=', escape: true)
+            ->assertDontSee('<issue', escape: false);
+        expectASecondRunToChangeNothing();
+    });
+
+    test('are given by their id in Linear and Hub\'s project, without those left out', function () {
+        $garden = Project::factory()->create(['key' => 'GRDN']);
+        $shed = Project::factory()->create(['key' => 'SHED']);
+
+        $initiatives = app(ImportInitiatives::class)->handle($this->ada, [
+            linearProject('Pond liner', teams: ['GRDN', 'SHED', 'ROAD']),
+            linearProject('Old fence', ['trashed' => true]),
+            linearProject('Kerb', teams: ['ROAD']),
+        ], ['team-GRDN' => $garden, 'team-SHED' => $shed], new ImportReport(2, 0, 3));
+
+        expect(array_map(fn (array $each): array => array_map(fn (Initiative $initiative): array => [$initiative->name, $initiative->project_id], $each), $initiatives))->toBe([
+            'project-Pond liner' => [$garden->id => ['Pond liner', $garden->id], $shed->id => ['Pond liner', $shed->id]],
+        ]);
+    });
+
+    test('in a team that Linear did not give are skipped for that team', function () {
+        $output = importInitiatives([linearProject('Pond liner', teams: ['GRDN', 'ROAD'])]);
+
+        expect($output)->toContain("skipped: Pond liner (ROAD) (its team isn't among those Linear gave)")
+            ->and($output)->toContain('made: Pond liner (GRDN)')
+            ->and($output)->not->toContain('Notes:')
+            ->and(Initiative::query()->count())->toBe(1);
+        expectASecondRunToChangeNothing();
+    });
+
+    test('gain an initiative with a team, and leave one behind with a note when they lose it', function () {
+        importInitiatives([linearProject('Pond liner')]);
+        $garden = hubInitiative('Pond liner');
+
+        expect(importInitiatives([linearProject('Pond liner', teams: ['GRDN', 'SHED'])]))->toContain('Initiatives: 1 made, 0 changed, 1 unchanged, 0 skipped.');
+        expectASecondRunToChangeNothing();
+
+        $output = importInitiatives([linearProject('Liner', ['id' => 'project-Pond liner'], ['SHED'])]);
+
+        expect($output)->toContain("Initiative Pond liner (GRDN): it isn't in this project's team in Linear any more, or the key can't see it. Left as it is.")
+            ->and($garden->fresh()->name)->toBe('Pond liner')
+            ->and(initiativesInHub('SHED'))->toHaveCount(1)
+            ->and(hubInitiative('Liner', 'SHED')->name)->toBe('Liner');
+        expectASecondRunToChangeNothing();
+    });
+
+    test('are left alone with a note once they have gone, or are in the trash', function (array $after) {
+        importInitiatives([linearProject('Pond liner')]);
+        $rows = rowsFromLinear();
+
+        expect(importInitiatives($after))->toContain("Initiative Pond liner (GRDN): it isn't in this project's team in Linear any more, or the key can't see it. Left as it is.")
+            ->and(rowsFromLinear())->toBe($rows);
+        expectASecondRunToChangeNothing();
+    })->with([
+        'gone' => [[]],
+        'in the trash' => [fn (): array => [linearProject('Pond liner', ['trashed' => true])]],
+    ]);
+
+    test('that Hub has already by name are taken over, in that project only, and Hub\'s others are not mentioned', function () {
+        $garden = Project::factory()->create(['key' => 'GRDN']);
+        $shed = Project::factory()->create(['key' => 'SHED']);
+        $create = app(CreateInitiative::class);
+        $same = $create->handle($this->ada, $garden, 'POND liner', 'Mine.', description: 'Old text.');
+        $elsewhere = $create->handle($this->ada, $shed, 'Pond liner', 'Mine.');
+        $own = $create->handle($this->ada, $garden, 'Made in Hub');
+        $this->travel(1)->hour();
+
+        $output = importInitiatives([linearProject('Pond liner', ['description' => 'Stop the leak.', 'content' => 'New text.'], status: 'started')]);
+
+        expect($output)->toContain('changed: Pond liner (GRDN) (name, summary, status, description)')
+            ->and($output)->not->toContain('Notes:')
+            ->and(hubInitiative('Pond liner')->id)->toBe($same->id)
+            ->and(hubInitiative('Pond liner')->created_at->toDateTimeString())->toBe('2026-01-15 10:00:00')
+            ->and($same->descriptionVersions()->pluck('body')->all())->toBe(['Old text.', 'New text.'])
+            ->and($elsewhere->fresh()->only('name', 'summary', 'updated_at'))->toEqual($elsewhere->only('name', 'summary', 'updated_at'))
+            ->and($own->fresh()->only('name', 'updated_at'))->toEqual($own->only('name', 'updated_at'));
+        expectASecondRunToChangeNothing();
+    });
+
+    test('keep their initiative when they change, and its history shows who changed what', function () {
+        importInitiatives([linearProject('Pond liner', ['description' => 'Old.', 'content' => 'Old text.'])]);
+        $id = hubInitiative('Pond liner')->id;
+        $this->travel(1)->hour();
+
+        $output = importInitiatives([linearProject('Liner', [
+            'id' => 'project-Pond liner', 'description' => 'New.', 'content' => 'New text.', 'createdAt' => '2024-01-01T00:00:00.000Z',
+        ], status: 'completed')]);
+
+        $liner = hubInitiative('Liner');
+        expect($output)->toContain('changed: Liner (GRDN) (name, summary, status, description)')
+            ->and($liner->id)->toBe($id)
+            ->and($liner->created_at->toDateTimeString())->toBe('2025-03-04 05:06:07')
+            ->and(initiativeHistory($liner))->toBe([['name', 'Pond liner', 'Liner'], ['summary', 'Old.', 'New.'], ['status', 'Backlog', 'Completed']])
+            ->and($liner->fieldChanges()->get()->every(fn (InitiativeChange $change): bool => $change->actor->is($this->ada)))->toBeTrue()
+            ->and($liner->descriptionVersions()->pluck('body')->all())->toBe(['Old text.', 'New text.']);
+        expectASecondRunToChangeNothing();
+    });
+
+    test('keep their initiative when only the case of their name changes', function () {
+        importInitiatives([linearProject('Pond liner')]);
+        $id = hubInitiative('Pond liner')->id;
+
+        expect(importInitiatives([linearProject('POND Liner', ['id' => 'project-Pond liner'])]))->toContain('changed: POND Liner (GRDN) (name)')
+            ->and(initiativesInHub())->toBe([$id => 'POND Liner']);
+        expectASecondRunToChangeNothing();
+    });
+
+    test('follow their own ids when they take names from each other', function (array $names, array $renamed, int $extraChanges) {
+        $projects = fn (array $names): array => array_map(
+            fn (string $name, int $number): array => linearProject($name, ['id' => "project-{$number}", 'description' => "Number {$number}.", 'content' => "Text {$number}."]),
+            $names,
+            array_keys($names),
+        );
+        importInitiatives($projects($names));
+        $ids = array_keys(initiativesInHub());
+
+        $output = importInitiatives($projects($renamed));
+
+        expect($output)->not->toContain('Being renamed')
+            ->and($output)->not->toContain('description')
+            ->and(array_slice(initiativesInHub(), 0, count($ids), true))->toBe(array_combine($ids, array_slice($renamed, 0, count($ids))))
+            ->and(array_values(initiativesInHub()))->toBe($renamed)
+            ->and(Initiative::query()->orderBy('id')->pluck('summary')->all())->toBe(array_map(fn (int $number): string => "Number {$number}.", array_keys($renamed)))
+            ->and(DescriptionVersion::query()->count())->toBe(count($renamed))
+            // One for each new name, and one more for each circle.
+            ->and(InitiativeChange::query()->count())->toBe(count(array_diff_assoc($names, $renamed)) + $extraChanges);
+        expectASecondRunToChangeNothing();
+    })->with([
+        'a swap' => [['one', 'two'], ['TWO', 'one'], 1],
+        'a chain' => [['one', 'two', 'three'], ['two', 'three', 'four'], 0],
+        'a circle of three' => [['one', 'two', 'three'], ['two', 'three', 'one'], 1],
+        'two circles' => [['one', 'two', '3', '4'], ['two', 'one', '4', '3'], 2],
+        'a new one taking a name given up' => [['one'], ['two', 'one'], 0],
+        'a swap beside a new one taking a name given up' => [['one', 'two', 'three'], ['two', 'one', 'four', 'three'], 1],
+    ]);
+
+    test('are refused when a new one wants a name that two others are swapping', function () {
+        importInitiatives([linearProject('one', ['id' => 'a']), linearProject('two', ['id' => 'b'])]);
+
+        // The new one comes first, so it waits for the other two, and isn't in their circle.
+        $output = importInitiatives([linearProject('one', ['id' => 'c']), linearProject('two', ['id' => 'a']), linearProject('one', ['id' => 'b'])], 1);
+
+        expect($output)->toContain('GRDN already has an initiative called one.')
+            ->and($output)->not->toContain('Being renamed')
+            ->and(array_values(initiativesInHub()))->toBe(['one', 'two']);
+    });
+
+    test('never collide with a name that is only for the time being', function () {
+        importInitiatives([linearProject('one', ['id' => 'a']), linearProject('two', ['id' => 'b'])]);
+        $id = hubInitiative('one')->id;
+        app(CreateInitiative::class)->handle($this->ada, Project::query()->where('key', 'GRDN')->sole(), "being RENAMED {$id}");
+
+        $output = importInitiatives([
+            linearProject('two', ['id' => 'a']), linearProject('one', ['id' => 'b']), linearProject("Being renamed {$id}.", ['id' => 'c']),
+        ]);
+
+        expect($output)->not->toContain('..')
+            ->and(array_values(initiativesInHub()))->toBe(['two', 'one', "being RENAMED {$id}", "Being renamed {$id}."])
+            ->and(initiativeHistory(hubInitiative('two')))->toBe([['name', 'one', "Being renamed {$id}.."], ['name', "Being renamed {$id}..", 'two']]);
+        expectASecondRunToChangeNothing();
+    });
+
+    test('are refused with nothing saved when Hub cannot take one', function (array $before, array $after, string $problem) {
+        importInitiatives($before);
+        app(CreateInitiative::class)->handle($this->ada, Project::query()->where('key', 'GRDN')->sole(), 'Made in Hub');
+        $rows = rowsFromLinear();
+
+        $output = importInitiatives($after, 1);
+
+        expect($output)->toContain($problem)
+            ->and($output)->toContain('Nothing was saved')
+            ->and($output)->not->toContain('Done.')
+            ->and($output)->not->toContain('Zanzibar')
+            ->and(rowsFromLinear())->toBe($rows);
+    })->with([
+        'a name that one made in Hub has' => [
+            fn (): array => [linearProject('one')],
+            fn (): array => [linearProject('made in hub', ['id' => 'project-one'])],
+            'Initiative made in hub (GRDN): GRDN already has an initiative called made in hub.',
+        ],
+        'a name that one left behind has' => [
+            fn (): array => [linearProject('one'), linearProject('two')],
+            fn (): array => [linearProject('two', ['id' => 'project-one'])],
+            'Initiative two (GRDN): GRDN already has an initiative called two.',
+        ],
+        'two of one name in a team' => [
+            [],
+            fn (): array => [linearProject('one'), linearProject('ONE')],
+            'Initiative ONE (GRDN): GRDN already has an initiative called ONE.',
+        ],
+        'a long name' => [
+            [],
+            fn (): array => [linearProject(str_repeat('a', 256), ['id' => 'long', 'description' => 'Zanzibar'])],
+            'The name field must not be greater than 255 characters.',
+        ],
+        'a long summary' => [
+            [],
+            fn (): array => [linearProject('one', ['description' => str_repeat('Zanzibar ', 40)])],
+            'Initiative one (GRDN): The summary field must not be greater than 255 characters.',
+        ],
+        'a summary of two lines, in a circle' => [
+            fn (): array => [linearProject('one'), linearProject('two')],
+            fn (): array => [linearProject('two', ['id' => 'project-one', 'description' => "Zanzibar\nZanzibar"]), linearProject('one', ['id' => 'project-two'])],
+            'Initiative two (GRDN): A summary is one line.',
+        ],
+    ]);
+
+    test('are made again when their initiative has gone from Hub', function () {
+        importInitiatives([linearProject('Pond liner')]);
+        hubInitiative('Pond liner')->delete();
+
+        expect(importInitiatives([linearProject('Liner', ['id' => 'project-Pond liner'])]))->toContain('made: Liner (GRDN)')
+            ->and(LinearRecord::idsOf(Initiative::class))->toBe(['project-Pond liner/team-GRDN' => hubInitiative('Liner')->id]);
+        expectASecondRunToChangeNothing();
+    });
+
+    test('that come back do not take the initiative that another has become', function () {
+        importInitiatives([linearProject('Pond liner', ['id' => 'a'])]);
+        $id = hubInitiative('Pond liner')->id;
+
+        importInitiatives([linearProject('Pond liner', ['id' => 'b'])]);
+        expect(LinearRecord::idsOf(Initiative::class))->toBe(['b/team-GRDN' => $id]);
+        expectASecondRunToChangeNothing();
+
+        importInitiatives([linearProject('Old liner', ['id' => 'a']), linearProject('Pond liner', ['id' => 'b'])]);
+        expect(hubInitiative('Pond liner')->id)->toBe($id)
+            ->and(hubInitiative('Old liner')->id)->not->toBe($id);
+        expectASecondRunToChangeNothing();
+    });
+
+    test('follow their team when it becomes another of Hub\'s projects', function () {
+        fakeLinear([linearTeam('GRDN', 'Garden')], projects: [linearProject('Pond liner'), linearProject('New roof')]);
+        importFromLinear();
+        $old = hubInitiative('Pond liner');
+        $roof = hubInitiative('New roof');
+
+        // Another team has the key now, and with it the project, and has a project of its own called New roof.
+        fakeLinear([linearTeam('YARD', 'Garden', 'team-GRDN'), linearTeam('GRDN', 'Greens', 'team-2')], projects: [
+            linearProject('Pond liner'),
+            linearProject('New roof'),
+            linearProject('New roof', ['id' => 'other', 'teams' => ['nodes' => [['id' => 'team-2', 'key' => 'GRDN']], 'pageInfo' => ['hasNextPage' => false]]]),
+        ]);
+
+        expect(importFromLinear())->toContain("Initiative Pond liner (GRDN): it's Pond liner (YARD) now. Hub still has this one too.")
+            ->and(array_values(initiativesInHub('YARD')))->toBe(['Pond liner', 'New roof'])
+            ->and(initiativesInHub())->toBe([$old->id => 'Pond liner', $roof->id => 'New roof'])
+            ->and(LinearRecord::idsOf(Initiative::class))->toEqual([
+                'project-Pond liner/team-GRDN' => hubInitiative('Pond liner', 'YARD')->id,
+                'project-New roof/team-GRDN' => hubInitiative('New roof', 'YARD')->id,
+                'other/team-2' => $roof->id,
+            ]);
+        expectASecondRunToChangeNothing();
+    });
+
+    test('win over edits made in Hub since, which stay in the history', function () {
+        importInitiatives([linearProject('Pond liner', ['description' => 'Stop the leak.', 'content' => 'Dig.'], status: 'started')]);
+        $initiative = hubInitiative('Pond liner');
+        app(ChangeInitiative::class)->handle($this->ada, $initiative, 'Lining', 'Mine.', InitiativeStatus::Canceled);
+        $initiative->refresh();
+        app(UpdateInitiative::class)->handle($this->ada, $initiative, $initiative->textFingerprint(), 'Lining', 'Mine.', 'My text.');
+
+        expect(importFromLinear())->toContain('changed: Pond liner (GRDN) (name, summary, status, description)')
+            ->and($initiative->fresh()->only('name', 'summary', 'status', 'description'))
+            ->toBe(['name' => 'Pond liner', 'summary' => 'Stop the leak.', 'status' => InitiativeStatus::InProgress, 'description' => 'Dig.'])
+            ->and($initiative->descriptionVersions()->pluck('body')->all())->toBe(['Dig.', 'My text.', 'Dig.']);
+        expectASecondRunToChangeNothing();
+    });
+
+    test('need the person in HUB_ADMIN_EMAIL, and other problems are still listed', function (?string $address) {
+        config(['hub.admin.email' => $address]);
+        fakeLinear([linearTeam('GRDN', 'Garden')], [linearLabel('ready', ['color' => 'red'])], projects: [linearProject('Pond liner')]);
+
+        $output = importFromLinear(1);
+
+        expect($output)->toContain("Nobody in Hub has the address in HUB_ADMIN_EMAIL, and what's brought in needs someone who made it (docs/linear-import.md).")
+            ->and($output)->toContain('Label ready: A colour is # followed by six hex digits')
+            ->and($output)->not->toContain('example.com')
+            ->and(array_filter(rowsFromLinear()))->toBe([]);
+    })->with(['not set' => null, 'empty' => '', 'nobody\'s' => 'nobody@example.com']);
+
+    test('are all read before anything is saved, and a failure on their second page saves nothing', function () {
+        $saved = [];
+        fakeLinear(
+            [linearTeam('GRDN', 'Garden')],
+            [linearLabel('ready')],
+            function (string $list, int $page) use (&$saved) {
+                $saved[] = Project::query()->count();
+
+                return $list === 'projects' && $page === 2 ? Http::response(['errors' => [['message' => 'Zanzibar']]]) : null;
+            },
+            [linearProject('one'), linearProject('two'), linearProject('three')],
+        );
+
+        $output = importFromLinear(1);
+
+        expect($output)->toContain("Linear didn't give what Hub asked for (200).")
+            ->and($output)->not->toContain('Zanzibar')
+            ->and($saved)->toBe([0, 0, 0, 0])
+            ->and(array_filter(rowsFromLinear()))->toBe([]);
+    });
+
+    test('keep their texts out of the output and the log, even when the database quotes them', function () {
+        $quoted = false;
+        // As if a rule had let it through: the database refuses it and quotes the whole row.
+        Event::listen('eloquent.creating: '.Initiative::class, function (Initiative $initiative): void {
+            $initiative->name = str_repeat('a', 300);
+        });
+        DB::connection()->beforeExecuting(function (string $query, array $bindings) use (&$quoted): void {
+            $quoted = $quoted || (str_starts_with($query, 'insert into "initiatives"') && in_array('Zanzibar', $bindings, true));
+        });
+        $output = '';
+        $logged = loggedWithArguments(function () use (&$output): void {
+            $output = importInitiatives([linearProject('Pond liner', ['description' => 'Zanzibar', 'content' => 'Zanzibar'])], 1);
+        });
+
+        expect($quoted)->toBeTrue()
+            ->and($output)->toContain('The database refused it (QueryException).')
+            ->and($output)->not->toContain('Zanzibar')
+            ->and($logged)->toBe([])
+            ->and(array_filter(rowsFromLinear()))->toBe([]);
+    });
+
+    test('keep their texts out of the trace of an error nobody expected', function (string $model, string $action) {
+        importInitiatives([linearProject('Pond liner', ['description' => 'Old.', 'content' => 'Old.'])]);
+        $rows = rowsFromLinear();
+        fakeLinear([linearTeam('GRDN', 'Garden'), linearTeam('SHED', 'Shed')], projects: [
+            linearProject('Pond liner', ['description' => 'Zanzibar', 'content' => 'Zanzibar'], ['GRDN', 'SHED']),
+        ]);
+        Event::listen("eloquent.creating: {$model}", fn () => throw new RuntimeException('Broken.'));
+
+        // Only the initiative in the shed is new.
+        if ($action === CreateInitiative::class) {
+            Initiative::query()->sole()->delete();
+        }
+
+        $logged = loggedWithArguments(fn () => rescue(fn () => app(ImportFromLinear::class)->handle()));
+
+        expect($logged)->toHaveCount(1)
+            ->and($logged[0])->toContain("{$action}->handle(")
+            ->and($logged[0])->not->toContain('Zanzibar');
+
+        if ($action !== CreateInitiative::class) {
+            expect(rowsFromLinear())->toBe($rows);
+        }
+    })->with([
+        'a new one' => [DescriptionVersion::class, CreateInitiative::class],
+        'a new version' => [DescriptionVersion::class, UpdateInitiative::class],
+        'a change' => [InitiativeChange::class, UpdateInitiative::class],
+    ]);
+
+    test('a refusal that nothing caught is still a problem', function () {
+        Event::listen('eloquent.creating: '.LinearRecord::class, fn () => throw ValidationException::withMessages(['record' => 'Not today.']));
+
+        $output = importInitiatives([linearProject('Pond liner')], 1);
+
+        expect($output)->toContain('Not today.')
+            ->and($output)->not->toContain('Done.')
+            ->and(array_filter(rowsFromLinear()))->toBe([]);
+    });
+});
+
+test('the guide\'s command adds the person an import needs', function () {
+    $this->ada->delete();
+    expect(preg_match("/tinker --execute '([^']*AddPerson[^']*)'/", (string) file_get_contents(base_path('docs/linear-import.md')), $matches))->toBe(1);
+
+    expect(Artisan::call('tinker', ['--execute' => $matches[1]]))->toBe(0)
+        ->and(User::query()->sole()->only('email', 'role'))->toBe(['email' => 'ada@example.com', 'role' => Role::Admin])
+        ->and(importInitiatives([linearProject('Pond liner')]))->toContain('made: Pond liner (GRDN)');
 });
 
 test('every command in the guide\'s dry run names its database, whatever .env has', function () {

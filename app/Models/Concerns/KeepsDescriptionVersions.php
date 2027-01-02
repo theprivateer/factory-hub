@@ -20,9 +20,10 @@ trait KeepsDescriptionVersions
      * Save the description and keep it as the next version, with its actor and the model's `updated_at` as its time.
      * The caller cleans the text up with Issue::normaliseDescription() and leaves out one that hasn't changed.
      *
-     * Call it inside a transaction, with the model's row locked if it already exists.
+     * Call it inside a transaction, with the model's row locked if it already exists. The text is marked sensitive to keep
+     * it out of a logged error's trace.
      */
-    public function recordDescription(?string $description, Actor $actor): void
+    public function recordDescription(#[\SensitiveParameter] ?string $description, Actor $actor): void
     {
         $this->description = $description;
         $this->save();

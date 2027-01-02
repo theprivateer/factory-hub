@@ -10,6 +10,9 @@ use Illuminate\Support\Carbon;
  * What something in Linear became in Hub, by its Linear id, so that `linear:import` finds it again. Several Linear ids
  * can point at one record. A row can outlive its record, which then counts as no match. Written by the import only.
  *
+ * An initiative's is `<project id>/<team id>`, as a project in several of Linear's teams becomes an initiative in each, and
+ * only one points at it.
+ *
  * @property int $id
  * @property string $linear_id
  * @property string $record_type
@@ -59,5 +62,20 @@ class LinearRecord extends Model
                 ['record_type' => $record->getMorphClass(), 'record_id' => $record->getKey()],
             );
         }
+    }
+
+    /**
+     * Point one Linear id at a record, and no other. Otherwise something that had gone from Linear, and came back after
+     * another took its record, could take it again.
+     */
+    public static function rememberOnly(string $linearId, Model $record): void
+    {
+        static::remember([$linearId], $record);
+
+        static::query()
+            ->where('record_type', $record->getMorphClass())
+            ->where('record_id', $record->getKey())
+            ->where('linear_id', '!=', $linearId)
+            ->delete();
     }
 }

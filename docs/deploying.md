@@ -312,7 +312,7 @@ Every name in `.env.example` is here. `.env.example` is for development, so don'
 | `APP_KEY` | Encrypts cookies and other data | No page loads. Changing it signs everyone out, and apps connected through OAuth have to reconnect. |
 | `DB_PASSWORD` | The database user's password | Hub can't reach the database. |
 | `HUB_ADMIN_NAME` | Your name, for the seeder | Your name is taken from your address. |
-| `HUB_ADMIN_EMAIL` | Makes you an admin, and is the default reporter | Seeding makes no one, and a program has to name a reporter. |
+| `HUB_ADMIN_EMAIL` | Makes you an admin, and is the default reporter and who made what's imported | Seeding makes no one, a program has to name a reporter, and [importing from Linear](linear-import.md) refuses. |
 | `MAILGUN_DOMAIN` | The domain mail is sent through | No sign-in email. |
 | `MAILGUN_SECRET` | Mailgun's API key | No sign-in email. |
 | `FILES_R2_ACCESS_KEY_ID` | The files token | Uploads fail. |
