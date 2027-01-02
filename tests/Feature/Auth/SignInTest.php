@@ -3,7 +3,9 @@
 use App\Models\LoginToken;
 use App\Models\User;
 use App\Notifications\SignInLink;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 function signInStatusFor(string $email): string
@@ -139,6 +141,26 @@ test('a signed-in person is sent away from the sign-in page', function () {
 
     $this->actingAs($user)->get('/login')->assertRedirect('/');
 });
+
+test('a database error while asking for a link logs neither the address nor the name, even in its trace', function (string $table, string $column, string $failing, array $email) {
+    config(['app.debug' => false]);
+    User::factory()->create(['name' => 'Rae Reporter', 'email' => $email[0]]);
+    Schema::table($table, fn (Blueprint $blueprint) => $blueprint->renameColumn($column, 'renamed'));
+
+    $logged = loggedWithArguments(fn () => $this->post('/login', ['email' => $email[0]])->assertStatus(500));
+
+    expect($logged)->toHaveCount(1)
+        ->and($logged[0])->toContain("SQL: {$failing}", 'SignInController->store(Object(Illuminate\\Http\\Request), ')
+        ->and(str_contains($logged[0], mb_substr($email[0], 0, 15)))->toBeFalse('The log has the address.')
+        ->and(str_contains($logged[0], 'Rae Reporter'))->toBeFalse('The log has the name.');
+})->with([
+    'looking for the person' => ['users', 'email', 'select * from "users" where "email"'],
+    'saving the link' => ['login_tokens', 'updated_at', 'insert into "login_tokens"'],
+])->with([
+    // In lists, as this test is in the trace too.
+    'an address a trace would show whole' => [['rae@example.com']],
+    'a longer one' => [['rae.the.reporter@example.com']],
+]);
 
 test('asking too often for the same email sends nothing more', function () {
     Notification::fake();

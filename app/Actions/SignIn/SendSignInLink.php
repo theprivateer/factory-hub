@@ -15,7 +15,7 @@ use Illuminate\Support\Str;
  */
 class SendSignInLink
 {
-    public function handle(string $email): void
+    public function handle(#[\SensitiveParameter] string $email): void
     {
         $plainToken = Str::random(64);
 

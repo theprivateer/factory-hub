@@ -21,6 +21,8 @@ use App\Models\User;
 use App\Notifications\SignInLink;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
@@ -196,6 +198,32 @@ describe('changing', function () {
             ->toBe(['email' => ['Someone in Hub already has the address rae@example.com.']])
             ->and($this->member->fresh()->only(['name', 'email']))->toBe(['name' => 'Max Member', 'email' => 'max@example.com']);
     });
+
+    test('a database error logs neither the address nor the name, even in its trace', function (string $column, string $failing, array $email) {
+        $page = peopleSection()->call('openEdit', $this->member->id)->set('name', 'Rae Reporter')->set('email', $email[0]);
+        Schema::table('users', fn (Blueprint $table) => $table->renameColumn($column, 'renamed'));
+
+        // Livewire's test helper throws the error instead of logging it, so it's reported here as a request would.
+        $logged = loggedWithArguments(function () use ($page): void {
+            try {
+                $page->call('save');
+            } catch (QueryException $exception) {
+                report($exception);
+            }
+        });
+
+        expect($logged)->toHaveCount(1)
+            ->and($logged[0])->toContain("SQL: {$failing}", 'UpdatePerson->handle(Object(App\\Models\\User), Object(App\\Models\\User), ')
+            ->and(str_contains($logged[0], mb_substr($email[0], 0, 15)))->toBeFalse('The log has the address.')
+            ->and(str_contains($logged[0], 'Rae Reporter'))->toBeFalse('The log has the name.');
+    })->with([
+        'checking the address' => ['email', 'select exists(select * from "users" where "email"'],
+        'saving the person' => ['updated_at', 'update "users" set'],
+    ])->with([
+        // In lists, as this test is in the trace too.
+        'an address a trace would show whole' => [['rae@example.com']],
+        'a longer one' => [['rae.the.reporter@example.com']],
+    ]);
 
     test('a new address ends the links sent to the old one, which then gets nothing', function () {
         $this->member->loginTokens()->create(['token' => 'used', 'expires_at' => now()->addMinute()])->forceFill(['used_at' => now()])->save();
