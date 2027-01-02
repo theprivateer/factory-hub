@@ -8,9 +8,11 @@ use Dom\HTMLDocument;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Routing\Route as RegisteredRoute;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schedule as ScheduleFacade;
@@ -96,6 +98,31 @@ function configFileWith(string $file, array $settings): array
             putenv($value === false ? $name : "{$name}={$value}");
         }
     }
+}
+
+/**
+ * What's logged while something runs, with traces that keep their arguments, as they do where
+ * `zend.exception_ignore_args` is off. Each entry is its message, then its exception, trace and all.
+ *
+ * @return list<string>
+ */
+function loggedWithArguments(Closure $do): array
+{
+    $logged = [];
+    Event::listen(function (MessageLogged $message) use (&$logged): void {
+        $logged[] = $message->message.' '.($message->context['exception'] ?? '');
+    });
+
+    // With this off, a trace shows the first 15 characters of each argument. PHP's production settings turn it on.
+    $ignoresArguments = ini_set('zend.exception_ignore_args', '0');
+
+    try {
+        $do();
+    } finally {
+        ini_set('zend.exception_ignore_args', (string) $ignoresArguments);
+    }
+
+    return $logged;
 }
 
 /**

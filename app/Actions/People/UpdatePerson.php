@@ -24,7 +24,7 @@ class UpdatePerson
      * @throws AuthorizationException when whoever is doing it isn't an admin any more
      * @throws ValidationException with `person` when the person has gone, or by field
      */
-    public function handle(User $by, User $person, string $name, string $email, Role $role): User
+    public function handle(User $by, User $person, #[\SensitiveParameter] string $name, #[\SensitiveParameter] string $email, Role $role): User
     {
         $details = $this->validate->handle($name, $email, $person);
 
