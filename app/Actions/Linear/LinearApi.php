@@ -1,0 +1,303 @@
+<?php
+
+namespace App\Actions\Linear;
+
+use Carbon\CarbonImmutable;
+use GuzzleHttp\Exception\TransferException;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Sleep;
+use SensitiveParameter;
+use stdClass;
+
+/**
+ * Reads from Linear's GraphQL API with a personal API key (docs/linear-import.md). It gives back the whole of a list or
+ * nothing: an answer that's partial, or not in the form asked for, is a failure and never an empty list.
+ *
+ * Every failure is a LinearReadFailed, which says nothing secret or private. So never call throw() on a response here,
+ * as Laravel's message quotes the body, and never let a client's own exception out.
+ *
+ * @phpstan-type LinearTeam array{id: string, name: string, key: string}
+ * @phpstan-type LinearLabel array{id: string, name: string, color: string, description: string|null, isGroup: bool, groupType: 'singleSelect'|'multiSelect'|null, createdAt: string, parent: array{id: string}|null, team: array{key: string}|null, retiredBy: array{id: string}|null}
+ */
+class LinearApi
+{
+    private const string ADDRESS = 'https://api.linear.app/graphql';
+
+    /** How many times each request is tried, a second apart, when Linear is down. */
+    private const int TRIES = 3;
+
+    /** The most Linear gives at once. */
+    private const int PAGE_SIZE = 250;
+
+    /** Postgres can't keep a null byte. */
+    private const string NO_NULL_BYTE = 'not_regex:/\x00/';
+
+    /**
+     * Check the key without asking Linear anything.
+     *
+     * @throws LinearReadFailed
+     */
+    public function ensureKey(): void
+    {
+        if ($this->key() === '') {
+            throw new LinearReadFailed('Set LINEAR_API_KEY first (docs/linear-import.md).');
+        }
+
+        // The HTTP client would quote one that can't go in a header.
+        if (preg_match('/\A[\x21-\x7E]+\z/', $this->key()) !== 1) {
+            throw new LinearReadFailed("LINEAR_API_KEY has a space or another character that a key can't have.");
+        }
+    }
+
+    /**
+     * Every team the key can see, besides archived ones.
+     *
+     * @return non-empty-list<LinearTeam>
+     *
+     * @throws LinearReadFailed
+     */
+    public function teams(): array
+    {
+        /** @var list<LinearTeam> $teams */
+        $teams = $this->everyPage('teams', 'id name key', [
+            'id' => ['required', 'string', 'max:255', self::NO_NULL_BYTE],
+            'name' => ['required', 'string', self::NO_NULL_BYTE],
+            'key' => ['required', 'string', self::NO_NULL_BYTE],
+        ]);
+
+        if ($teams === []) {
+            throw new LinearReadFailed('Linear gave no teams. Check what the key in LINEAR_API_KEY can see.');
+        }
+
+        return $teams;
+    }
+
+    /**
+     * Every label and group of labels the key can see, the workspace's and the teams', besides archived ones. It can't
+     * tell whether Linear gives retired ones, so they come with `retiredBy` when it does.
+     *
+     * @return list<LinearLabel>
+     *
+     * @throws LinearReadFailed
+     */
+    public function labels(): array
+    {
+        /** @var list<LinearLabel> $labels */
+        $labels = $this->everyPage(
+            'issueLabels',
+            'id name color description isGroup groupType createdAt parent { id } team { key } retiredBy { id }',
+            [
+                'id' => ['required', 'string', 'max:255', self::NO_NULL_BYTE],
+                'name' => ['required', 'string', self::NO_NULL_BYTE],
+                'color' => ['required', 'string'],
+                'description' => ['present', 'nullable', 'string', self::NO_NULL_BYTE],
+                'isGroup' => ['required', 'boolean:strict'],
+                'groupType' => ['present', 'nullable', 'string', 'in:singleSelect,multiSelect'],
+                'createdAt' => ['required', 'string', 'regex:/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z\z/', 'date'],
+                'parent' => ['present', 'nullable', 'array', 'required_array_keys:id'],
+                'parent.id' => ['filled', 'string'],
+                'team' => ['present', 'nullable', 'array', 'required_array_keys:key'],
+                'team.key' => ['filled', 'string'],
+                'retiredBy' => ['present', 'nullable', 'array', 'required_array_keys:id'],
+                'retiredBy.id' => ['filled', 'string'],
+            ],
+            // The validator passes over empty text, whatever the rule.
+            notEmpty: ['groupType', 'parent', 'team', 'retiredBy'],
+        );
+
+        return $labels;
+    }
+
+    /**
+     * Read a list to its end, and check everything in it. Something given twice, as when the list changes between pages,
+     * is kept once.
+     *
+     * @param  string  $list  the list's name in Linear's API
+     * @param  array<string, list<string>>  $rules  for each thing in it
+     * @param  list<string>  $notEmpty  fields that can be null but not empty text
+     * @return list<array<string, mixed>>
+     */
+    private function everyPage(string $list, string $fields, array $rules, array $notEmpty = []): array
+    {
+        $query = "query (\$first: Int, \$after: String) { {$list}(first: \$first, after: \$after) { nodes { {$fields} } pageInfo { hasNextPage endCursor } } }";
+        $found = [];
+        $read = [];
+        $after = null;
+
+        do {
+            $answer = $this->ask($query, $after);
+            $nodes = data_get($answer, "data.{$list}.nodes");
+            $hasNextPage = data_get($answer, "data.{$list}.pageInfo.hasNextPage");
+            $after = data_get($answer, "data.{$list}.pageInfo.endCursor");
+
+            if (! is_array($nodes) || ! is_bool($hasNextPage)) {
+                throw $this->unreadable($list, 'nodes or pageInfo');
+            }
+
+            foreach ($nodes as $node) {
+                $node = $this->checked($node, $list, $rules, $notEmpty);
+                $found[$node['id']] ??= $node;
+            }
+
+            if ($hasNextPage && (! is_string($after) || $after === '' || isset($read[$after]))) {
+                throw $this->unreadable($list, 'endCursor');
+            }
+
+            if ($hasNextPage) {
+                $read[$after] = true;
+            }
+        } while ($hasNextPage);
+
+        return array_values($found);
+    }
+
+    /**
+     * @param  array<string, list<string>>  $rules
+     * @param  list<string>  $notEmpty
+     * @return array<string, mixed>
+     */
+    private function checked(mixed $node, string $list, array $rules, array $notEmpty): array
+    {
+        if (! $node instanceof stdClass) {
+            throw $this->unreadable($list, 'nodes');
+        }
+
+        /** @var array<string, mixed> $node */
+        $node = json_decode((string) json_encode($node), true);
+
+        // Only the fields' names: the messages could quote what's in them.
+        $wrong = Validator::make($node, $rules)->errors()->keys();
+
+        foreach ($notEmpty as $field) {
+            if (is_string($node[$field] ?? null) && trim($node[$field]) === '') {
+                $wrong[] = $field;
+            }
+        }
+
+        if ($wrong !== []) {
+            throw $this->unreadable($list, implode(', ', $wrong));
+        }
+
+        return $node;
+    }
+
+    /**
+     * Ask Linear, and again if it's down. Any other failure, and any error at all beside the data, ends it.
+     */
+    private function ask(string $query, ?string $after): stdClass
+    {
+        $this->ensureKey();
+
+        for ($try = 1; $try <= self::TRIES; $try++) {
+            if ($try > 1) {
+                Sleep::for(1)->second();
+            }
+
+            $response = $this->send($query, $after, $this->key());
+
+            if ($response === null) {
+                continue;
+            }
+
+            // Objects, as in an array an empty one would look like an empty list.
+            $answer = json_decode($response->body());
+            $codes = $this->errorCodes($answer);
+
+            if ($response->status() === 429 || in_array('RATELIMITED', $codes, true)) {
+                throw $this->limited($response);
+            }
+
+            if (! $response->serverError()) {
+                return $this->accepted($response->status(), $answer, $codes);
+            }
+        }
+
+        throw new LinearReadFailed($response === null
+            ? "Linear couldn't be reached."
+            : "Linear is having trouble ({$response->status()}).");
+    }
+
+    /**
+     * @return Response|null null when no whole answer came
+     */
+    private function send(string $query, ?string $after, #[SensitiveParameter] string $key): ?Response
+    {
+        try {
+            return Http::connectTimeout(5)
+                ->timeout(30)
+                ->acceptJson()
+                ->withUserAgent('Hub')
+                // A personal key goes as it is, without "Bearer".
+                ->withHeader('Authorization', $key)
+                ->withoutRedirecting()
+                ->post(self::ADDRESS, ['query' => $query, 'variables' => ['first' => self::PAGE_SIZE, 'after' => $after]]);
+        } catch (ConnectionException|RequestException|TransferException) {
+            return null;
+        }
+    }
+
+    /**
+     * The answer, if it's the whole of what was asked for.
+     *
+     * @param  list<string|null>  $codes  of the errors in it
+     */
+    private function accepted(int $status, mixed $answer, array $codes): stdClass
+    {
+        $code = $codes[0] ?? null;
+        $shown = $code !== null && preg_match('/\A[A-Z_]{1,40}\z/', $code) === 1 ? "{$status}, {$code}" : (string) $status;
+
+        return match (true) {
+            in_array($status, [401, 403], true) => throw new LinearReadFailed("Linear refused Hub ({$shown}). Check LINEAR_API_KEY."),
+            $status >= 300 && $status < 400 => throw new LinearReadFailed("Linear sent Hub to another address that it won't follow ({$status})."),
+            $status !== 200, $codes !== [] => throw new LinearReadFailed("Linear didn't give what Hub asked for ({$shown}). Check LINEAR_API_KEY. If it's right, Hub may need a change."),
+            ! $answer instanceof stdClass => throw new LinearReadFailed("Linear's answer couldn't be read: it isn't a JSON object."),
+            default => $answer,
+        };
+    }
+
+    /**
+     * The code of each error in an answer, null for one without. Errors in a form Hub doesn't know count as one.
+     *
+     * @return list<string|null>
+     */
+    private function errorCodes(mixed $answer): array
+    {
+        $errors = data_get($answer, 'errors');
+
+        if ($errors === null || $errors === []) {
+            return [];
+        }
+
+        return array_map(function (mixed $error): ?string {
+            $code = data_get($error, 'extensions.code');
+
+            return is_string($code) ? $code : null;
+        }, is_array($errors) ? array_values($errors) : [null]);
+    }
+
+    /**
+     * When to try again, by Linear's word or in a minute.
+     */
+    private function limited(Response $response): LinearReadFailed
+    {
+        $wait = $response->header('retry-after');
+        $seconds = preg_match('/\A\d{1,6}\z/', $wait) === 1 ? (int) $wait : 60;
+        $tryAgainAt = CarbonImmutable::now()->addSeconds($seconds)->utc()->format('Y-m-d H:i:s');
+
+        return new LinearReadFailed("Linear's limit is reached ({$response->status()}). Try again after {$tryAgainAt} UTC.");
+    }
+
+    private function unreadable(string $list, string $fields): LinearReadFailed
+    {
+        return new LinearReadFailed("Linear's answer isn't in the form Hub expects. In {$list}, look at: {$fields}.");
+    }
+
+    private function key(): string
+    {
+        return (string) config('services.linear.api_key');
+    }
+}

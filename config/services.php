@@ -21,6 +21,11 @@ return [
         'app_private_key' => env('GITHUB_APP_PRIVATE_KEY'),
     ],
 
+    // Only for linear:import, and only while importing (docs/linear-import.md).
+    'linear' => [
+        'api_key' => env('LINEAR_API_KEY'),
+    ],
+
     'mailgun' => [
         'domain' => env('MAILGUN_DOMAIN'),
         'secret' => env('MAILGUN_SECRET'),

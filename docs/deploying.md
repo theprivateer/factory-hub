@@ -349,6 +349,7 @@ Every name in `.env.example` is here. `.env.example` is for development, so don'
 
 **Leave out:**
 
+- `LINEAR_API_KEY`: only while [importing from Linear](linear-import.md). Delete it afterwards.
 - `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`, `AWS_BUCKET`, `AWS_USE_PATH_STYLE_ENDPOINT`: Hub's disks don't use them, and with an R2 key missing, the AWS library could try these in its place.
 - `REDIS_CLIENT`, `REDIS_HOST`, `REDIS_PASSWORD`, `REDIS_PORT`, `MEMCACHED_HOST`.
 - `MAIL_SCHEME`, `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`: for SMTP.
