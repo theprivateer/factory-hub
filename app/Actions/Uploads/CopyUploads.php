@@ -110,14 +110,16 @@ class CopyUploads
                     $result['problems'][$upload->path] = "the file in the {$fromName} doesn't match its SHA-256, so it wasn't copied";
                 }
             } catch (Throwable $exception) {
-                if ($this->isMissing($from, $fromFolder.$upload->path)) {
+                // A bucket that isn't there is no missing file, though asking after the file would say it was.
+                if ($this->errorCode($exception) !== 'NoSuchBucket' && $this->isMissing($from, $fromFolder.$upload->path)) {
                     $result['problems'][$upload->path] = "missing from the {$fromName}";
 
                     continue;
                 }
 
                 report($exception);
-                $result['problems'][$upload->path] = "couldn't be copied ({$this->reason($exception)})";
+                $reason = $this->errorCode($exception) ?? class_basename($exception);
+                $result['problems'][$upload->path] = "couldn't be copied ({$reason})";
 
                 if (++$errorsInARow === self::MAX_ERRORS_IN_A_ROW) {
                     $result['stoppedEarly'] = true;
@@ -209,9 +211,9 @@ class CopyUploads
     }
 
     /**
-     * R2's code for an error, such as AccessDenied, or else the kind of exception. The whole message is only in the log.
+     * R2's code for an error, such as AccessDenied, when it gave one. The whole message is only in the log.
      */
-    private function reason(Throwable $exception): string
+    private function errorCode(Throwable $exception): ?string
     {
         for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
             if ($cause instanceof AwsException && $cause->getAwsErrorCode() !== null) {
@@ -219,6 +221,6 @@ class CopyUploads
             }
         }
 
-        return class_basename($exception);
+        return null;
     }
 }

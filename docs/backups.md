@@ -14,7 +14,8 @@ The names here are made up. Cloudflare's, Forge's and other tools' wording may d
 
 - **The copies aren't zips, and Hub doesn't encrypt them,** just as it doesn't the originals. So they open in Cloudflare without the archive's password, and whoever gets the backups token can read every attachment, not only encrypted zips.
 - **The copy only adds.** It never deletes or writes over anything in the backups bucket. It takes only what's missing, and checks each file against its SHA-256 before sending it.
-- **Nothing below applies to the copies:** they're never cleared, have no size limit, and are in neither `backup:list` nor the daily check.
+
+The next four points are about the zips only. The copies are never cleared, have no size limit, and are in neither `backup:list` nor the daily check.
 
 - **Clearing runs once a day**, at 15:00 for the nightly set and 15:05 for the hourly one. So the schedule leaves at most 8 nightly backups, and up to about 72 hourly ones just before a clear-out.
 - **The newest backup in each set is never deleted,** however old.
@@ -114,10 +115,10 @@ The email has the counts and up to 20 problems, each with the upload's path, suc
 | It says | What to do |
 |---|---|
 | "failed: before it finished" | Nothing more was copied. Check the settings of both buckets, and that both tokens are still there. |
-| "missing from the files bucket" | Hub has a record of the upload, but neither bucket has the file. If you have the original, upload it to that path in the files bucket. If not, [remove its record](#removing-a-file-on-purpose), or it's named every night. If **every** upload is said to be missing, check `FILES_R2_BUCKET` first. |
+| "missing from the files bucket" | Hub has a record of the upload, but neither bucket has the file. If you have the original, upload it to that path in the files bucket. If not, [remove its record](#removing-a-file-on-purpose), or it's named every night. **Before removing any record,** check `FILES_R2_BUCKET`, and that other files open in Hub. |
 | "doesn't match its SHA-256" | It wasn't copied. A download that was cut off does this, and the next night tries again. If it keeps coming back, the file in the files bucket isn't the one that was uploaded: put the original back, or [remove it](#removing-a-file-on-purpose). |
-| "the file in the backups bucket is … bytes" | The copy is wrong, and is left alone. Delete that file under `hub-files/` in Cloudflare, [lifting the lock](#removing-a-file-on-purpose) first and adding it again after. The next run makes the copy again. |
-| "couldn't be copied" | The words in brackets are R2's code or the kind of error. The next night tries again. `ObjectLockedByBucketPolicy` can mean a send that had worked was tried again and refused by the lock (**check**); the next run should be clean. |
+| "the file in the backups bucket is … bytes" | The copy is wrong, and is left alone. **First check** that `uploads/<id>.<ext>` is in the files bucket at the size the email gives after "not". If it isn't, delete neither. If it is, delete the copy under `hub-files/` in Cloudflare, [lifting the lock](#removing-a-file-on-purpose) first and adding it again after. The next run makes the copy again. |
+| "couldn't be copied" | The words in brackets are R2's code or the kind of error. The next night tries again. `NoSuchBucket` means a bucket's name is wrong, or the bucket has gone. `ObjectLockedByBucketPolicy` can mean a send that had worked was tried again and refused by the lock (**check**); the next run should be clean. |
 | "Stopped early" | 10 files in a row failed, so not all were tried. A bucket is likely out of reach: check the settings and tokens of both. |
 
 ## Putting uploaded files back
@@ -126,15 +127,13 @@ For files kept in R2. The copies are in the backups bucket, under `hub-files/upl
 
 **One file.** An upload's id is in its address in Hub. In Cloudflare, download `hub-files/uploads/<id>.<ext>` from the backups bucket, and upload it into `uploads/` in the files bucket, **only if it isn't there** (**check** that the dashboard does both). Its name has to stay the same.
 
-**Everything that's missing.** On the server, as the user the site runs as:
+**Everything that's missing.** If the files bucket itself is gone, first make it again, CORS rule and token included ([the deploying guide's R2 step](deploying.md#5-r2-for-files)), put its settings in `.env`, and cache the config as [After changing a setting](deploying.md#after-changing-a-setting) says. Then, on the server, as the user the site runs as:
 
 ```
 php artisan upload:restore
 ```
 
-It copies back each finished upload that the files bucket doesn't have, checking it against its SHA-256. It never writes over a file that's there: one with the wrong size is named and left, so delete it from the files bucket and run the command again. It sends no email. It needs `FILES_DISK=files_r2` and `BACKUP_DISK`.
-
-If the files bucket itself is gone, make it again first, CORS rule and token included ([the deploying guide's R2 step](deploying.md#5-r2-for-files)), and put its settings in `.env`.
+It copies back each finished upload that the files bucket doesn't have, checking it against its SHA-256. It never writes over a file that's there: one with the wrong size is named and left. Check that `hub-files/uploads/<id>.<ext>` is in the backups bucket at the size the message gives after "not". Only then delete the wrong one from the files bucket, and run the command again. It sends no email. It needs `FILES_DISK=files_r2` and `BACKUP_DISK`.
 
 ### Removing a file on purpose
 
@@ -182,8 +181,8 @@ Everything changed after the backup you restore is lost, apart from what step 7 
 5. Copy both `oauth-*.key` files into `storage/`, owned by the site's user, with `chmod 600` on the private one.
 6. With `FILES_DISK=files`, copy the nightly backup's `app/private/files` to `storage/app/private/files`, owned by the site's user, or uploads fail. With `files_r2`, there's nothing to copy if the files bucket is still there. If it's gone, or has lost files, step 9 puts them back.
 7. Deploy, run `php artisan migrate --force`, cache the config, and start the worker and the scheduler. GitHub jobs that were waiting when the backup was made run again, which is safe. On GitHub, [redeliver](github-app.md#8-when-one-fails) the deliveries sent since the backup that are under 3 days old. Then run `php artisan github:catch-up`, which only reads pull requests Hub shows as open or a draft ([what it misses](github-app.md#catching-up)).
-8. Check: `php artisan migrate:status` shows nothing pending, you can sign in, an issue with an image shows it, and a program's existing token still works.
-9. Set `BACKUP_DISK` again and cache the config. If files in R2 were lost, [make the files bucket again if need be](#putting-uploaded-files-back) and run `php artisan upload:restore`, then try step 8's image again. An upload made after the last copy is reported as missing from the backups bucket. Then run step 7 of [Setting up](#setting-up), and delete the downloads and the dump on the server.
+8. Check: `php artisan migrate:status` shows nothing pending, you can sign in, an issue with an image shows it (if files in R2 were lost, not until step 9), and a program's existing token still works.
+9. Set `BACKUP_DISK` again. If the files bucket is gone, make it again and put its new settings in `.env`, as [Putting uploaded files back](#putting-uploaded-files-back) says. **Then** cache the config, as [After changing a setting](deploying.md#after-changing-a-setting) says. If files in R2 were lost, run `php artisan upload:restore` and try step 8's image again. Then run step 7 of [Setting up](#setting-up), and delete the downloads and the dump on the server. An upload made after the last copy can't be restored: both commands name it as missing, until you upload the original or [remove its record](#removing-a-file-on-purpose).
 
 ## Testing a restore, on a Mac
 

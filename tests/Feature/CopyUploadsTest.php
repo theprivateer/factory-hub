@@ -5,14 +5,21 @@ use Aws\CommandInterface;
 use Aws\Result;
 use Aws\S3\Exception\S3Exception;
 use GuzzleHttp\Promise\Create;
+use GuzzleHttp\Psr7\NoSeekStream;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\Utils;
 use Illuminate\Console\Scheduling\Event;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
+use League\Flysystem\UnableToReadFile;
 use Psr\Http\Message\RequestInterface;
+use Symfony\Component\Mailer\Exception\TransportException;
+use Symfony\Component\Mailer\SentMessage;
+use Symfony\Component\Mailer\Transport\AbstractTransport;
 
 /** Files "in R2" and the backups disk are both faked, so that no test reaches R2. */
 beforeEach(function () {
@@ -179,6 +186,29 @@ test('with no address to email, or not one address, the copy still finishes and 
     'not an address' => ['you.example.com'],
 ]);
 
+test('an email that cannot be sent is reported, and the command still fails', function () {
+    Exceptions::fake();
+    Mail::extend('broken', fn () => new class extends AbstractTransport
+    {
+        protected function doSend(SentMessage $message): void
+        {
+            throw new TransportException('The mail server is down.');
+        }
+
+        public function __toString(): string
+        {
+            return 'broken';
+        }
+    });
+    config(['mail.default' => 'broken', 'mail.mailers.broken' => ['transport' => 'broken']]);
+    uploadRecord();
+
+    expect(Artisan::call('upload:back-up'))->toBe(1);
+
+    Exceptions::assertReported(fn (RuntimeException $exception): bool => str_starts_with($exception->getMessage(), 'Copying uploaded files to the backups bucket failed'));
+    Exceptions::assertReported(fn (TransportException $exception): bool => $exception->getMessage() === 'The mail server is down.');
+});
+
 test('problems name files by their paths, not by the names they were given', function () {
     $upload = uploadRecord(attributes: ['name' => 'Salary review.pdf']);
 
@@ -197,7 +227,8 @@ test('a files bucket setting that is not there is emailed, not a crash', functio
     expect(Artisan::call('upload:back-up'))->toBe(1)
         ->and(sentBackupMail())->toHaveCount(1)
         ->and(sentBackupMail()[0]['text'])->toContain('failed: before it finished', 'bucket')
-        ->not->toContain('test-secret', 'test-key');
+        ->not->toContain('test-secret')
+        ->not->toContain('test-key');
 
     Exceptions::assertReported(fn (RuntimeException $exception): bool => $exception->getPrevious() instanceof TypeError);
 });
@@ -304,20 +335,65 @@ test('on R2 a 17 MB file is one PutObject, and nothing is deleted or copied over
         ->and($sent)->toBe([copyOf($upload), strlen($contents), 'application/x-as-recorded', 'private']);
 });
 
-test('on R2 a file that is not there is told from one that could not be read', function () {
+/**
+ * Have an R2 disk already set up answer every request with a 404, as HTTP, so that the SDK reads the error itself. As
+ * from R2, the answer to a HEAD has no body to name the error.
+ *
+ * @param  list<string>  $asked  filled with the method of each request
+ */
+function answerNotFound(string $disk, string $code, array &$asked): void
+{
+    config(["filesystems.disks.{$disk}" => [
+        ...Arr::except(config()->array("filesystems.disks.{$disk}"), 'handler'),
+        'http_handler' => function (RequestInterface $request) use ($code, &$asked) {
+            $asked[] = $request->getMethod();
+            $body = $request->getMethod() === 'HEAD' ? '' : "<Error><Code>{$code}</Code><Message>Made up.</Message></Error>";
+
+            return Create::rejectionFor([
+                'exception' => new RuntimeException('Not Found'),
+                // Not seekable, as a download that's streamed isn't.
+                'response' => new Response(404, ['Content-Type' => 'application/xml'], new NoSeekStream(Utils::streamFor($body))),
+                'connection_error' => false,
+            ]);
+        },
+    ]]);
+    Storage::forgetDisk($disk);
+}
+
+dataset('directions', [
+    'copying' => ['upload:back-up', 'files_r2', 'files bucket'],
+    'restoring' => ['upload:restore', 'backups_r2', 'backups bucket'],
+]);
+
+test('on R2 a file that is not there is reported as missing', function (string $command, string $source, string $bucket) {
     Exceptions::fake();
-    $upload = uploadRecord();
+    $source === 'files_r2' ? useR2Disk() : useBackupsR2Disk(fn () => null);
+    $asked = [];
+    answerNotFound($source, 'NoSuchKey', $asked);
+    $uploads = collect(range(1, 12))->map(fn () => uploadRecord());
 
-    useR2Disk(fn (CommandInterface $command) => Create::rejectionFor(new S3Exception('Not Found', $command, [
-        'code' => 'NoSuchKey',
-        'response' => new Response(404),
-    ])));
+    expect(Artisan::call($command))->toBe(1)
+        ->and(Artisan::output())
+        ->toContain("{$uploads[11]->path}: missing from the {$bucket}")
+        ->not->toContain('Stopped early')
+        ->and(array_slice($asked, 0, 2))->toBe(['GET', 'HEAD']);
+})->with('directions');
 
-    expect(Artisan::call('upload:back-up'))->toBe(1)
-        ->and(Artisan::output())->toContain("{$upload->path}: missing from the files bucket");
+test('on R2 a bucket that is not there is a storage error, not a missing file', function (string $command, string $source) {
+    Exceptions::fake();
+    $source === 'files_r2' ? useR2Disk() : useBackupsR2Disk(fn () => null);
+    $asked = [];
+    answerNotFound($source, 'NoSuchBucket', $asked);
+    $uploads = collect(range(1, 12))->map(fn () => uploadRecord());
 
-    Exceptions::assertReportedCount(1);
-});
+    expect(Artisan::call($command))->toBe(1)
+        ->and(Artisan::output())
+        ->toContain("{$uploads[0]->path}: couldn't be copied (NoSuchBucket)", 'Stopped early')
+        ->not->toContain('missing from')
+        ->and($asked)->toBe(array_fill(0, 10, 'GET'));
+
+    Exceptions::assertReported(fn (UnableToReadFile $exception): bool => str_contains($exception->getMessage(), 'NoSuchBucket'));
+})->with('directions');
 
 test('on R2 a restore only lists, reads and puts', function () {
     $upload = uploadRecord('come back');
