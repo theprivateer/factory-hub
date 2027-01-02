@@ -363,7 +363,7 @@ Do these in order. They leave some things behind that Hub can't delete, so uploa
 
 - **A test project,** "Deployment check", with the key `CHECK`.
 - **One test issue** in it.
-- **The files you finish uploading** to that issue. Hub has no way to delete a finished upload.
+- **The files you finish uploading** to that issue. Hub has no way to delete a finished upload. Check 10 copies them to the backups bucket, where a bucket lock keeps them.
 
 Check 9 stops the scheduler for a while.
 
@@ -460,11 +460,13 @@ Then, in Hub, make one issue in that project, titled such as "Test the server". 
 
 8. **GitHub and the worker.** In a repository where the app is installed, open a test pull request that names the test issue, `CHECK-1`, in its description, without `Fixes`, `Closes` or `Resolves`. On the app's **Advanced** page it shows a 202, and within a minute the issue shows the pull request, so the worker runs. On the server, `php artisan github:catch-up` ends with a count of what it read and no failure. Then close the pull request without merging it. It stays listed on the issue.
 
-9. **The scheduler.** On the server, `php artisan schedule:list` shows 11 tasks, the backups and `heartbeat` among them. After the next 40 past the hour, `php artisan backup:list` shows a new hourly backup that you didn't make.
+9. **The scheduler.** On the server, `php artisan schedule:list` shows 12 tasks, the backups, `upload:back-up` and `heartbeat` among them. After the next 40 past the hour, `php artisan backup:list` shows a new hourly backup that you didn't make.
 
    Then, **Forge:** turn off whichever runs the scheduler (step 11), the Laravel Scheduler toggle or the job you made, until the heartbeat's alert comes, and on again. Only one of the two is ever on. Nothing scheduled runs while it's off, backups included. The heartbeat should go back to healthy.
 
 10. **Backups.** The checks in [Setting up](backups.md#setting-up) have passed. Download the newest nightly zip from the bucket, and on your computer run `unzip -l <the zip>`, which lists the names without the password (**check**). They are `db-dumps/…`, `oauth-private.key`, `oauth-public.key` and perhaps some under `app/private/`. None starts `home/`. Delete the download.
+
+    Then the copy of uploaded files. On the server, run `php artisan upload:back-up`: it ends `Problems: 0.`, and a second run copies none. In Cloudflare, the files from checks 5 to 7 are under `hub-files/uploads/` in the backups bucket, and those you never finished aren't. Delete **one of those test files** from the **files** bucket (its id is in its address in Hub), check it no longer opens in Hub (**check**), run `php artisan upload:restore`, and it opens again.
 
 11. **After two hours away,** open Hub again, and press something on a page you left open. Both should work (**check**).
 

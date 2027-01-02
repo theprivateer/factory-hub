@@ -4,6 +4,7 @@ use App\Actions\Connections\ClearUnusedClients;
 use App\Actions\GitHub\ClearOldDeliveries;
 use App\Actions\GitHub\GitHubApp;
 use App\Actions\Uploads\ClearAbandonedUploads;
+use App\Actions\Uploads\CopyUploads;
 use App\Models\GitHubDelivery;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -62,6 +63,16 @@ if (config('backup.backup.destination.disks') !== []) {
     Schedule::command('backup:monitor')
         ->dailyAt('23:00')
         ->name('check-backups');
+}
+
+// The copy of uploaded files (docs/backups.md), only with files in R2 and a backup disk: files on this server are in the
+// nightly backup. It's after that backup, so every upload in its database has had a chance to be copied. It needs no
+// overlap lock: two at once can only write the same checked bytes to the same path. So a long first run can't outlast a
+// lock, and a killed run leaves none behind.
+if (CopyUploads::isOn()) {
+    Schedule::command('upload:back-up')
+        ->dailyAt('16:25')
+        ->name('back-up-uploads');
 }
 
 // Keep it last, so that a minute's other tasks come first. Backups do nothing in maintenance mode, and neither does this,
