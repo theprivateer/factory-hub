@@ -103,7 +103,7 @@ class ImportLabels
 
             if ($label['isGroup']) {
                 $report->refuse(ImportReport::GROUPS, trim($label['name']), "It's inside another group, which Hub doesn't have.");
-            } elseif (! ($inLinear[$label['parent']['id']]['isGroup'] ?? false)) {
+            } elseif (! ($this->parentOf($label, $inLinear)['isGroup'] ?? false)) {
                 $report->refuse(ImportReport::LABELS, trim($label['name']), "Its group isn't among the groups Linear gave.");
             }
         }
@@ -121,7 +121,7 @@ class ImportLabels
         $reasons = [];
 
         foreach ($inLinear as $id => $label) {
-            $group = $label['isGroup'] ? $label : ($inLinear[$label['parent']['id'] ?? ''] ?? null);
+            $group = $label['isGroup'] ? $label : $this->parentOf($label, $inLinear);
 
             $reason = match (true) {
                 $label['retiredBy'] !== null => self::RETIRED,
@@ -243,21 +243,16 @@ class ImportLabels
     private function saveLabels(array $merged, array $matches, array $inLinear, array $groups, ImportReport $report): array
     {
         $saved = [];
-        $groupName = function (array $label) use ($inLinear): ?string {
-            $group = $inLinear[$label['parent']['id'] ?? ''] ?? null;
-
-            return $group === null ? null : $this->lowered($group['name']);
-        };
 
         foreach ($merged as $key => $copies) {
             [$first] = $copies;
             $name = trim($first['name']);
             $match = $matches[$key] ?? null;
             // Null also when the group was refused, and then nothing is kept.
-            $group = $groups[$groupName($first) ?? ''] ?? null;
+            $group = $groups[$this->groupNameOf($first, $inLinear) ?? ''] ?? null;
 
             $this->noteDifferences($copies, ImportReport::LABELS, fn (array $copy): array => [
-                'group' => $groupName($copy),
+                'group' => $this->groupNameOf($copy, $inLinear),
             ], $report);
 
             $label = $report->save(ImportReport::LABELS, $name, $match, fn (): Label => $match === null
@@ -326,7 +321,7 @@ class ImportLabels
             }
 
             $kind = $record instanceof Label ? ImportReport::LABELS : ImportReport::GROUPS;
-            $newNames = array_unique(array_values(array_intersect_key($names, array_flip($ids))));
+            $newNames = array_unique(array_intersect_key($names, array_flip($ids)));
             $reasons = array_map(fn (string $id): ?string => $leftOut[$id] ?? null, $ids);
             $allRetired = array_diff($reasons, [self::RETIRED, self::IN_RETIRED_GROUP]) === [];
 
@@ -359,6 +354,30 @@ class ImportLabels
         }
 
         return $names;
+    }
+
+    /**
+     * The one a label or group says it's inside, if Linear gave it.
+     *
+     * @param  LinearLabel  $label
+     * @param  array<string, LinearLabel>  $inLinear
+     * @return LinearLabel|null
+     */
+    private function parentOf(array $label, array $inLinear): ?array
+    {
+        return $inLinear[$label['parent']['id'] ?? ''] ?? null;
+    }
+
+    /**
+     * @param  LinearLabel  $label
+     * @param  array<string, LinearLabel>  $inLinear
+     * @return string|null in lower case, null outside any group
+     */
+    private function groupNameOf(array $label, array $inLinear): ?string
+    {
+        $group = $this->parentOf($label, $inLinear);
+
+        return $group === null ? null : $this->lowered($group['name']);
     }
 
     /**

@@ -4,7 +4,6 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Support\Carbon;
 
 /**
@@ -17,7 +16,6 @@ use Illuminate\Support\Carbon;
  * @property int $record_id
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
- * @property-read Model|null $record
  */
 #[Fillable(['linear_id', 'record_type', 'record_id'])]
 class LinearRecord extends Model
@@ -32,16 +30,6 @@ class LinearRecord extends Model
         return [
             'record_id' => 'integer',
         ];
-    }
-
-    /**
-     * What it became in Hub.
-     *
-     * @return MorphTo<Model, $this>
-     */
-    public function record(): MorphTo
-    {
-        return $this->morphTo();
     }
 
     /**
