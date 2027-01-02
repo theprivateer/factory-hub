@@ -621,6 +621,101 @@ function fakeGitHub(Closure $pullRequest, array $signIn = []): void
     });
 }
 
+const LINEAR_TEST_KEY = 'lin_api_made-up-key-for-tests';
+
+/**
+ * A made-up team as Linear's API gives it.
+ *
+ * @return array<string, mixed>
+ */
+function linearTeam(string $key, string $name, ?string $id = null): array
+{
+    return ['id' => $id ?? "team-{$key}", 'name' => $name, 'key' => $key];
+}
+
+/**
+ * A made-up label as Linear's API gives it, in the workspace unless it's given a team.
+ *
+ * @param  array<string, mixed>  $changes
+ * @param  string|null  $team  a team's key
+ * @param  string|null  $group  a group's id
+ * @return array<string, mixed>
+ */
+function linearLabel(string $name, array $changes = [], ?string $team = null, ?string $group = null): array
+{
+    return [
+        'id' => implode('-', array_filter(['label', $name, $team])),
+        'name' => $name,
+        'color' => '#26B5CE',
+        'description' => null,
+        'isGroup' => false,
+        'groupType' => null,
+        'createdAt' => '2026-01-01T00:00:00.000Z',
+        'parent' => $group === null ? null : ['id' => $group],
+        'team' => $team === null ? null : ['key' => $team],
+        'retiredBy' => null,
+        ...$changes,
+    ];
+}
+
+/**
+ * A made-up group of labels, with the id `group-<name>` in the workspace.
+ *
+ * @param  array<string, mixed>  $changes
+ * @return array<string, mixed>
+ */
+function linearGroup(string $name, array $changes = [], ?string $team = null): array
+{
+    return linearLabel($name, [
+        'id' => implode('-', array_filter(['group', $name, $team])),
+        'isGroup' => true,
+        'groupType' => 'singleSelect',
+        ...$changes,
+    ], $team);
+}
+
+/**
+ * Answer as Linear's API, two things to a page, with only the fields that are asked for. Call it again to change what
+ * Linear has. Anything else that's asked for fails the test.
+ *
+ * @param  list<array<string, mixed>>  $teams
+ * @param  list<array<string, mixed>>  $labels
+ * @param  (Closure(string, int, Request): mixed)|null  $instead  given `teams` or `issueLabels` and the page's number, a
+ *                                                                response to give instead, or null for the usual one
+ */
+function fakeLinear(array $teams, array $labels = [], ?Closure $instead = null): void
+{
+    config(['services.linear.api_key' => LINEAR_TEST_KEY]);
+
+    // The first fake to answer wins, so there's only ever one, and it reads what Linear has now.
+    $isFaked = app()->bound('tests.linear');
+    app()->instance('tests.linear', ['teams' => $teams, 'issueLabels' => $labels, 'instead' => $instead]);
+
+    if ($isFaked) {
+        return;
+    }
+
+    Http::fake(function (Request $request) {
+        if ("{$request->method()} {$request->url()}" !== 'POST https://api.linear.app/graphql') {
+            return null;
+        }
+
+        $linear = app('tests.linear');
+        ['query' => $query, 'variables' => $variables] = $request->data();
+        $list = str_contains($query, 'issueLabels(') ? 'issueLabels' : 'teams';
+        $start = (int) Str::after((string) $variables['after'], 'cursor-');
+        $answer = $linear['instead'] === null ? null : $linear['instead']($list, intdiv($start, 2) + 1, $request);
+
+        return $answer ?? Http::response(['data' => [$list => [
+            'nodes' => array_map(
+                fn (array $node): array => array_filter($node, fn (string $field): bool => preg_match("/\b{$field}\b/", $query) === 1, ARRAY_FILTER_USE_KEY),
+                array_slice($linear[$list], $start, 2),
+            ),
+            'pageInfo' => ['hasNextPage' => $start + 2 < count($linear[$list]), 'endCursor' => 'cursor-'.($start + 2)],
+        ]]]);
+    });
+}
+
 /**
  * Run a real worker until no job is ready.
  */

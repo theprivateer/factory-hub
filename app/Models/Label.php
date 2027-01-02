@@ -77,14 +77,17 @@ class Label extends Model
     }
 
     /**
-     * Whether any label or group already has this name, ignoring case.
+     * Whether any label or group already has this name, ignoring case, besides the one given.
      */
-    public static function nameIsTaken(string $name): bool
+    public static function nameIsTaken(string $name, self|LabelGroup|null $except = null): bool
     {
         $lowered = mb_strtolower($name);
+        $isTakenIn = fn (string $model): bool => $model::query()
+            ->whereRaw('lower(name) = ?', [$lowered])
+            ->when($except instanceof $model, fn (Builder $query) => $query->whereKeyNot($except?->getKey()))
+            ->exists();
 
-        return static::query()->whereRaw('lower(name) = ?', [$lowered])->exists()
-            || LabelGroup::query()->whereRaw('lower(name) = ?', [$lowered])->exists();
+        return $isTakenIn(self::class) || $isTakenIn(LabelGroup::class);
     }
 
     /**

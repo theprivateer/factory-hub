@@ -1,0 +1,80 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Actions\Linear\ImportFromLinear;
+use App\Actions\Linear\LinearApi;
+use App\Actions\Linear\LinearReadFailed;
+use Illuminate\Console\Attributes\Description;
+use Illuminate\Console\Attributes\Signature;
+use Illuminate\Console\Command;
+use Illuminate\Console\ConfirmableTrait;
+use Illuminate\Support\Facades\DB;
+use Symfony\Component\Console\Formatter\OutputFormatter;
+
+/**
+ * Brings Linear's teams and labels into Hub (docs/linear-import.md), and prints what it made, changed and skipped. It
+ * prints names, but never a description, an id, the key or Linear's own messages, and logs nothing.
+ *
+ * In production it asks first, and has no --force, so it never runs there unattended.
+ */
+#[Signature('linear:import')]
+#[Description("Bring Hub's projects and labels in line with Linear's teams and labels")]
+class ImportFromLinearCommand extends Command
+{
+    use ConfirmableTrait;
+
+    public function handle(LinearApi $linear, ImportFromLinear $import): int
+    {
+        try {
+            $linear->ensureKey();
+
+            // First, so that the wrong database is noticed.
+            $this->printLine("Bringing Linear's teams and labels into the database ".DB::connection()->getDatabaseName().'.');
+
+            if (! $this->confirmToProceed("Names, colours, descriptions and groups edited in Hub will be replaced by Linear's.")) {
+                return self::FAILURE;
+            }
+
+            $report = $import->handle();
+        } catch (LinearReadFailed $failure) {
+            $this->components->error($failure->getMessage());
+            $this->line('Nothing was saved.');
+
+            return self::FAILURE;
+        }
+
+        $this->printLine($report->read());
+        $this->newLine();
+
+        if ($report->problems() !== []) {
+            $this->components->error("Nothing was saved, as Hub can't take it all:");
+
+            foreach ($report->problems() as $problem) {
+                $this->printLine("  {$problem}");
+            }
+
+            $this->newLine();
+            $this->line('Put these right, then run it again.');
+
+            return self::FAILURE;
+        }
+
+        foreach ($report->lines() as $line) {
+            $this->printLine($line);
+        }
+
+        $this->newLine();
+        $this->line($report->changedNothing() ? 'Nothing changed: Hub already matches Linear.' : 'Done.');
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * Print text that has names in it as it is: one line, with nothing a terminal would act on.
+     */
+    private function printLine(string $text): void
+    {
+        $this->line(OutputFormatter::escape((string) preg_replace('/[\x00-\x1F\x7F]+/', ' ', $text)));
+    }
+}

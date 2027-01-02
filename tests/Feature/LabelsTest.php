@@ -4,6 +4,8 @@ use App\Actions\Labels\CreateLabel;
 use App\Actions\Labels\CreateLabelGroup;
 use App\Actions\Labels\EnsureLabelsCanBeAdded;
 use App\Actions\Labels\RetireLabel;
+use App\Actions\Labels\UpdateLabel;
+use App\Actions\Labels\UpdateLabelGroup;
 use App\Enums\LabelGroupType;
 use App\Models\Label;
 use App\Models\LabelGroup;
@@ -90,6 +92,61 @@ test('the name clash message names the taken name', function () {
     $errors = refusal(fn () => app(CreateLabel::class)->handle('bug', '#000000'));
 
     expect($errors['name'])->toBe(["There's already a label or group called bug."]);
+});
+
+test('changing a label or a group stores its new details, tidied', function () {
+    $group = app(CreateLabelGroup::class)->handle('Type', LabelGroupType::PickOne, '#000000', 'What kind of issue.');
+    $label = app(CreateLabel::class)->handle('Bug', '#000000', 'It is broken.');
+
+    app(UpdateLabelGroup::class)->handle($group, ' Kind ', LabelGroupType::PickAny, '#bb87fc', ' ');
+    app(UpdateLabel::class)->handle($label, ' Fault ', '#bb87fc', ' It broke. ', $group);
+
+    expect($group->fresh()->only('name', 'type', 'colour', 'description'))
+        ->toBe(['name' => 'Kind', 'type' => LabelGroupType::PickAny, 'colour' => '#BB87FC', 'description' => null])
+        ->and($label->fresh()->only('name', 'colour', 'description', 'label_group_id'))
+        ->toBe(['name' => 'Fault', 'colour' => '#BB87FC', 'description' => 'It broke.', 'label_group_id' => $group->id]);
+
+    app(UpdateLabel::class)->handle($label, 'Fault', '#BB87FC', null, null);
+
+    expect($label->fresh()->only('description', 'label_group_id'))->toBe(['description' => null, 'label_group_id' => null]);
+});
+
+test('changing a label or a group follows the rules for making one', function () {
+    // The same id in each table, so that leaving one out of the check can't leave out the other.
+    $group = LabelGroup::factory()->create(['id' => 900, 'name' => 'Type']);
+    $label = Label::factory()->create(['id' => 900, 'name' => 'Bug']);
+    Label::factory()->create(['name' => 'Feature']);
+    LabelGroup::factory()->create(['name' => 'Area']);
+    $changeLabel = fn (string $name, string $colour = '#000000', ?string $description = null): array => refusal(
+        fn () => app(UpdateLabel::class)->handle($label, $name, $colour, $description, null),
+    );
+    $changeGroup = fn (string $name, string $colour = '#000000', ?string $description = null): array => refusal(
+        fn () => app(UpdateLabelGroup::class)->handle($group, $name, LabelGroupType::PickOne, $colour, $description),
+    );
+
+    foreach ([$changeLabel, $changeGroup] as $change) {
+        expect($change('feature'))->toBe(['name' => ["There's already a label or group called feature."]])
+            ->and($change('AREA'))->toBe(['name' => ["There's already a label or group called AREA."]])
+            ->and($change(' '))->toHaveKey('name')
+            ->and($change('Other', 'red'))->toBe(['colour' => ['A colour is # followed by six hex digits, such as #5E6AD2.']])
+            ->and($change('Other', '#000000', str_repeat('a', 5001)))->toHaveKey('description');
+    }
+
+    expect($changeLabel('type'))->toHaveKey('name')
+        ->and($changeGroup('bug'))->toHaveKey('name')
+        ->and($label->fresh()->name)->toBe('Bug')
+        ->and($group->fresh()->name)->toBe('Type');
+});
+
+test('a label or a group can be given its own name in another case', function () {
+    $group = LabelGroup::factory()->create(['name' => 'Type']);
+    $label = Label::factory()->create(['name' => 'Bug']);
+
+    app(UpdateLabelGroup::class)->handle($group, 'TYPE', $group->type, $group->colour, null);
+    app(UpdateLabel::class)->handle($label, 'BUG', $label->colour, null, null);
+
+    expect($group->fresh()->name)->toBe('TYPE')
+        ->and($label->fresh()->name)->toBe('BUG');
 });
 
 test('the database refuses names that differ only in case', function () {
