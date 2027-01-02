@@ -71,10 +71,12 @@ class ImportFromLinearCommand extends Command
     }
 
     /**
-     * Print text that has names in it as it is: one line, with nothing a terminal would act on.
+     * Print text that has names in it as it is: one line, with nothing a terminal would act on. That leaves out control
+     * characters, line separators and what turns the text after it around, which could make a line read as another.
      */
     private function printLine(string $text): void
     {
-        $this->line(OutputFormatter::escape((string) preg_replace('/[\x00-\x1F\x7F]+/', ' ', $text)));
+        // Scrubbed first, as a pattern with `u` gives null for text that isn't valid UTF-8.
+        $this->line(OutputFormatter::escape((string) preg_replace('/[\p{Cc}\x{2028}-\x{202E}\x{2066}-\x{2069}]+/u', ' ', mb_scrub($text, 'UTF-8'))));
     }
 }

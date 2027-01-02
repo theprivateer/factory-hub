@@ -90,14 +90,14 @@ class ImportLabels
 
     /**
      * A group that isn't in the answer, or isn't a group, would otherwise be lost without a word. Hub's groups hold only
-     * labels.
+     * labels. One that's retired itself is left out whatever its group, so it's passed over.
      *
      * @param  array<string, LinearLabel>  $inLinear
      */
     private function refuseUnknownGroups(array $inLinear, ImportReport $report): void
     {
         foreach ($inLinear as $label) {
-            if ($label['parent'] === null) {
+            if ($label['parent'] === null || $label['retiredBy'] !== null) {
                 continue;
             }
 
@@ -302,9 +302,10 @@ class ImportLabels
     }
 
     /**
-     * Look at what an earlier run brought in and nothing in Linear is now. A label whose every copy has been retired in
-     * Linear is retired here too. Anything else is left alone with a note: one that's gone from Linear could be one the
-     * key can't see. What no run brought in is none of the import's business.
+     * Look at what an earlier run brought in and nothing in Linear is now. A copy that has become something else in this
+     * run no longer counts, as the next run won't know it was ever this one. A label whose every other copy has been
+     * retired in Linear is retired here too. Anything else is left alone with a note: one that's gone from Linear could be
+     * one the key can't see. What no run brought in is none of the import's business.
      *
      * @param  Collection<int, covariant Label|LabelGroup>  $records
      * @param  array<string, int>  $remembered  the id in Hub, by the id in Linear, before this run
@@ -314,15 +315,28 @@ class ImportLabels
     private function reviewUnmatched(Collection $records, array $remembered, array $names, array $leftOut, ImportReport $report): void
     {
         foreach ($records as $record) {
-            $ids = array_keys($remembered, $record->id, true);
+            $before = array_filter($remembered, fn (int $id): bool => $id === $record->id);
 
-            if ($ids === [] || ($record instanceof Label && $record->isRetired())) {
+            if ($before === [] || ($record instanceof Label && $record->isRetired())) {
                 continue;
             }
 
             $kind = $record instanceof Label ? ImportReport::LABELS : ImportReport::GROUPS;
-            $newNames = array_unique(array_intersect_key($names, array_flip($ids)));
-            $reasons = array_map(fn (string $id): ?string => $leftOut[$id] ?? null, $ids);
+            $newNames = array_unique(array_intersect_key($names, $before));
+            $still = array_keys(array_diff_key($before, $names));
+
+            if ($newNames !== []) {
+                $list = implode(' and ', $newNames);
+                $report->note($kind, $record->name, $still === []
+                    ? "it's {$list} in Linear now. Hub still has this one too."
+                    : "some of its copies are {$list} in Linear now.");
+            }
+
+            if ($still === []) {
+                continue;
+            }
+
+            $reasons = array_map(fn (string $id): ?string => $leftOut[$id] ?? null, $still);
             $allRetired = array_diff($reasons, [self::RETIRED, self::IN_RETIRED_GROUP]) === [];
 
             if ($allRetired && $record instanceof Label) {
@@ -333,7 +347,6 @@ class ImportLabels
             }
 
             $report->note($kind, $record->name, match (true) {
-                $newNames !== [] => "it's ".implode(' and ', $newNames).' in Linear now. Hub still has this one too.',
                 $allRetired => "it's retired in Linear, but Hub can't retire a group. Left as it is.",
                 array_filter($reasons) === [] => "it isn't in Linear any more, or the key can't see it. Left as it is.",
                 default => "it's left out now, but not every copy is known to be retired. Left as it is.",

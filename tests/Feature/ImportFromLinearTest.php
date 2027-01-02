@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
+use Illuminate\Support\Str;
 
 beforeEach(function () {
     $this->travelTo('2026-01-15 10:00:00');
@@ -234,6 +235,23 @@ describe('what is left out', function () {
         expectASecondRunToChangeNothing();
     });
 
+    test('never stops a run when it is retired itself, whatever group it is in', function () {
+        $retired = ['retiredBy' => ['id' => 'person-1']];
+        fakeLinear([linearTeam('GRDN', 'Garden')], [
+            linearGroup('Kind'),
+            linearLabel('Old one', $retired, group: 'group-Nowhere'),
+            linearGroup('Old group', [...$retired, 'parent' => ['id' => 'group-Kind']]),
+            linearLabel('ready'),
+        ]);
+
+        $output = importFromLinear();
+
+        expect($output)->toContain('skipped: Old one (retired in Linear)')
+            ->and($output)->toContain('skipped: Old group (retired in Linear)')
+            ->and(labelsInHub())->toBe(['ready' => null]);
+        expectASecondRunToChangeNothing();
+    });
+
     test('is one of Hub\'s own only in name: it is left alone', function () {
         $label = Label::factory()->create(['name' => 'Old one']);
         LabelGroup::factory()->create(['name' => 'Reporter']);
@@ -417,6 +435,94 @@ describe('a label that has changed in Linear since an earlier run', function () 
         'gone' => [[]],
         'in the Reporter group' => [fn (): array => [linearGroup('Reporter'), linearLabel('ready', [], 'SHED', 'group-Reporter')]],
     ]);
+
+    test('is retired when the copies that are still it have been, and the rest have become something else', function (array $became) {
+        Label::factory()->create(['name' => 'prepared']);
+        importThenChange([linearLabel('ready', team: 'GRDN'), linearLabel('ready', team: 'SHED')], [
+            linearLabel('ready', ['retiredBy' => ['id' => 'person-1']], 'GRDN'), $became,
+        ]);
+
+        $output = importFromLinear();
+
+        expect($output)->toContain('changed: ready (retired)')
+            ->and($output)->toContain("Label ready: some of its copies are {$became['name']} in Linear now.")
+            ->and(hubLabel('ready')->isRetired())->toBeTrue()
+            ->and(hubLabel('prepared')->isRetired())->toBeFalse();
+        expectASecondRunToChangeNothing();
+    })->with([
+        'another of Hub\'s labels' => [fn (): array => linearLabel('prepared', ['id' => 'label-ready-SHED'], 'SHED')],
+        'a group' => [fn (): array => linearGroup('Sort', ['id' => 'label-ready-SHED'], 'SHED')],
+    ]);
+
+    test('is not retired when one copy has gone and the rest have become something else', function () {
+        Label::factory()->create(['name' => 'prepared']);
+        importThenChange([linearLabel('ready', team: 'GRDN'), linearLabel('ready', team: 'SHED')], [
+            linearLabel('prepared', ['id' => 'label-ready-SHED'], 'SHED'),
+        ]);
+
+        $output = importFromLinear();
+
+        expect($output)->toContain('Label ready: some of its copies are prepared in Linear now.')
+            ->and($output)->toContain("Label ready: it isn't in Linear any more, or the key can't see it. Left as it is.");
+        expectASecondRunToChangeNothing();
+        expect(hubLabel('ready')->isRetired())->toBeFalse();
+    });
+
+    test('leaves the old label with a note when it is now a group under another name', function () {
+        importThenChange([linearLabel('Kind')], [linearGroup('Sort', ['id' => 'label-Kind']), linearLabel('Leak', group: 'label-Kind')]);
+
+        expect(importFromLinear())->toContain("Label Kind: it's Sort in Linear now. Hub still has this one too.")
+            ->and(labelsInHub())->toBe(['Kind' => null, 'Leak' => 'Sort'])
+            ->and(LinearRecord::idsOf(Label::class))->toEqual(['label-Leak' => hubLabel('Leak')->id])
+            ->and(LinearRecord::idsOf(LabelGroup::class))->toEqual(['label-Kind' => LabelGroup::query()->sole()->id]);
+        expectASecondRunToChangeNothing();
+    });
+
+    test('stays in its group when the group is renamed', function () {
+        importThenChange([linearGroup('Kind'), linearLabel('Leak', group: 'group-Kind')], [
+            linearGroup('Sort', ['id' => 'group-Kind']), linearLabel('Leak', group: 'group-Kind'),
+        ]);
+        $id = LabelGroup::query()->sole()->id;
+
+        $output = importFromLinear();
+
+        expect($output)->toContain('changed: Sort (name)')
+            ->and($output)->toContain('Labels: 0 made, 0 changed, 1 unchanged, 0 skipped.')
+            ->and(LabelGroup::query()->sole()->id)->toBe($id)
+            ->and(labelsInHub())->toBe(['Leak' => 'Sort']);
+        expectASecondRunToChangeNothing();
+    });
+
+    test('goes with its group when two groups swap names', function () {
+        $labels = [linearLabel('Leak', group: 'group-Kind'), linearLabel('Spade', group: 'group-Tool')];
+        importThenChange([linearGroup('Kind'), linearGroup('Tool', ['groupType' => 'multiSelect']), ...$labels], [
+            linearGroup('Tool', ['id' => 'group-Kind']), linearGroup('Kind', ['id' => 'group-Tool', 'groupType' => 'multiSelect']), ...$labels,
+        ]);
+
+        importFromLinear();
+
+        expect(labelsInHub())->toBe(['Leak' => 'Tool', 'Spade' => 'Kind'])
+            ->and(LabelGroup::query()->where('name', 'Tool')->sole()->type)->toBe(LabelGroupType::PickOne)
+            ->and(LabelGroup::query()->where('name', 'Kind')->sole()->type)->toBe(LabelGroupType::PickAny);
+        expectASecondRunToChangeNothing();
+    });
+
+    test('can have a name of digits only, and so can a group', function () {
+        importThenChange([linearGroup('7'), linearLabel('2026', group: 'group-7'), linearLabel('2025')], [
+            linearGroup('8', ['id' => 'group-7']),
+            linearLabel('2027', ['id' => 'label-2026'], group: 'group-7'),
+            linearLabel('2025', ['retiredBy' => ['id' => 'person-1']]),
+        ]);
+
+        $output = importFromLinear();
+
+        expect($output)->toContain('changed: 8 (name)')
+            ->and($output)->toContain('changed: 2027 (name)')
+            ->and($output)->toContain('changed: 2025 (retired)')
+            ->and(Label::query()->with('group')->orderBy('name')->get()->map(fn (Label $label): array => [$label->name, $label->group?->name])->all())
+            ->toBe([['2025', null], ['2027', '8']]);
+        expectASecondRunToChangeNothing();
+    });
 
     test('that was retired in Hub is brought in line but stays retired', function () {
         importThenChange([linearLabel('ready')], [linearLabel('ready', ['color' => '#111111'])]);
@@ -625,8 +731,39 @@ test('the guide\'s command retires a label, which stays retired', function () {
     expect(hubLabel('Old one')->isRetired())->toBeTrue();
 });
 
-test('a name is printed as it is, on one line', function () {
-    fakeLinear([linearTeam('GRDN', 'Garden')], [linearLabel("<error>two\nlines\e[2J</error>")]);
+test('a name is printed as it is, on one line, without what a terminal would act on', function () {
+    fakeLinear([linearTeam('GRDN', 'Garden')], [
+        linearLabel("<error>two\nlines\e[2J</error>"),
+        linearLabel("one\u{9B}2Jcharacter"),
+        linearLabel("turned\u{202E}round"),
+        linearLabel("👩\u{200D}🌾 é"),
+    ]);
 
-    expect(importFromLinear())->toContain('made: <error>two lines [2J</error>');
+    $output = importFromLinear();
+
+    expect($output)->toContain('made: <error>two lines [2J</error>')
+        ->and($output)->toContain('made: one 2Jcharacter')
+        ->and($output)->toContain('made: turned round')
+        ->and($output)->toContain("made: 👩\u{200D}🌾 é");
+});
+
+test('a line that is not valid UTF-8 is still printed', function () {
+    fakeLinear([linearTeam('GRDN', 'Garden')]);
+    DB::connection()->setDatabaseName("hub\xFF\x9Bdry");
+
+    expect(importFromLinear())->toContain("Bringing Linear's teams and labels into the database hub??dry.");
+});
+
+test('every command in the guide\'s dry run names its database, whatever .env has', function () {
+    $guide = (string) file_get_contents(base_path('docs/linear-import.md'));
+    $dryRun = Str::before(Str::after($guide, "\n## A dry run\n"), "\n## ");
+    preg_match_all('/^.*php artisan .*$/m', $dryRun, $matches);
+    $commands = array_map(trim(...), $matches[0]);
+
+    expect($commands)->toContain('php artisan config:clear')
+        ->and(count($commands))->toBeGreaterThan(6);
+
+    foreach (array_diff($commands, ['php artisan config:clear']) as $command) {
+        expect($command)->toMatch('/\ADB_URL= DB_DATABASE=hub_dry_run(_empty)? php artisan /');
+    }
 });
