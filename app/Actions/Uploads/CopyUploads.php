@@ -23,7 +23,7 @@ class CopyUploads
     public const string FOLDER = 'hub-files/';
 
     /** This many storage errors with no copy between them, and the run stops: a bucket is likely out of reach. */
-    private const int MAX_ERRORS_IN_A_ROW = 10;
+    public const int MAX_ERRORS_IN_A_ROW = 10;
 
     /**
      * Why there's nothing to copy, or null when there is. It reads config alone: resolving a disk with a setting missing
@@ -69,9 +69,7 @@ class CopyUploads
 
     private function backupsDisk(): FilesystemAdapter
     {
-        $disks = array_values(config()->array('backup.backup.destination.disks'));
-
-        return Storage::disk($disks[0]);
+        return Storage::disk(config()->string('backup.backup.destination.disks.0'));
     }
 
     /**

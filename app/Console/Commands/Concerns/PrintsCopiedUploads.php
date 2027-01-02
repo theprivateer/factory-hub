@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\Concerns;
 
+use App\Actions\Uploads\CopyUploads;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 
 /**
@@ -35,6 +36,6 @@ trait PrintsCopiedUploads
 
     private function stoppedEarly(): string
     {
-        return 'Stopped early after 10 storage errors in a row, so not every upload was tried.';
+        return 'Stopped early after '.CopyUploads::MAX_ERRORS_IN_A_ROW.' storage errors in a row, so not every upload was tried.';
     }
 }

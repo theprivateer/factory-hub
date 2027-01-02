@@ -217,12 +217,20 @@ function putOldBackup(string $folder, int $minutesAgo, int $megabytes = 0): stri
     Storage::disk('backups_test')->put($path, 'x');
 
     if ($megabytes > 0) {
-        $handle = fopen(Storage::disk('backups_test')->path($path), 'r+');
-        ftruncate($handle, $megabytes * 1024 * 1024);
-        fclose($handle);
+        growBackupFile($path, $megabytes);
     }
 
     return $path;
+}
+
+/**
+ * Make a file on the backups disk this large. It takes no room, as nothing is written in it.
+ */
+function growBackupFile(string $path, int $megabytes): void
+{
+    $handle = fopen(Storage::disk('backups_test')->path($path), 'r+');
+    ftruncate($handle, $megabytes * 1024 * 1024);
+    fclose($handle);
 }
 
 /**
@@ -430,9 +438,7 @@ function putCopiedUpload(): string
 {
     $path = 'hub-files/uploads/copied.png';
     Storage::disk('backups_test')->put($path, 'x');
-    $handle = fopen(Storage::disk('backups_test')->path($path), 'r+');
-    ftruncate($handle, 3000 * 1024 * 1024);
-    fclose($handle);
+    growBackupFile($path, 3000);
     touch(Storage::disk('backups_test')->path($path), now()->subYear()->getTimestamp());
 
     return $path;
