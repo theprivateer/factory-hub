@@ -38,11 +38,7 @@ class ImportIssueLinks
      */
     public function duplicates(array $taken, array $remembered): array
     {
-        $links = array_column(
-            array_filter($this->linksInHub(), fn (array $link): bool => $link['type'] === IssueLinkType::DuplicateOf),
-            null,
-            'from',
-        );
+        $links = $this->duplicateLinks($this->linksInHub());
         $madeHere = array_flip(LinearRecord::idsOf(IssueLink::class));
         $known = $taken + $remembered;
         $inThisRun = array_flip(array_intersect_key($remembered, $taken));
@@ -170,6 +166,21 @@ class ImportIssueLinks
     }
 
     /**
+     * The "duplicate of" links among these, by the duplicate's id, as it has one at most.
+     *
+     * @param  array<string, array{id: int, from: int, to: int, type: IssueLinkType}>  $links
+     * @return array<int, array{id: int, from: int, to: int, type: IssueLinkType}>
+     */
+    private function duplicateLinks(array $links): array
+    {
+        return array_column(
+            array_filter($links, fn (array $link): bool => $link['type'] === IssueLinkType::DuplicateOf),
+            null,
+            'from',
+        );
+    }
+
+    /**
      * The links that should be there from Linear, by their place. Two of Linear's can be one, as when two issues are each
      * related to the other.
      *
@@ -191,13 +202,7 @@ class ImportIssueLinks
                 $wanted[$key]['relations'][] = $relationId;
             }
         };
-        $originalsInHub = [];
-
-        foreach ($links as $link) {
-            if ($link['type'] === IssueLinkType::DuplicateOf) {
-                $originalsInHub[$link['from']] = $link['to'];
-            }
-        }
+        $duplicatesInHub = $this->duplicateLinks($links);
 
         foreach ($broughtIn as $linearId => $issue) {
             $originals = [];
@@ -220,7 +225,7 @@ class ImportIssueLinks
             $original = null;
 
             if ($issue->status === IssueStatus::Duplicate) {
-                $original = $originals === [] ? $originalsInHub[$issue->id] ?? null : min($originals);
+                $original = $originals === [] ? $duplicatesInHub[$issue->id]['to'] ?? null : min($originals);
             } elseif ($originals !== []) {
                 $report->noteIssue($issue->identifier(), "it isn't in Duplicate, so its link as a duplicate became Related.");
             }
@@ -348,10 +353,21 @@ class ImportIssueLinks
             return $issues;
         }
 
-        return $issues + Issue::query()
+        return $issues + $this->bareIssues(array_values($missing));
+    }
+
+    /**
+     * Issues with only what it takes to name them and to give them parents and links, and their projects.
+     *
+     * @param  list<int>  $ids
+     * @return array<int, Issue> by id
+     */
+    public function bareIssues(array $ids): array
+    {
+        return Issue::query()
             ->select(['id', 'project_id', 'number', 'status', 'parent_id'])
             ->with('project')
-            ->whereKey(array_values($missing))
+            ->whereKey($ids)
             ->get()
             ->keyBy('id')
             ->all();

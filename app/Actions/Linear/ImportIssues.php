@@ -39,7 +39,8 @@ use stdClass;
  *     project: Project,
  *     identifier: string,
  *     attributes: array<string, mixed>,
- *     labels: list<int>,
+ *     initiative: Initiative|null,
+ *     labels: array<int, string>,
  *     maker: Maker,
  *     reporterFrom: 'label'|'footer'|'default',
  * }
@@ -194,7 +195,7 @@ class ImportIssues
         $reporterNames = $this->labels->reporterNames($linearLabels);
         $reporters = $this->reporters->handle($admin, $taken, $reporterNames, $identifiers, $report);
         $labelNames = array_map(fn (string $name): string => mb_strtolower(trim($name)), array_column($linearLabels, 'name', 'id'));
-        $labels = $this->labelsById(array_diff_key($labels, $reporterNames));
+        $labels = $this->labelsById($labels);
         $duplicates = $this->links->duplicates($taken, $remembered);
         $missing = [];
         $wanted = [];
@@ -260,6 +261,7 @@ class ImportIssues
                     'started_at' => $this->time($issue['startedAt']),
                     'completed_at' => $this->time($issue['completedAt']),
                 ],
+                'initiative' => $initiative,
                 'labels' => $issueLabels,
                 'maker' => $maker,
                 'reporterFrom' => $reporter['from'],
@@ -399,8 +401,7 @@ class ImportIssues
         }
 
         if (array_key_exists('initiative_id', $changed)) {
-            $new = $issue->initiative_id === null ? null : Initiative::query()->whereKey($issue->initiative_id)->value('name');
-            $issue->recordChange(IssueField::Initiative, $initiative?->name, $new, $admin, $at);
+            $issue->recordChange(IssueField::Initiative, $initiative?->name, $wanted['initiative']?->name, $admin, $at);
             $fields[] = 'initiative';
         }
 
@@ -416,13 +417,13 @@ class ImportIssues
     }
 
     /**
-     * @param  list<int>  $wanted  their ids in Hub
+     * @param  array<int, string>  $wanted  their names, by their ids in Hub
      */
     private function changeLabels(Issue $issue, array $wanted, User $admin, CarbonImmutable $at): bool
     {
         $current = $issue->labels->sortBy('id')->pluck('name', 'id')->all();
-        $removing = array_diff_key($current, array_flip($wanted));
-        $adding = array_values(array_diff($wanted, array_keys($current)));
+        $removing = array_diff_key($current, $wanted);
+        $adding = array_diff_key($wanted, $current);
 
         if ($removing !== []) {
             $issue->labels()->detach(array_keys($removing));
@@ -433,9 +434,9 @@ class ImportIssues
         }
 
         if ($adding !== []) {
-            $issue->labels()->attach($adding);
+            $issue->labels()->attach(array_keys($adding));
 
-            foreach (Label::query()->whereKey($adding)->orderBy('id')->pluck('name') as $name) {
+            foreach ($adding as $name) {
                 $issue->recordChange(IssueField::Label, null, $name, $admin, $at);
             }
         }
@@ -462,7 +463,7 @@ class ImportIssues
         $issue->keepDescriptionVersion($issue->description, $admin, $at);
 
         if ($wanted['labels'] !== []) {
-            $issue->labels()->attach($wanted['labels']);
+            $issue->labels()->attach(array_keys($wanted['labels']));
         }
 
         $report->makeIssue($wanted['project']->key, $issue->number);
@@ -505,7 +506,7 @@ class ImportIssues
         $issues = [];
 
         foreach (array_chunk($ids, self::CHUNK, preserve_keys: true) as $chunk) {
-            $found = Issue::query()->select(['id', 'project_id', 'number', 'status', 'parent_id'])->with('project')->whereKey(array_values($chunk))->get()->keyBy('id');
+            $found = $this->links->bareIssues(array_values($chunk));
 
             foreach ($chunk as $linearId => $id) {
                 $issue = $found[$id];
@@ -536,7 +537,7 @@ class ImportIssues
      * The labels that Linear's ids stand for in Hub, each with its group. One that's been retired in Linear since an earlier
      * run has no label from this run, but Hub still has what it became, which stays on old issues.
      *
-     * @param  array<string, Label|null>  $labels  without those of reporters
+     * @param  array<string, Label|null>  $labels
      * @return array<string, Label|null> by the label's id in Linear, null for one that was left out
      */
     private function labelsById(array $labels): array
@@ -555,7 +556,7 @@ class ImportIssues
      * @param  LinearIssue  $issue
      * @param  array<string, Label|null>  $labels
      * @param  array<string, string>  $reporterNames
-     * @return list<int>|null their ids in Hub, or null when they break a rule
+     * @return array<int, string>|null their names by their ids in Hub, in id order, or null when they break a rule
      */
     private function labelsOf(array $issue, array $labels, #[\SensitiveParameter] array $reporterNames, string $identifier, ImportReport $report): ?array
     {
@@ -589,7 +590,7 @@ class ImportIssues
             return null;
         }
 
-        return array_keys($found);
+        return array_map(fn (Label $label): string => $label->name, $found);
     }
 
     /**
