@@ -46,7 +46,7 @@ class ImportInitiatives
         $wanted = $this->wanted($all, $projects, $report);
 
         // What Hub had before this run.
-        $inHub = Initiative::query()->orderBy('id')->get()->keyBy('id')->all();
+        $inHub = Initiative::query()->with('project')->orderBy('id')->get()->keyBy('id')->all();
         $remembered = LinearRecord::idsOf(Initiative::class);
 
         $matches = $this->matched($wanted, $inHub, $remembered);
@@ -157,20 +157,7 @@ class ImportInitiatives
         }
 
         while ($pending !== []) {
-            $waitsFor = [];
-
-            foreach ($pending as $key => ['project' => $project, 'name' => $name]) {
-                $holder = $holders[$this->place($project->id, $name)] ?? $key;
-
-                if ($holder === $key) {
-                    break;
-                }
-
-                $waitsFor[$key] = $holder;
-            }
-
-            $isCircle = count($waitsFor) === count($pending);
-            $key = $isCircle ? $this->inCircle($waitsFor) : $key;
+            [$key, $isCircle] = $this->next($pending, $holders);
             ['linear' => $linear, 'project' => $project, 'name' => $name] = $wanted[$key];
             $match = $matches[$key] ?? null;
 
@@ -203,6 +190,30 @@ class ImportInitiatives
         }
 
         return $saved;
+    }
+
+    /**
+     * The first whose name nothing else still holds, or else one of a circle.
+     *
+     * @param  non-empty-array<string, Wanted>  $pending
+     * @param  array<string, string>  $holders  the key that holds each name, by the name's place
+     * @return array{string, bool} its key, and whether it's in a circle
+     */
+    private function next(array $pending, array $holders): array
+    {
+        $waitsFor = [];
+
+        foreach ($pending as $key => ['project' => $project, 'name' => $name]) {
+            $holder = $holders[$this->place($project->id, $name)] ?? $key;
+
+            if ($holder === $key) {
+                return [$key, false];
+            }
+
+            $waitsFor[$key] = $holder;
+        }
+
+        return [$this->inCircle($waitsFor), true];
     }
 
     /**
