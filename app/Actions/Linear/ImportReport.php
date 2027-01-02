@@ -11,6 +11,9 @@ use Illuminate\Validation\ValidationException;
 /**
  * What an import from Linear made, changed and skipped, and any problems, which mean that nothing was saved. It's
  * printed, so it holds names and the fields that changed, and never a summary, a description or an id.
+ *
+ * Issues have methods of their own, as there are many: one is named by its identifier only, never its title or a person,
+ * and those skipped, noted or refused for one reason share a line.
  */
 class ImportReport
 {
@@ -21,6 +24,15 @@ class ImportReport
     public const string LABELS = 'Labels';
 
     public const string INITIATIVES = 'Initiatives';
+
+    /** What a change to an issue's times is called. */
+    public const string TIMES = 'times';
+
+    /** How many identifiers a line has at most. */
+    private const int IDENTIFIERS = 20;
+
+    /** How many issues have a line of their own, as changed or as moved. */
+    private const int ISSUE_LINES = 50;
 
     /** What each column is called in the report. A change to any other isn't reported. */
     private const array FIELDS = [
@@ -52,12 +64,42 @@ class ImportReport
     /** @var list<string> */
     private array $problems = [];
 
+    /** @var array<string, non-empty-list<int>> their numbers, by their project's key */
+    private array $madeIssues = [];
+
+    /** @var array<string, array<string, true>> what changed, by identifier. Empty for an unchanged one */
+    private array $keptIssues = [];
+
+    /** @var array<string, string> what each is now, by what it was */
+    private array $movedIssues = [];
+
+    /** @var array<string, array<string, true>> identifiers, by reason */
+    private array $skippedIssues = [];
+
+    /** @var array<string, array<string, true>> identifiers, by note */
+    private array $issueNotes = [];
+
+    /** @var array<string, array<string, true>> identifiers, by reason */
+    private array $issueProblems = [];
+
+    /** @var array{made: int, removed: int, unchanged: int} */
+    private array $links = ['made' => 0, 'removed' => 0, 'unchanged' => 0];
+
+    /** @var array{label: int, footer: int, default: int} */
+    private array $reporters = ['label' => 0, 'footer' => 0, 'default' => 0];
+
+    /** @var array{caitlin: int, capture: int, admin: int} */
+    private array $makers = ['caitlin' => 0, 'capture' => 0, 'admin' => 0];
+
+    private bool $hasSavedUnlisted = false;
+
     /**
      * @param  int  $teams  how many Linear gave
      * @param  int  $labels  how many Linear gave, groups included
      * @param  int  $projects  how many Linear gave
+     * @param  int  $issues  how many Linear gave
      */
-    public function __construct(private readonly int $teams, private readonly int $labels, private readonly int $projects = 0) {}
+    public function __construct(private readonly int $teams, private readonly int $labels, private readonly int $projects = 0, private readonly int $issues = 0) {}
 
     /**
      * Do something with one of Hub's actions. If the action refuses, that's a problem, and the import carries on to find
@@ -156,22 +198,112 @@ class ImportReport
         $this->problems[] = $reason;
     }
 
+    public function makeIssue(string $key, int $number): void
+    {
+        $this->madeIssues[$key][] = $number;
+    }
+
+    /**
+     * An issue that Hub had before this run, and what changed in it. Call it again to add to that.
+     *
+     * @param  list<string>  $fields  empty when nothing did
+     */
+    public function keepIssue(string $identifier, array $fields): void
+    {
+        $this->keptIssues[$identifier] = ($this->keptIssues[$identifier] ?? []) + array_fill_keys($fields, true);
+    }
+
+    public function moveIssue(string $from, string $to): void
+    {
+        $this->movedIssues[$from] = $to;
+    }
+
+    public function skipIssue(string $identifier, string $reason): void
+    {
+        $this->skippedIssues[$reason][$identifier] = true;
+    }
+
+    public function noteIssue(string $identifier, string $note): void
+    {
+        $this->issueNotes[$note][$identifier] = true;
+    }
+
+    /**
+     * @param  string  ...$identifiers  several that are refused together get a line of their own
+     */
+    public function refuseIssue(string $reason, string ...$identifiers): void
+    {
+        if (count($identifiers) > 1) {
+            $this->problems[] = $this->aboutIssues(array_values($identifiers), $reason);
+
+            return;
+        }
+
+        foreach ($identifiers as $identifier) {
+            $this->issueProblems[$reason][$identifier] = true;
+        }
+    }
+
+    /**
+     * @param  'made'|'removed'|'unchanged'  $what
+     */
+    public function countLink(string $what): void
+    {
+        $this->links[$what]++;
+    }
+
+    /**
+     * @param  'label'|'footer'|'default'  $from
+     */
+    public function countReporter(string $from): void
+    {
+        $this->reporters[$from]++;
+    }
+
+    /**
+     * @param  'caitlin'|'capture'|'admin'  $maker
+     */
+    public function countMaker(string $maker): void
+    {
+        $this->makers[$maker]++;
+    }
+
+    /**
+     * Something was saved that has no line in the report, such as a counter, so this run isn't one that changed nothing.
+     */
+    public function savedUnlisted(): void
+    {
+        $this->hasSavedUnlisted = true;
+    }
+
     /**
      * @return list<string>
      */
     public function problems(): array
     {
-        return $this->problems;
+        $problems = $this->problems;
+
+        foreach ($this->issueProblems as $reason => $identifiers) {
+            $problems[] = $this->aboutIssues(array_keys($identifiers), $reason);
+        }
+
+        return $problems;
     }
 
     public function changedNothing(): bool
     {
-        return $this->made === [] && $this->changed === [];
+        return $this->made === []
+            && $this->changed === []
+            && $this->madeIssues === []
+            && array_filter($this->keptIssues) === []
+            && $this->links['made'] === 0
+            && $this->links['removed'] === 0
+            && ! $this->hasSavedUnlisted;
     }
 
     public function read(): string
     {
-        return "Read from Linear: {$this->teams} ".Str::plural('team', $this->teams).", {$this->labels} labels and groups, {$this->projects} ".Str::plural('project', $this->projects).'.';
+        return "Read from Linear: {$this->teams} ".Str::plural('team', $this->teams).", {$this->labels} labels and groups, {$this->projects} ".Str::plural('project', $this->projects).", {$this->issues} ".Str::plural('issue', $this->issues).'.';
     }
 
     /**
@@ -200,14 +332,101 @@ class ImportReport
             }
         }
 
-        if ($this->notes !== []) {
+        array_push($lines, ...$this->issueLines());
+
+        $notes = [...$this->notes, ...$this->movedLines()];
+
+        foreach ($this->issueNotes as $note => $identifiers) {
+            $notes[] = $this->aboutIssues(array_keys($identifiers), $note);
+        }
+
+        if ($notes !== []) {
             $lines[] = 'Notes:';
 
-            foreach ($this->notes as $note) {
+            foreach ($notes as $note) {
                 $lines[] = "  {$note}";
             }
         }
 
         return $lines;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function issueLines(): array
+    {
+        $changed = array_filter($this->keptIssues);
+        $made = array_sum(array_map(count(...), $this->madeIssues));
+        $unchanged = count($this->keptIssues) - count($changed);
+        $skipped = array_sum(array_map(count(...), $this->skippedIssues));
+        ksort($this->madeIssues);
+        ksort($changed, SORT_NATURAL);
+
+        $lines = ["Issues: {$made} made, ".count($changed)." changed, {$unchanged} unchanged, {$skipped} skipped."];
+
+        foreach ($this->madeIssues as $key => $numbers) {
+            [$lowest, $highest] = [min($numbers), max($numbers)];
+            $range = $lowest === $highest ? "{$key}-{$lowest}" : "from {$key}-{$lowest} to {$key}-{$highest}";
+            $lines[] = "  made in {$key}: ".count($numbers).", {$range}";
+        }
+
+        foreach (array_slice($changed, 0, self::ISSUE_LINES, true) as $identifier => $fields) {
+            // Linear's times move with most changes, so they're only named alone.
+            $named = array_diff(array_keys($fields), [self::TIMES]) ?: [self::TIMES];
+            $lines[] = "  changed: {$identifier} (".implode(', ', $named).')';
+        }
+
+        if (count($changed) > self::ISSUE_LINES) {
+            $lines[] = '  changed: and '.(count($changed) - self::ISSUE_LINES).' more';
+        }
+
+        foreach ($this->skippedIssues as $reason => $identifiers) {
+            $lines[] = '  skipped: '.$this->listed(array_keys($identifiers))." ({$reason})";
+        }
+
+        $lines[] = "Links: {$this->links['made']} made, {$this->links['removed']} removed, {$this->links['unchanged']} unchanged.";
+        $lines[] = "Reporters: {$this->reporters['label']} from a label, {$this->reporters['footer']} from a footer, {$this->reporters['default']} by default.";
+        $lines[] = "Made by: {$this->makers['caitlin']} by Caitlin, {$this->makers['capture']} by the capture processor, {$this->makers['admin']} by you.";
+
+        return $lines;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function movedLines(): array
+    {
+        ksort($this->movedIssues, SORT_NATURAL);
+        $lines = [];
+
+        foreach (array_slice($this->movedIssues, 0, self::ISSUE_LINES, true) as $from => $to) {
+            $lines[] = "Issue {$from} is {$to} now.";
+        }
+
+        if (count($this->movedIssues) > self::ISSUE_LINES) {
+            $lines[] = 'And '.(count($this->movedIssues) - self::ISSUE_LINES).' more have moved.';
+        }
+
+        return $lines;
+    }
+
+    /**
+     * @param  list<string>  $identifiers
+     */
+    private function aboutIssues(array $identifiers, string $what): string
+    {
+        return Str::plural('Issue', count($identifiers))." {$this->listed($identifiers)}: {$what}";
+    }
+
+    /**
+     * @param  list<string>  $identifiers
+     */
+    private function listed(array $identifiers): string
+    {
+        sort($identifiers, SORT_NATURAL);
+        $more = count($identifiers) - self::IDENTIFIERS;
+
+        return implode(', ', array_slice($identifiers, 0, self::IDENTIFIERS)).($more > 0 ? " and {$more} more" : '');
     }
 }

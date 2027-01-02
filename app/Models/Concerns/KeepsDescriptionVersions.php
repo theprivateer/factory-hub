@@ -4,13 +4,15 @@ namespace App\Models\Concerns;
 
 use App\Contracts\Actor;
 use App\Models\DescriptionVersion;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * For a model whose `description` keeps every version with its actor: an issue or an initiative. The description isn't
- * fillable, and setting it and saving would skip the history, so it's changed only through recordDescription().
+ * fillable, and setting it and saving would skip the history, so it's changed only through recordDescription(), and by
+ * the import from Linear, which sets an issue's itself and keeps the version with keepDescriptionVersion().
  *
  * @mixin Model
  */
@@ -28,12 +30,23 @@ trait KeepsDescriptionVersions
         $this->description = $description;
         $this->save();
 
+        $this->keepDescriptionVersion($description, $actor, $this->updated_at ?? now());
+    }
+
+    /**
+     * Keep a description that's been saved as the next version, with its actor and time. It's for recordDescription() and
+     * the import from Linear, which saves an issue with Linear's times.
+     *
+     * Call it inside a transaction, with the model's row locked if it already existed.
+     */
+    public function keepDescriptionVersion(#[\SensitiveParameter] ?string $body, Actor $actor, CarbonInterface $at): void
+    {
         $version = new DescriptionVersion([
             'version' => $this->currentDescriptionVersion() + 1,
-            'body' => $description,
+            'body' => $body,
         ]);
         $version->setActor($actor);
-        $version->setAttribute('created_at', $this->updated_at);
+        $version->setAttribute('created_at', $at);
 
         $this->descriptionVersions()->save($version);
     }

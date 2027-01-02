@@ -13,8 +13,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /**
  * One version of an issue's or an initiative's description: the whole text (null when there was none), who wrote it (a
  * person or a program) and when. Version 1 is the description as it was created with, and each edit adds the next, so the
- * one with the highest number is the current one. A row is never changed. Written by recordDescription() only, in
- * KeepsDescriptionVersions.
+ * one with the highest number is the current one. A row is never changed. Written by keepDescriptionVersion() only,
+ * in KeepsDescriptionVersions.
  *
  * It's of an issue or an initiative, never both. An issue's always has its actor. Version 1 of an initiative from before
  * Hub kept versions has none, since who wrote it isn't known, and is dated when the initiative was last updated.

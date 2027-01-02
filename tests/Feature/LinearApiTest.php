@@ -2,6 +2,7 @@
 
 use App\Actions\Linear\LinearApi;
 use App\Actions\Linear\LinearReadFailed;
+use App\Models\Issue;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Http;
@@ -280,6 +281,94 @@ test('a project with a field in another form is a failure', function (string $pa
     'not saying whether there are more teams' => ['teams.pageInfo', [], 'teams.pageInfo, teams.pageInfo.hasNextPage'],
     'a null for whether there are more teams' => ['teams.pageInfo.hasNextPage', null],
     'text for whether there are more teams' => ['teams.pageInfo.hasNextPage', 'false'],
+]);
+
+test('it reads issues with everything Hub needs of them, every page, archived ones too, 50 at a time', function () {
+    $issues = [
+        linearIssue('GRDN-1', [
+            'priority' => 4, 'startedAt' => '2025-03-05T00:00:00.000Z', 'completedAt' => '2025-03-06T00:00:00Z', 'trashed' => false, 'project' => ['id' => 'project-Pond liner'],
+        ], 'Done', ['label-Leak', 'label-Drip'], array_map(fn (string $type): array => linearRelation('GRDN-1', $type, 'SHED-2'), ['blocks', 'duplicate', 'related', 'similar']), 'SHED-2'),
+        linearIssue('SHED-2', ['description' => null, 'trashed' => true]),
+        linearIssue('GRDN-3', ['description' => '', 'number' => Issue::NUMBER_MAX]),
+    ];
+    fakeLinear([linearTeam('GRDN', 'Garden')], issues: [[...$issues[0], 'number' => 1.0, 'priority' => 4.0], $issues[1], $issues[2]]);
+
+    expect(app(LinearApi::class)->issues())->toBe($issues);
+
+    $requests = Http::recorded()->map(fn (array $pair): Request => $pair[0])->values();
+    expect($requests->map(fn (Request $request): array => $request['variables'])->all())->toBe([['first' => 50, 'after' => null], ['first' => 50, 'after' => 'cursor-2']])
+        ->and($requests[0]['query'])->toContain('issues(first: $first, after: $after, includeArchived: true)')
+        ->and($requests[0]['query'])->toContain('relations(first: 50)');
+});
+
+test('a whole number that Linear writes with a fraction of nothing is read as one', function () {
+    $issue = json_encode(linearIssue('GRDN-1'));
+    linearAnswers(fn () => Http::response('{"data": {"issues": {"nodes": ['.str_replace(['"number":1,', '"priority":0,'], ['"number":1.0,', '"priority":0.0,'], $issue).'], "pageInfo": {"hasNextPage": false, "endCursor": null}}}}'));
+
+    expect(app(LinearApi::class)->issues())->toBe([linearIssue('GRDN-1')]);
+});
+
+test('a workspace with no issues is not a failure', function () {
+    fakeLinear([linearTeam('GRDN', 'Garden')]);
+
+    expect(app(LinearApi::class)->issues())->toBe([]);
+});
+
+test('an issue with a field missing is a failure', function (string $field, ?string $named = null) {
+    $issue = linearIssue('GRDN-1', ['title' => LINEAR_PRIVATE_TEXT, 'description' => LINEAR_PRIVATE_TEXT]);
+    fakeLinear([], issues: [linearIssue('GRDN-2'), Arr::except($issue, $field)]);
+
+    expect(linearFailure(fn () => app(LinearApi::class)->issues()))
+        ->toBe("Linear's answer isn't in the form Hub expects. In issues, look at: ".($named ?? $field).'.');
+})->with([
+    ['id'], ['number'], ['title'], ['description'], ['priority'], ['createdAt'], ['updatedAt'], ['startedAt'], ['completedAt'],
+    ['trashed'], ['labelIds'], ['state'], ['team'], ['project'], ['parent'],
+    ['relations', 'relations, relations.pageInfo.hasNextPage, relations.nodes'],
+]);
+
+test('an issue with a field in another form is a failure', function (string $path, mixed $value, ?string $named = null) {
+    $issue = linearIssue('GRDN-1', ['title' => LINEAR_PRIVATE_TEXT, 'description' => LINEAR_PRIVATE_TEXT], relations: [linearRelation('GRDN-1', 'blocks', 'GRDN-2')]);
+    data_set($issue, $path, $value);
+    fakeLinear([], issues: [$issue]);
+
+    expect(linearFailure(fn () => app(LinearApi::class)->issues()))
+        ->toBe("Linear's answer isn't in the form Hub expects. In issues, look at: ".($named ?? $path).'.');
+})->with([
+    'no number' => ['number', 0],
+    'part of a number' => ['number', 1.5],
+    'a number as text' => ['number', '1'],
+    'a number that is too big' => ['number', 2_147_483_648],
+    'a priority that is not one' => ['priority', 5],
+    'part of a priority' => ['priority', 0.5],
+    'a title with a null byte' => ['title', LINEAR_PRIVATE_TEXT."\0"],
+    'a list for a description' => ['description', [LINEAR_PRIVATE_TEXT]],
+    'a description with a null byte' => ['description', LINEAR_PRIVATE_TEXT."\0"],
+    'no time it was updated' => ['updatedAt', null],
+    'a time that is not one' => ['createdAt', 'tomorrow'],
+    'a start that is not a time' => ['startedAt', 'tomorrow'],
+    'an empty start' => ['startedAt', ''],
+    'an empty end' => ['completedAt', ''],
+    'a number for whether it is in the trash' => ['trashed', 1],
+    'empty text for whether it is in the trash' => ['trashed', ''],
+    'text for the labels' => ['labelIds', LINEAR_PRIVATE_TEXT],
+    'an empty object for the labels' => ['labelIds', (object) []],
+    'a null label' => ['labelIds', [null], 'labelIds.0'],
+    'an unknown type of status' => ['state.type', LINEAR_PRIVATE_TEXT],
+    'a status with no name' => ['state.name', ''],
+    'a status with no type' => ['state', ['name' => LINEAR_PRIVATE_TEXT], 'state'],
+    'a team with no id' => ['team', ['key' => 'GRDN'], 'team'],
+    'a team with an empty key' => ['team.key', ''],
+    'empty text for the project' => ['project', ''],
+    'a project with no id' => ['project', ['id' => null], 'project.id'],
+    'empty text for the parent' => ['parent', ''],
+    'a parent with no id' => ['parent', (object) []],
+    'no list of links' => ['relations.nodes', null],
+    'an empty object for the list of links' => ['relations.nodes', (object) []],
+    'an unknown type of link' => ['relations.nodes.0.type', LINEAR_PRIVATE_TEXT],
+    'a link with no id' => ['relations.nodes.0.id', null],
+    'a link to nothing' => ['relations.nodes.0.relatedIssue', null],
+    'a link to something with no id' => ['relations.nodes.0.relatedIssue.id', ''],
+    'more links than were asked for' => ['relations.pageInfo.hasNextPage', true],
 ]);
 
 test('it tries three times when Linear is down, a second apart', function (Closure $answer, string $reason) {

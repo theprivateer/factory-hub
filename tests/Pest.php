@@ -1,18 +1,21 @@
 <?php
 
 use App\Actions\Programs\CreateProgramToken;
+use App\Enums\IssueStatus;
 use App\Models\Program;
 use App\Models\User;
 use Dom\Element;
 use Dom\HTMLDocument;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Routing\Route as RegisteredRoute;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
@@ -700,23 +703,125 @@ function linearProject(string $name, array $changes = [], array $teams = ['GRDN'
 }
 
 /**
+ * A made-up issue as Linear's API gives it, with the id `issue-<identifier>`, in the team `team-<key>`.
+ *
+ * @param  array<string, mixed>  $changes
+ * @param  string  $status  one of Hub's, by its name
+ * @param  list<string>  $labels  their ids
+ * @param  list<array<string, mixed>>  $relations  those that go from it, from linearRelation()
+ * @param  string|null  $parent  another's identifier
+ * @return array<string, mixed>
+ */
+function linearIssue(string $identifier, array $changes = [], string $status = 'Todo', array $labels = [], array $relations = [], ?string $parent = null): array
+{
+    [$key, $number] = explode('-', $identifier);
+    $types = collect(IssueStatus::cases())->mapWithKeys(fn (IssueStatus $status): array => [$status->label() => $status->type()->value]);
+
+    return [
+        'id' => "issue-{$identifier}",
+        'number' => (int) $number,
+        'title' => "Job {$identifier}",
+        'description' => "About {$identifier}.",
+        'priority' => 0,
+        'createdAt' => '2025-03-04T05:06:07.890Z',
+        'updatedAt' => '2025-04-05T06:07:08.999Z',
+        'startedAt' => null,
+        'completedAt' => null,
+        'trashed' => null,
+        'labelIds' => $labels,
+        'state' => ['name' => $status, 'type' => $types[$status]],
+        'team' => ['id' => "team-{$key}", 'key' => $key],
+        'project' => null,
+        'parent' => $parent === null ? null : ['id' => "issue-{$parent}"],
+        'relations' => ['nodes' => $relations, 'pageInfo' => ['hasNextPage' => false]],
+        ...$changes,
+    ];
+}
+
+/**
+ * A made-up link as Linear's API gives it, on the issue it goes from.
+ *
+ * @param  string  $type  `blocks`, `duplicate`, `related` or `similar`
+ * @return array<string, mixed>
+ */
+function linearRelation(string $from, string $type, string $to, ?string $id = null): array
+{
+    return ['id' => $id ?? "relation-{$from}-{$type}-{$to}", 'type' => $type, 'relatedIssue' => ['id' => "issue-{$to}"]];
+}
+
+/**
+ * Run the import, and give what it prints with its white space tidied, a line to each.
+ */
+function importFromLinear(int $exitCode = 0): string
+{
+    $code = Artisan::call('linear:import');
+    $output = trim((string) preg_replace('/[^\S\n]+/', ' ', Artisan::output()));
+
+    expect($code)->toBe($exitCode, $output);
+
+    return $output;
+}
+
+/**
+ * Every row an import can write but people, times included.
+ *
+ * @return array<string, list<array<string, mixed>>>
+ */
+function rowsFromLinear(): array
+{
+    $tables = [
+        'projects', 'label_groups', 'labels', 'linear_records', 'initiatives', 'initiative_changes', 'description_versions',
+        'issues', 'issue_label', 'issue_status_changes', 'issue_changes', 'issue_links',
+    ];
+
+    return collect($tables)
+        ->mapWithKeys(fn (string $table): array => [$table => DB::table($table)
+            ->when($table === 'issue_label', fn (Builder $query) => $query->orderBy('issue_id')->orderBy('label_id'), fn (Builder $query) => $query->orderBy('id'))
+            ->get()->map(fn (object $row): array => (array) $row)->all()])
+        ->all();
+}
+
+/**
+ * @return list<array<string, mixed>>
+ */
+function peopleRows(): array
+{
+    return DB::table('users')->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all();
+}
+
+/**
+ * Import again, an hour later, and expect nothing at all to have changed.
+ */
+function expectASecondRunToChangeNothing(): void
+{
+    $rows = rowsFromLinear();
+    $people = peopleRows();
+    test()->travel(1)->hour();
+
+    expect(importFromLinear())->toEndWith('Nothing changed: Hub already matches Linear.')
+        ->and(rowsFromLinear())->toBe($rows)
+        ->and(peopleRows())->toBe($people);
+}
+
+/**
  * Answer as Linear's API, two things to a page, with only the fields that are asked for. Call it again to change what
  * Linear has. Anything else that's asked for fails the test.
  *
  * @param  list<array<string, mixed>>  $teams
  * @param  list<array<string, mixed>>  $labels
- * @param  (Closure(string, int, Request): mixed)|null  $instead  given `teams`, `issueLabels` or `projects` and the page's
- *                                                                number, a response to give instead, or null for the
- *                                                                usual one
+ * @param  (Closure(string, int, Request): mixed)|null  $instead  given `teams`, `issueLabels`, `projects` or `issues` and
+ *                                                                the page's number, a response to give instead, or null
+ *                                                                for the usual one
  * @param  list<array<string, mixed>>  $projects
+ * @param  list<array<string, mixed>>  $issues
  */
-function fakeLinear(array $teams, array $labels = [], ?Closure $instead = null, array $projects = []): void
+function fakeLinear(array $teams, array $labels = [], ?Closure $instead = null, array $projects = [], array $issues = []): void
 {
     config(['services.linear.api_key' => LINEAR_TEST_KEY]);
 
     // The first fake to answer wins, so there's only ever one, and it reads what Linear has now.
     $isFaked = app()->bound('tests.linear');
-    app()->instance('tests.linear', ['teams' => $teams, 'issueLabels' => $labels, 'projects' => $projects, 'instead' => $instead]);
+    app()->instance('tests.linear', ['teams' => $teams, 'issueLabels' => $labels, 'projects' => $projects, 'issues' => $issues, 'instead' => $instead]);
 
     if ($isFaked) {
         return;
@@ -730,7 +835,7 @@ function fakeLinear(array $teams, array $labels = [], ?Closure $instead = null, 
         $linear = app('tests.linear');
         ['query' => $query, 'variables' => $variables] = $request->data();
         // The first list in it, as a project has a list of teams too.
-        $list = Str::match('/(teams|issueLabels|projects)\(/', $query);
+        $list = Str::match('/(teams|issueLabels|projects|issues)\(/', $query);
         $start = (int) Str::after((string) $variables['after'], 'cursor-');
         $answer = $linear['instead'] === null ? null : $linear['instead']($list, intdiv($start, 2) + 1, $request);
 

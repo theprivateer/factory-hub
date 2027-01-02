@@ -13,13 +13,14 @@ use Illuminate\Support\Facades\DB;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 
 /**
- * Brings Linear's teams, labels and projects into Hub (docs/linear-import.md), and prints what it made, changed and
- * skipped. It prints names, but never a summary, a description, an id, the key or Linear's own messages, and logs nothing.
+ * Brings Linear's teams, labels, projects and issues into Hub (docs/linear-import.md), and prints what it made, changed and
+ * skipped. It prints names, and issues' identifiers, but never an issue's title, a reporter's name or address, a summary, a
+ * description, an id, the key or Linear's own messages, and logs nothing.
  *
  * In production it asks first, and has no --force, so it never runs there unattended.
  */
 #[Signature('linear:import')]
-#[Description("Bring Hub's projects, labels and initiatives in line with Linear's teams, labels and projects")]
+#[Description("Bring Hub's projects, labels, initiatives and issues in line with Linear's teams, labels, projects and issues")]
 class ImportFromLinearCommand extends Command
 {
     use ConfirmableTrait;
@@ -30,9 +31,9 @@ class ImportFromLinearCommand extends Command
             $linear->ensureKey();
 
             // First, so that the wrong database is noticed.
-            $this->printLine("Bringing Linear's teams, labels and projects into the database ".DB::connection()->getDatabaseName().'.');
+            $this->printLine("Bringing Linear's teams, labels, projects and issues into the database ".DB::connection()->getDatabaseName().'.');
 
-            if (! $this->confirmToProceed("Names, colours, summaries, descriptions, statuses and groups edited in Hub will be replaced by Linear's.")) {
+            if (! $this->confirmToProceed("Names, colours, summaries, descriptions, statuses and groups edited in Hub will be replaced by Linear's, and so will everything about an issue from Linear that was edited in Hub.")) {
                 return self::FAILURE;
             }
 

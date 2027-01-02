@@ -36,43 +36,6 @@ beforeEach(function () {
 });
 
 /**
- * Run the import, and give what it prints with its white space tidied, a line to each.
- */
-function importFromLinear(int $exitCode = 0): string
-{
-    $code = Artisan::call('linear:import');
-    $output = trim((string) preg_replace('/[^\S\n]+/', ' ', Artisan::output()));
-
-    expect($code)->toBe($exitCode, $output);
-
-    return $output;
-}
-
-/**
- * Every row an import can write, times included.
- *
- * @return array<string, list<array<string, mixed>>>
- */
-function rowsFromLinear(): array
-{
-    return collect(['projects', 'label_groups', 'labels', 'linear_records', 'initiatives', 'initiative_changes', 'description_versions'])
-        ->mapWithKeys(fn (string $table): array => [$table => DB::table($table)->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all()])
-        ->all();
-}
-
-/**
- * Import again, an hour later, and expect nothing at all to have changed.
- */
-function expectASecondRunToChangeNothing(): void
-{
-    $rows = rowsFromLinear();
-    test()->travel(1)->hour();
-
-    expect(importFromLinear())->toEndWith('Nothing changed: Hub already matches Linear.')
-        ->and(rowsFromLinear())->toBe($rows);
-}
-
-/**
  * Hub's labels, by name, each with its group's name.
  *
  * @return array<string, string|null>
@@ -97,8 +60,8 @@ test('an empty Hub gets the projects, the groups and the labels, and a second ru
     ]);
 
     expect(importFromLinear())->toBe(<<<'TEXT'
-        Bringing Linear's teams, labels and projects into the database factory_hub_testing.
-        Read from Linear: 3 teams, 5 labels and groups, 0 projects.
+        Bringing Linear's teams, labels, projects and issues into the database factory_hub_testing.
+        Read from Linear: 3 teams, 5 labels and groups, 0 projects, 0 issues.
 
         Projects: 3 made, 0 changed, 0 unchanged, 0 skipped.
          made: Garden (GRDN)
@@ -112,6 +75,10 @@ test('an empty Hub gets the projects, the groups and the labels, and a second ru
          made: Leak
          made: ready
         Initiatives: 0 made, 0 changed, 0 unchanged, 0 skipped.
+        Issues: 0 made, 0 changed, 0 unchanged, 0 skipped.
+        Links: 0 made, 0 removed, 0 unchanged.
+        Reporters: 0 from a label, 0 from a footer, 0 by default.
+        Made by: 0 by Caitlin, 0 by the capture processor, 0 by you.
 
         Done.
         TEXT);
@@ -229,6 +196,7 @@ describe('what is left out', function () {
         $labels = [
             linearGroup('REPORTER', team: 'GRDN'),
             linearLabel('Robin', [], 'GRDN', 'group-REPORTER-GRDN'),
+            linearLabel('Sam', ['retiredBy' => ['id' => 'person-1']], 'GRDN', 'group-REPORTER-GRDN'),
             linearLabel('Old one', ['retiredBy' => ['id' => 'person-1']]),
             linearGroup('Old group', ['retiredBy' => ['id' => 'person-1']]),
             linearLabel('In the old group', group: 'group-Old group'),
@@ -241,8 +209,11 @@ describe('what is left out', function () {
         expect($output)->toContain('Label groups: 0 made, 0 changed, 0 unchanged, 2 skipped.')
             ->and($output)->toContain('skipped: REPORTER (the reporter is a person in Hub)')
             ->and($output)->toContain('skipped: Old group (retired in Linear)')
-            ->and($output)->toContain('Labels: 1 made, 0 changed, 0 unchanged, 3 skipped.')
-            ->and($output)->toContain('skipped: Robin (the reporter is a person in Hub)')
+            ->and($output)->toContain('Labels: 1 made, 0 changed, 0 unchanged, 4 skipped.')
+            ->and($output)->toContain('skipped: a label in Reporter (the reporter is a person in Hub)')
+            ->and($output)->toContain('skipped: a label in Reporter (retired in Linear)')
+            ->and($output)->not->toContain('Robin')
+            ->and($output)->not->toContain('Sam')
             ->and($output)->toContain('skipped: Old one (retired in Linear)')
             ->and($output)->toContain('skipped: In the old group (its group is retired in Linear)')
             ->and(labelsInHub())->toBe(['ready' => null])
@@ -766,7 +737,7 @@ test('a line that is not valid UTF-8 is still printed', function () {
     fakeLinear([linearTeam('GRDN', 'Garden')]);
     DB::connection()->setDatabaseName("hub\xFF\x9Bdry");
 
-    expect(importFromLinear())->toContain("Bringing Linear's teams, labels and projects into the database hub??dry.");
+    expect(importFromLinear())->toContain("Bringing Linear's teams, labels, projects and issues into the database hub??dry.");
 });
 
 /**
@@ -817,8 +788,8 @@ describe('Linear\'s projects', function () {
         ]);
 
         expect($output)->toBe(<<<'TEXT'
-            Bringing Linear's teams, labels and projects into the database factory_hub_testing.
-            Read from Linear: 2 teams, 0 labels and groups, 3 projects.
+            Bringing Linear's teams, labels, projects and issues into the database factory_hub_testing.
+            Read from Linear: 2 teams, 0 labels and groups, 3 projects, 0 issues.
 
             Projects: 2 made, 0 changed, 0 unchanged, 0 skipped.
              made: Garden (GRDN)
@@ -830,6 +801,10 @@ describe('Linear\'s projects', function () {
              made: Pond liner (SHED)
              made: New roof (SHED)
              skipped: Old fence (it's in Linear's trash)
+            Issues: 0 made, 0 changed, 0 unchanged, 0 skipped.
+            Links: 0 made, 0 removed, 0 unchanged.
+            Reporters: 0 from a label, 0 from a footer, 0 by default.
+            Made by: 0 by Caitlin, 0 by the capture processor, 0 by you.
             Notes:
              Initiative Pond liner: it's in several teams in Linear (GRDN, SHED), so each of their projects has one.
 

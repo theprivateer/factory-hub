@@ -104,6 +104,26 @@ test('updating a project to its own unchanged key passes the unique rule', funct
     expect($project->fresh())->name->toBe('Renamed')->key->toBe('SAME');
 });
 
+test('the last issue number can be raised, from what the database has, and never goes down', function () {
+    $project = Project::factory()->create();
+    $stale = Project::query()->findOrFail($project->id);
+    $this->travel(1)->hour();
+
+    expect($project->raiseLastIssueNumber(40))->toBeTrue()
+        ->and($project->last_issue_number)->toBe(40)
+        ->and($project->isDirty())->toBeFalse();
+    $raised = $project->fresh();
+    $this->travel(1)->hour();
+
+    foreach ([40, 12] as $number) {
+        expect($stale->raiseLastIssueNumber($number))->toBeFalse()
+            ->and($stale->last_issue_number)->toBe(40)
+            ->and($project->fresh()->getAttributes())->toBe($raised->getAttributes());
+    }
+
+    expect($stale->allocateIssueNumber())->toBe(41);
+});
+
 test('every project has the same statuses, in order', function () {
     [$first, $second] = Project::factory()->count(2)->create();
 

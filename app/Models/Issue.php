@@ -11,6 +11,7 @@ use App\Enums\StatusType;
 use App\Models\Concerns\HasActor;
 use App\Models\Concerns\KeepsDescriptionVersions;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Database\Factories\IssueFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
@@ -37,6 +38,10 @@ use Illuminate\Validation\ValidationException;
  *
  * The title, priority, reporter, initiative, labels, links and parent are changed by actions, which keep each change with
  * its actor through recordChange(). One that needs several issues locks them together first, with lockTogether().
+ *
+ * `linear:import` is the exception to all of this. ImportIssues and ImportIssueLinks set everything themselves, `project_id`
+ * and `number` too, with Linear's times, and keep the history with keepStatusChange(), keepDescriptionVersion() and
+ * recordChange(). They save with `$timestamps` off and never touch(), which would put today's date over Linear's.
  *
  * `search` is a column Postgres generates from the title and description, for SearchIssues. It's never written or shown.
  *
@@ -216,23 +221,35 @@ class Issue extends Model
 
         $this->save();
 
+        $this->keepStatusChange($from, $status, $actor, $now);
+    }
+
+    /**
+     * Keep a move between statuses that's been saved, with its actor and time. It's for recordStatus() and the import from
+     * Linear, which saves an issue with Linear's times.
+     *
+     * Call it inside a transaction, with the issue row locked if it already existed.
+     */
+    public function keepStatusChange(?IssueStatus $from, IssueStatus $to, Actor $actor, CarbonInterface $at): void
+    {
         $change = new IssueStatusChange([
             'from_status' => $from,
-            'to_status' => $status,
+            'to_status' => $to,
         ]);
         $change->setActor($actor);
-        $change->setAttribute('created_at', $now);
+        $change->setAttribute('created_at', $at);
 
         $this->statusChanges()->save($change);
     }
 
     /**
-     * Keep a change to a field with its actor, and the issue's `updated_at` as its time. The values are as people read
-     * them. The caller saves the change itself first, and leaves out one that changes nothing.
+     * Keep a change to a field with its actor, and the issue's `updated_at` as its time unless it's given another. The
+     * values are as people read them, and marked sensitive to keep a title out of a logged error's trace. The caller saves
+     * the change itself first, and leaves out one that changes nothing.
      *
      * Call it inside a transaction, with the issue row locked.
      */
-    public function recordChange(IssueField $field, ?string $old, ?string $new, Actor $actor): void
+    public function recordChange(IssueField $field, #[\SensitiveParameter] ?string $old, #[\SensitiveParameter] ?string $new, Actor $actor, ?CarbonInterface $at = null): void
     {
         $change = new IssueChange([
             'field' => $field,
@@ -240,7 +257,7 @@ class Issue extends Model
             'new_value' => $new,
         ]);
         $change->setActor($actor);
-        $change->setAttribute('created_at', $this->updated_at);
+        $change->setAttribute('created_at', $at ?? $this->updated_at);
 
         $this->fieldChanges()->save($change);
     }

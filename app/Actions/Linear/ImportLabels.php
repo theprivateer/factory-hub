@@ -58,8 +58,11 @@ class ImportLabels
 
         $leftOut = $this->leftOut($inLinear);
 
+        $reporters = $this->reporterNames($all);
+
         foreach ($leftOut as $id => $reason) {
-            $report->skip($this->kind($inLinear[$id]), trim($inLinear[$id]['name']), $reason);
+            // A reporter's name isn't printed.
+            $report->skip($this->kind($inLinear[$id]), isset($reporters[$id]) ? 'a label in Reporter' : trim($inLinear[$id]['name']), $reason);
         }
 
         $kept = array_diff_key($inLinear, $leftOut);
@@ -86,6 +89,20 @@ class ImportLabels
             fn (): null => null,
             array_filter($leftOut, fn (string $id): bool => ! $inLinear[$id]['isGroup'], ARRAY_FILTER_USE_KEY),
         );
+    }
+
+    /**
+     * The people the labels in Linear's Reporter group name, for FindReporters. Retired ones count too.
+     *
+     * @param  list<LinearLabel>  $all  labels and groups
+     * @return array<string, string> by the label's id in Linear
+     */
+    public function reporterNames(array $all): array
+    {
+        $inLinear = array_column($all, null, 'id');
+        $labels = array_filter($inLinear, fn (array $label): bool => ! $label['isGroup'] && $this->isReporterGroup($this->parentOf($label, $inLinear)));
+
+        return array_map(fn (array $label): string => trim($label['name']), $labels);
     }
 
     /**
@@ -126,7 +143,7 @@ class ImportLabels
             $reason = match (true) {
                 $label['retiredBy'] !== null => self::RETIRED,
                 $group !== null && $group['retiredBy'] !== null => self::IN_RETIRED_GROUP,
-                $group !== null && $group['isGroup'] && $this->lowered($group['name']) === self::REPORTER_GROUP => self::REPORTER,
+                $this->isReporterGroup($group) => self::REPORTER,
                 default => null,
             };
 
@@ -391,6 +408,14 @@ class ImportLabels
         $group = $this->parentOf($label, $inLinear);
 
         return $group === null ? null : $this->lowered($group['name']);
+    }
+
+    /**
+     * @param  LinearLabel|null  $group
+     */
+    private function isReporterGroup(?array $group): bool
+    {
+        return $group !== null && $group['isGroup'] && $this->lowered($group['name']) === self::REPORTER_GROUP;
     }
 
     /**

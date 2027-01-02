@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * One move of an issue from a status to another, with whoever moved it (a person or a program). A new issue's first
- * status is a change from nothing. Written by Issue::recordStatus() only.
+ * status is a change from nothing. Written by Issue::keepStatusChange() only.
  *
  * @property int $id
  * @property int $issue_id

@@ -43,6 +43,7 @@
         <env name="GITHUB_APP_CLIENT_ID" value=""/>
         <env name="GITHUB_APP_PRIVATE_KEY" value=""/>
         <env name="LINEAR_API_KEY" value=""/>
+        <env name="LINEAR_REPORTERS" value=""/>
         <env name="HUB_HEARTBEAT_URL" value=""/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
