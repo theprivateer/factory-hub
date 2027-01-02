@@ -2,6 +2,7 @@
 
 namespace App\Actions\Linear;
 
+use App\Models\Issue;
 use Carbon\CarbonImmutable;
 use GuzzleHttp\Exception\TransferException;
 use Illuminate\Http\Client\ConnectionException;
@@ -23,6 +24,8 @@ use stdClass;
  * @phpstan-type LinearTeam array{id: string, name: string, key: string}
  * @phpstan-type LinearLabel array{id: string, name: string, color: string, description: string|null, isGroup: bool, groupType: 'singleSelect'|'multiSelect'|null, createdAt: string, parent: array{id: string}|null, team: array{key: string}|null, retiredBy: array{id: string}|null}
  * @phpstan-type LinearProject array{id: string, name: string, description: string, content: string|null, trashed: bool|null, createdAt: string, status: array{type: 'backlog'|'planned'|'started'|'paused'|'completed'|'canceled'}, teams: array{nodes: list<array{id: string, key: string}>, pageInfo: array{hasNextPage: false}}}
+ * @phpstan-type LinearRelation array{id: string, type: 'blocks'|'duplicate'|'related'|'similar', relatedIssue: array{id: string}}
+ * @phpstan-type LinearIssue array{id: string, number: int, title: string, description: string|null, priority: int, createdAt: string, updatedAt: string, startedAt: string|null, completedAt: string|null, trashed: bool|null, labelIds: list<string>, previousIdentifiers: list<string>, state: array{name: string, type: string}, team: array{id: string, key: string}, project: array{id: string}|null, parent: array{id: string}|null, relations: array{nodes: list<LinearRelation>, pageInfo: array{hasNextPage: false}}}
  */
 class LinearApi
 {
@@ -34,11 +37,18 @@ class LinearApi
     /** The most Linear gives at once. */
     private const int PAGE_SIZE = 250;
 
+    /** How many issues to ask for at once. A query can cost 10,000 points, and an issue with its links is about 130. */
+    private const int ISSUES_PAGE_SIZE = 50;
+
     /** Postgres can't keep a null byte. */
     private const string NO_NULL_BYTE = 'not_regex:/\x00/';
 
     /** How Linear writes a time, always in UTC. */
-    private const array TIME = ['required', 'string', 'regex:/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z\z/', 'date'];
+    private const array TIME = ['required', 'string', self::TIME_PATTERN, 'date'];
+
+    private const array TIME_OR_NULL = ['present', 'nullable', 'string', self::TIME_PATTERN, 'date'];
+
+    private const string TIME_PATTERN = 'regex:/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z\z/';
 
     /**
      * Check the key without asking Linear anything.
@@ -158,6 +168,71 @@ class LinearApi
     }
 
     /**
+     * Every issue the key can see, archived ones and those in the trash too, with the links that go out from it. Linear
+     * gives each link once, on the issue it goes from.
+     *
+     * A page is smaller than the others', as the links multiply what it costs. An issue with more links than are asked for
+     * is a failure, so that none is missed. Labels are only their ids, which come whole, and so do the identifiers an issue
+     * had before it moved between teams.
+     *
+     * @return list<LinearIssue>
+     *
+     * @throws LinearReadFailed
+     */
+    public function issues(): array
+    {
+        /** @var list<LinearIssue> $issues */
+        $issues = $this->everyPage(
+            'issues',
+            'id number title description priority createdAt updatedAt startedAt completedAt trashed labelIds previousIdentifiers state { name type } team { id key } project { id } parent { id } relations(first: 50) { nodes { id type relatedIssue { id } } pageInfo { hasNextPage } }',
+            [
+                'id' => ['required', 'string', 'max:255', self::NO_NULL_BYTE],
+                // Linear's schema has both of these as floats, such as 5.0.
+                'number' => ['required', 'numeric:strict', 'integer', 'between:1,'.Issue::NUMBER_MAX],
+                'priority' => ['required', 'numeric:strict', 'integer', 'between:0,4'],
+                'title' => ['required', 'string', self::NO_NULL_BYTE],
+                'description' => ['present', 'nullable', 'string', self::NO_NULL_BYTE],
+                'createdAt' => self::TIME,
+                'updatedAt' => self::TIME,
+                'startedAt' => self::TIME_OR_NULL,
+                'completedAt' => self::TIME_OR_NULL,
+                'trashed' => ['present', 'nullable', 'boolean:strict'],
+                'labelIds.*' => ['required', 'string', 'max:255', self::NO_NULL_BYTE],
+                // Any text, as one that isn't an identifier is passed over.
+                'previousIdentifiers.*' => ['string'],
+                'state' => ['required', 'array', 'required_array_keys:name,type'],
+                'state.name' => ['filled', 'string', self::NO_NULL_BYTE],
+                'state.type' => ['filled', 'string', 'in:triage,backlog,unstarted,started,completed,canceled,duplicate'],
+                'team' => ['required', 'array', 'required_array_keys:id,key'],
+                'team.id' => ['filled', 'string', 'max:255', self::NO_NULL_BYTE],
+                'team.key' => ['filled', 'string', self::NO_NULL_BYTE],
+                'project' => ['present', 'nullable', 'array', 'required_array_keys:id'],
+                'project.id' => ['filled', 'string', 'max:255', self::NO_NULL_BYTE],
+                'parent' => ['present', 'nullable', 'array', 'required_array_keys:id'],
+                'parent.id' => ['filled', 'string', 'max:255', self::NO_NULL_BYTE],
+                'relations' => ['required', 'array', 'required_array_keys:nodes,pageInfo'],
+                'relations.nodes.*' => ['required', 'array'],
+                'relations.nodes.*.id' => ['required', 'string', 'max:255', self::NO_NULL_BYTE],
+                'relations.nodes.*.type' => ['required', 'string', 'in:blocks,duplicate,related,similar'],
+                'relations.nodes.*.relatedIssue' => ['required', 'array', 'required_array_keys:id'],
+                'relations.nodes.*.relatedIssue.id' => ['filled', 'string', 'max:255', self::NO_NULL_BYTE],
+                'relations.pageInfo' => ['filled', 'array', 'required_array_keys:hasNextPage'],
+                'relations.pageInfo.hasNextPage' => ['filled', 'boolean:strict', 'declined'],
+            ],
+            notEmpty: ['startedAt', 'completedAt', 'trashed', 'project', 'parent'],
+            arguments: ', includeArchived: true',
+            lists: ['labelIds', 'previousIdentifiers', 'relations.nodes'],
+            pageSize: self::ISSUES_PAGE_SIZE,
+        );
+
+        return array_map(fn (array $issue): array => [
+            ...$issue,
+            'number' => (int) $issue['number'],
+            'priority' => (int) $issue['priority'],
+        ], $issues);
+    }
+
+    /**
      * Read a list to its end, and check everything in it. Something given twice, as when the list changes between pages,
      * is kept once.
      *
@@ -168,7 +243,7 @@ class LinearApi
      * @param  list<string>  $lists  fields that have to be a list, by path, and can be an empty one
      * @return list<array<string, mixed>>
      */
-    private function everyPage(string $list, string $fields, array $rules, array $notEmpty = [], string $arguments = '', array $lists = []): array
+    private function everyPage(string $list, string $fields, array $rules, array $notEmpty = [], string $arguments = '', array $lists = [], int $pageSize = self::PAGE_SIZE): array
     {
         $query = "query (\$first: Int, \$after: String) { {$list}(first: \$first, after: \$after{$arguments}) { nodes { {$fields} } pageInfo { hasNextPage endCursor } } }";
         $found = [];
@@ -176,7 +251,7 @@ class LinearApi
         $after = null;
 
         do {
-            $answer = $this->ask($query, $after);
+            $answer = $this->ask($query, $after, $pageSize);
             $nodes = data_get($answer, "data.{$list}.nodes");
             $hasNextPage = data_get($answer, "data.{$list}.pageInfo.hasNextPage");
             $after = data_get($answer, "data.{$list}.pageInfo.endCursor");
@@ -239,7 +314,7 @@ class LinearApi
     /**
      * Ask Linear, and again if it's down. Any other failure, and any error at all beside the data, ends it.
      */
-    private function ask(string $query, ?string $after): stdClass
+    private function ask(string $query, ?string $after, int $pageSize): stdClass
     {
         $this->ensureKey();
 
@@ -248,7 +323,7 @@ class LinearApi
                 Sleep::for(1)->second();
             }
 
-            $response = $this->send($query, $after, $this->key());
+            $response = $this->send($query, $after, $pageSize, $this->key());
 
             if ($response === null) {
                 continue;
@@ -275,7 +350,7 @@ class LinearApi
     /**
      * @return Response|null null when no whole answer came
      */
-    private function send(string $query, ?string $after, #[SensitiveParameter] string $key): ?Response
+    private function send(string $query, ?string $after, int $pageSize, #[SensitiveParameter] string $key): ?Response
     {
         try {
             return Http::connectTimeout(5)
@@ -285,7 +360,7 @@ class LinearApi
                 // A personal key goes as it is, without "Bearer".
                 ->withHeader('Authorization', $key)
                 ->withoutRedirecting()
-                ->post(self::ADDRESS, ['query' => $query, 'variables' => ['first' => self::PAGE_SIZE, 'after' => $after]]);
+                ->post(self::ADDRESS, ['query' => $query, 'variables' => ['first' => $pageSize, 'after' => $after]]);
         } catch (ConnectionException|RequestException|TransferException) {
             return null;
         }

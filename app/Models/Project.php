@@ -19,7 +19,7 @@ use LogicException;
  * A project: a name and a key, which prefixes every issue number in it. Every project uses the same statuses.
  *
  * `last_issue_number` is the last number given out in the project. It's only ever moved through
- * allocateIssueNumber(), which locks the row.
+ * allocateIssueNumber() and, for an import, raiseLastIssueNumber(), which both lock the row.
  *
  * @property int $id
  * @property string $name
@@ -128,6 +128,29 @@ class Project extends Model
             $this->syncOriginalAttribute('last_issue_number');
 
             return $number;
+        });
+    }
+
+    /**
+     * Have the next number given out be higher than this one, for issues that bring their numbers with them. The counter
+     * never goes down. It locks the project row, and writes only when the counter goes up.
+     *
+     * @return bool whether it went up
+     */
+    public function raiseLastIssueNumber(int $atLeast): bool
+    {
+        return DB::transaction(function () use ($atLeast): bool {
+            $locked = static::query()->whereKey($this->getKey())->lockForUpdate()->firstOrFail();
+            $isRaised = $atLeast > $locked->last_issue_number;
+
+            if ($isRaised) {
+                static::query()->whereKey($locked->getKey())->update(['last_issue_number' => $atLeast]);
+            }
+
+            $this->last_issue_number = max($atLeast, $locked->last_issue_number);
+            $this->syncOriginalAttribute('last_issue_number');
+
+            return $isRaised;
         });
     }
 

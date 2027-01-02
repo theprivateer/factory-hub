@@ -11,7 +11,9 @@ use Illuminate\Support\Carbon;
  * can point at one record. A row can outlive its record, which then counts as no match. Written by the import only.
  *
  * An initiative's is `<project id>/<team id>`, as a project in several of Linear's teams becomes an initiative in each, and
- * only one points at it.
+ * only one points at it. An issue's is its own id in Linear, which stays the same when it moves to another team. A link's is
+ * the relation's, and only for a link the import made: that's how it knows which ones it can remove, and their rows go with
+ * them.
  *
  * @property int $id
  * @property string $linear_id

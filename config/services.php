@@ -24,6 +24,8 @@ return [
     // Only for linear:import, and only while importing (docs/linear-import.md).
     'linear' => [
         'api_key' => env('LINEAR_API_KEY'),
+        // Whose address each reporter's name is, as Name=address, Name=address.
+        'reporters' => env('LINEAR_REPORTERS'),
     ],
 
     'mailgun' => [

@@ -36,43 +36,6 @@ beforeEach(function () {
 });
 
 /**
- * Run the import, and give what it prints with its white space tidied, a line to each.
- */
-function importFromLinear(int $exitCode = 0): string
-{
-    $code = Artisan::call('linear:import');
-    $output = trim((string) preg_replace('/[^\S\n]+/', ' ', Artisan::output()));
-
-    expect($code)->toBe($exitCode, $output);
-
-    return $output;
-}
-
-/**
- * Every row an import can write, times included.
- *
- * @return array<string, list<array<string, mixed>>>
- */
-function rowsFromLinear(): array
-{
-    return collect(['projects', 'label_groups', 'labels', 'linear_records', 'initiatives', 'initiative_changes', 'description_versions'])
-        ->mapWithKeys(fn (string $table): array => [$table => DB::table($table)->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all()])
-        ->all();
-}
-
-/**
- * Import again, an hour later, and expect nothing at all to have changed.
- */
-function expectASecondRunToChangeNothing(): void
-{
-    $rows = rowsFromLinear();
-    test()->travel(1)->hour();
-
-    expect(importFromLinear())->toEndWith('Nothing changed: Hub already matches Linear.')
-        ->and(rowsFromLinear())->toBe($rows);
-}
-
-/**
  * Hub's labels, by name, each with its group's name.
  *
  * @return array<string, string|null>
@@ -97,8 +60,8 @@ test('an empty Hub gets the projects, the groups and the labels, and a second ru
     ]);
 
     expect(importFromLinear())->toBe(<<<'TEXT'
-        Bringing Linear's teams, labels and projects into the database factory_hub_testing.
-        Read from Linear: 3 teams, 5 labels and groups, 0 projects.
+        Bringing Linear's teams, labels, projects and issues into the database factory_hub_testing.
+        Read from Linear: 3 teams, 5 labels and groups, 0 projects, 0 issues.
 
         Projects: 3 made, 0 changed, 0 unchanged, 0 skipped.
          made: Garden (GRDN)
@@ -112,6 +75,10 @@ test('an empty Hub gets the projects, the groups and the labels, and a second ru
          made: Leak
          made: ready
         Initiatives: 0 made, 0 changed, 0 unchanged, 0 skipped.
+        Issues: 0 made, 0 changed, 0 unchanged, 0 skipped.
+        Links: 0 made, 0 removed, 0 unchanged.
+        Reporters: 0 from a label, 0 from a footer, 0 by default.
+        Made by: 0 by Caitlin, 0 by the capture processor, 0 by you.
 
         Done.
         TEXT);
@@ -229,6 +196,7 @@ describe('what is left out', function () {
         $labels = [
             linearGroup('REPORTER', team: 'GRDN'),
             linearLabel('Robin', [], 'GRDN', 'group-REPORTER-GRDN'),
+            linearLabel('Sam', ['retiredBy' => ['id' => 'person-1']], 'GRDN', 'group-REPORTER-GRDN'),
             linearLabel('Old one', ['retiredBy' => ['id' => 'person-1']]),
             linearGroup('Old group', ['retiredBy' => ['id' => 'person-1']]),
             linearLabel('In the old group', group: 'group-Old group'),
@@ -241,8 +209,11 @@ describe('what is left out', function () {
         expect($output)->toContain('Label groups: 0 made, 0 changed, 0 unchanged, 2 skipped.')
             ->and($output)->toContain('skipped: REPORTER (the reporter is a person in Hub)')
             ->and($output)->toContain('skipped: Old group (retired in Linear)')
-            ->and($output)->toContain('Labels: 1 made, 0 changed, 0 unchanged, 3 skipped.')
-            ->and($output)->toContain('skipped: Robin (the reporter is a person in Hub)')
+            ->and($output)->toContain('Labels: 1 made, 0 changed, 0 unchanged, 4 skipped.')
+            ->and($output)->toContain('skipped: a label in Reporter (the reporter is a person in Hub)')
+            ->and($output)->toContain('skipped: a label in Reporter (retired in Linear)')
+            ->and($output)->not->toContain('Robin')
+            ->and($output)->not->toContain('Sam')
             ->and($output)->toContain('skipped: Old one (retired in Linear)')
             ->and($output)->toContain('skipped: In the old group (its group is retired in Linear)')
             ->and(labelsInHub())->toBe(['ready' => null])
@@ -449,6 +420,86 @@ describe('a label that has changed in Linear since an earlier run', function () 
         'in use by another name' => [fn (): array => [linearLabel('prepared', ['id' => 'label-ready-SHED'], 'SHED'), linearLabel('ready', team: 'POND')]],
         'gone' => [[]],
         'in the Reporter group' => [fn (): array => [linearGroup('Reporter'), linearLabel('ready', [], 'SHED', 'group-Reporter')]],
+    ]);
+
+    test('is never named once it is in the Reporter group, on a second run too', function (array $before, array $after, string $line, int $exitCode = 0) {
+        importThenChange($before, [linearGroup('Reporter'), ...$after]);
+
+        $output = importFromLinear($exitCode);
+        $rows = rowsFromLinear();
+        $this->travel(1)->hour();
+        $again = importFromLinear($exitCode);
+
+        expect($output)->toContain($line)
+            ->and(rowsFromLinear())->toBe($rows);
+
+        foreach ([$output, $again] as $printed) {
+            expect($printed)->not->toContain('Zanzibar')
+                ->and($printed)->not->toContain('ZANZIBAR')
+                ->and($printed)->not->toContain('Quagga');
+        }
+
+        if ($exitCode === 0) {
+            expect($again)->toEndWith('Nothing changed: Hub already matches Linear.');
+        }
+    })->with([
+        'left as it is' => [
+            fn (): array => [linearLabel('Zanzibar')],
+            fn (): array => [linearLabel('Zanzibar', group: 'group-Reporter')],
+            "Label (a name in Reporter): it's left out now, but not every copy is known to be retired. Left as it is.",
+        ],
+        'under another name there' => [
+            fn (): array => [linearLabel('Zanzibar')],
+            fn (): array => [linearLabel('Quagga', ['id' => 'label-Zanzibar'], group: 'group-Reporter')],
+            "Label (a name in Reporter): it's left out now, but not every copy is known to be retired. Left as it is.",
+        ],
+        'retired there' => [
+            fn (): array => [linearLabel('Zanzibar')],
+            fn (): array => [linearLabel('Zanzibar', ['retiredBy' => ['id' => 'person-1']], group: 'group-Reporter')],
+            'changed: (a name in Reporter) (retired)',
+        ],
+        'with a copy outside it that has changed' => [
+            fn (): array => [linearLabel('Zanzibar', team: 'GRDN'), linearLabel('Zanzibar', team: 'SHED')],
+            fn (): array => [linearLabel('ZANZIBAR', ['id' => 'label-Zanzibar-GRDN', 'color' => '#111111'], 'GRDN'), linearLabel('Zanzibar', [], 'SHED', 'group-Reporter')],
+            'changed: (a name in Reporter) (name, colour)',
+        ],
+        'with copies outside it that differ' => [
+            fn (): array => [],
+            fn (): array => [linearLabel('Zanzibar'), linearLabel('Zanzibar', ['color' => '#111111'], 'GRDN'), linearLabel('Zanzibar', [], 'SHED', 'group-Reporter')],
+            "Label (a name in Reporter): its copies differ (colour). Used the workspace's.",
+        ],
+        'with a copy that has another name now' => [
+            fn (): array => [linearLabel('Zanzibar', team: 'GRDN'), linearLabel('Zanzibar', team: 'SHED'), linearLabel('prepared')],
+            fn (): array => [linearLabel('prepared'), linearLabel('prepared', ['id' => 'label-Zanzibar-GRDN'], 'GRDN'), linearLabel('Zanzibar', [], 'SHED', 'group-Reporter')],
+            'Label (a name in Reporter): some of its copies are prepared in Linear now.',
+        ],
+        'with another label that has its name now' => [
+            fn (): array => [linearLabel('ready'), linearLabel('Zanzibar')],
+            fn (): array => [linearLabel('Zanzibar', ['id' => 'label-ready']), linearLabel('Quagga', ['id' => 'label-Zanzibar'], group: 'group-Reporter')],
+            "Label ready: it's (a name in Reporter) in Linear now. Hub still has this one too.",
+        ],
+        'with a retired copy outside it' => [
+            fn (): array => [linearLabel('Zanzibar')],
+            fn (): array => [linearLabel('Zanzibar', group: 'group-Reporter'), linearLabel('zanzibar', ['retiredBy' => ['id' => 'person-1'], 'name' => 'ZANZIBAR'])],
+            'skipped: (a name in Reporter) (retired in Linear)',
+        ],
+        'when a group is refused its name' => [
+            fn (): array => [linearLabel('Zanzibar')],
+            fn (): array => [linearLabel('Zanzibar', group: 'group-Reporter'), linearGroup('Zanzibar')],
+            "Label group (a name in Reporter): There's already a label or group called (a name in Reporter).",
+            1,
+        ],
+        'when it was a group' => [
+            fn (): array => [linearGroup('Zanzibar')],
+            fn (): array => [linearLabel('Quagga', ['id' => 'group-Zanzibar'], group: 'group-Reporter')],
+            "Label group (a name in Reporter): it's left out now, but not every copy is known to be retired. Left as it is.",
+        ],
+        'when the group of its copy is not given' => [
+            fn (): array => [linearLabel('Zanzibar')],
+            fn (): array => [linearLabel('Zanzibar', group: 'group-Reporter'), linearLabel('Zanzibar', [], 'SHED', 'group-Nowhere')],
+            "Label (a name in Reporter): Its group isn't among the groups Linear gave.",
+            1,
+        ],
     ]);
 
     test('is retired when the copies that are still it have been, and the rest have become something else', function (array $became) {
@@ -766,7 +817,7 @@ test('a line that is not valid UTF-8 is still printed', function () {
     fakeLinear([linearTeam('GRDN', 'Garden')]);
     DB::connection()->setDatabaseName("hub\xFF\x9Bdry");
 
-    expect(importFromLinear())->toContain("Bringing Linear's teams, labels and projects into the database hub??dry.");
+    expect(importFromLinear())->toContain("Bringing Linear's teams, labels, projects and issues into the database hub??dry.");
 });
 
 /**
@@ -817,8 +868,8 @@ describe('Linear\'s projects', function () {
         ]);
 
         expect($output)->toBe(<<<'TEXT'
-            Bringing Linear's teams, labels and projects into the database factory_hub_testing.
-            Read from Linear: 2 teams, 0 labels and groups, 3 projects.
+            Bringing Linear's teams, labels, projects and issues into the database factory_hub_testing.
+            Read from Linear: 2 teams, 0 labels and groups, 3 projects, 0 issues.
 
             Projects: 2 made, 0 changed, 0 unchanged, 0 skipped.
              made: Garden (GRDN)
@@ -830,6 +881,10 @@ describe('Linear\'s projects', function () {
              made: Pond liner (SHED)
              made: New roof (SHED)
              skipped: Old fence (it's in Linear's trash)
+            Issues: 0 made, 0 changed, 0 unchanged, 0 skipped.
+            Links: 0 made, 0 removed, 0 unchanged.
+            Reporters: 0 from a label, 0 from a footer, 0 by default.
+            Made by: 0 by Caitlin, 0 by the capture processor, 0 by you.
             Notes:
              Initiative Pond liner: it's in several teams in Linear (GRDN, SHED), so each of their projects has one.
 

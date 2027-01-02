@@ -54,23 +54,32 @@ class ImportLabels
     public function handle(array $all, ImportReport $report): array
     {
         $inLinear = array_column($all, null, 'id');
-        $this->refuseUnknownGroups($inLinear, $report);
-
-        $leftOut = $this->leftOut($inLinear);
-
-        foreach ($leftOut as $id => $reason) {
-            $report->skip($this->kind($inLinear[$id]), trim($inLinear[$id]['name']), $reason);
-        }
-
-        $kept = array_diff_key($inLinear, $leftOut);
-        $groups = $this->merged(array_filter($kept, fn (array $label): bool => $label['isGroup']));
-        $labels = $this->merged(array_filter($kept, fn (array $label): bool => ! $label['isGroup']));
 
         // What Hub had before this run.
         $hubGroups = LabelGroup::query()->orderBy('id')->get();
         $hubLabels = Label::query()->orderBy('id')->get();
         $groupIds = LinearRecord::idsOf(LabelGroup::class);
         $labelIds = LinearRecord::idsOf(Label::class);
+
+        // A reporter's name isn't printed, nor the one that Hub has for a label that's a reporter's now.
+        $reporters = $this->reporterNames($all);
+        $report->hideReporters([
+            ...array_values($reporters),
+            ...array_values($hubGroups->only(array_intersect_key($groupIds, $reporters))->map(fn (LabelGroup $group): string => $group->name)->all()),
+            ...array_values($hubLabels->only(array_intersect_key($labelIds, $reporters))->map(fn (Label $label): string => $label->name)->all()),
+        ]);
+
+        $this->refuseUnknownGroups($inLinear, $report);
+
+        $leftOut = $this->leftOut($inLinear);
+
+        foreach ($leftOut as $id => $reason) {
+            $report->skip($this->kind($inLinear[$id]), isset($reporters[$id]) ? 'a label in Reporter' : trim($inLinear[$id]['name']), $reason);
+        }
+
+        $kept = array_diff_key($inLinear, $leftOut);
+        $groups = $this->merged(array_filter($kept, fn (array $label): bool => $label['isGroup']));
+        $labels = $this->merged(array_filter($kept, fn (array $label): bool => ! $label['isGroup']));
 
         $groupMatches = $this->matched($groups, $hubGroups, $groupIds);
         $labelMatches = $this->matched($labels, $hubLabels, $labelIds);
@@ -86,6 +95,20 @@ class ImportLabels
             fn (): null => null,
             array_filter($leftOut, fn (string $id): bool => ! $inLinear[$id]['isGroup'], ARRAY_FILTER_USE_KEY),
         );
+    }
+
+    /**
+     * The people the labels in Linear's Reporter group name, for FindReporters. Retired ones count too.
+     *
+     * @param  list<LinearLabel>  $all  labels and groups
+     * @return array<string, string> by the label's id in Linear
+     */
+    public function reporterNames(array $all): array
+    {
+        $inLinear = array_column($all, null, 'id');
+        $labels = array_filter($inLinear, fn (array $label): bool => ! $label['isGroup'] && $this->isReporterGroup($this->parentOf($label, $inLinear)));
+
+        return array_map(fn (array $label): string => trim($label['name']), $labels);
     }
 
     /**
@@ -126,7 +149,7 @@ class ImportLabels
             $reason = match (true) {
                 $label['retiredBy'] !== null => self::RETIRED,
                 $group !== null && $group['retiredBy'] !== null => self::IN_RETIRED_GROUP,
-                $group !== null && $group['isGroup'] && $this->lowered($group['name']) === self::REPORTER_GROUP => self::REPORTER,
+                $this->isReporterGroup($group) => self::REPORTER,
                 default => null,
             };
 
@@ -326,7 +349,7 @@ class ImportLabels
             $still = array_keys(array_diff_key($before, $names));
 
             if ($newNames !== []) {
-                $list = implode(' and ', $newNames);
+                $list = $report->withoutReporters(implode(' and ', $newNames), ...array_values($newNames));
                 $report->note($kind, $record->name, $still === []
                     ? "it's {$list} in Linear now. Hub still has this one too."
                     : "some of its copies are {$list} in Linear now.");
@@ -391,6 +414,14 @@ class ImportLabels
         $group = $this->parentOf($label, $inLinear);
 
         return $group === null ? null : $this->lowered($group['name']);
+    }
+
+    /**
+     * @param  LinearLabel|null  $group
+     */
+    private function isReporterGroup(?array $group): bool
+    {
+        return $group !== null && $group['isGroup'] && $this->lowered($group['name']) === self::REPORTER_GROUP;
     }
 
     /**
