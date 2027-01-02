@@ -76,6 +76,12 @@ class ImportInitiatives
                 continue;
             }
 
+            if ($linear['teams']['nodes'] === []) {
+                $report->skip(ImportReport::INITIATIVES, $name, 'Linear gave no team for it');
+
+                continue;
+            }
+
             $keys = [];
 
             foreach ($linear['teams']['nodes'] as $team) {
@@ -139,7 +145,8 @@ class ImportInitiatives
     /**
      * Save each once nothing else that's still to be saved has its name, as the database checks that at every step. So one
      * that takes a name another gives up comes after it. Where they wait for each other in a circle, as when two swap
-     * names, one of them gets a name for the time being, which is in its history.
+     * names, one of them gets a name for the time being, which is in its history. So does one that's refused while giving up
+     * its name, so that what takes the name isn't refused for it too. Nothing is kept then.
      *
      * @param  array<string, Wanted>  $wanted
      * @param  array<string, Initiative>  $matches
@@ -160,32 +167,35 @@ class ImportInitiatives
             [$key, $isCircle] = $this->next($pending, $holders);
             ['linear' => $linear, 'project' => $project, 'name' => $name] = $wanted[$key];
             $match = $matches[$key] ?? null;
+            $shown = $this->shown($name, $project->key);
 
             if ($match !== null) {
                 unset($holders[$this->place($project->id, $match->name)]);
             }
 
-            if ($isCircle && $match !== null) {
-                $report->attempt(
+            if (! $isCircle) {
+                unset($pending[$key]);
+                $initiative = $report->save(
                     ImportReport::INITIATIVES,
-                    $this->shown($name, $project->key),
-                    fn (): Initiative => $this->rename($maker, $match, $this->temporaryName($match, $wanted, $inHub)),
+                    $shown,
+                    $match,
+                    fn (): Initiative => $this->save($maker, $project, $match, $linear),
                 );
 
-                continue;
+                if ($initiative !== null) {
+                    LinearRecord::rememberOnly($key, $initiative);
+                    $saved[$linear['id']][$project->id] = $initiative;
+
+                    continue;
+                }
             }
 
-            unset($pending[$key]);
-            $initiative = $report->save(
-                ImportReport::INITIATIVES,
-                $this->shown($name, $project->key),
-                $match,
-                fn (): Initiative => $this->save($maker, $project, $match, $linear),
-            );
-
-            if ($initiative !== null) {
-                LinearRecord::rememberOnly($key, $initiative);
-                $saved[$linear['id']][$project->id] = $initiative;
+            if ($match !== null && $this->lowered($match->name) !== $this->lowered($name)) {
+                $report->attempt(
+                    ImportReport::INITIATIVES,
+                    $shown,
+                    fn (): Initiative => $this->rename($maker, $match, $this->temporaryName($match, $wanted, $inHub)),
+                );
             }
         }
 

@@ -103,7 +103,7 @@ Once you've moved to Hub for good, delete the key from Linear, from the server's
   - **Mentions of issues** in a description show as `<issue …>` tags for now.
 - **Left out:** archived teams and labels, retired labels, projects in Linear's trash, and the Reporter group with its labels, as the reporter is a person in Hub. An archived team's projects are left out too, unless they're in another team. What Linear gives of these is listed as skipped, with the reason. It doesn't give archived teams and labels, and may not give retired labels ([below](#retired-labels)) or projects in the trash (**check**).
 - **Retired since the last run:** a label that an earlier run brought in is retired in Hub too, once every copy of it is retired in Linear, if Linear says so ([below](#retired-labels)). It stays on the issues that have it.
-- **Gone from Linear:** left alone in Hub, with a note. So is the initiative of a project that's now in the trash, or has left that team.
+- **Gone from Linear:** left alone in Hub, with a note. So is the initiative of a project that's now in the trash, or has left that team. But a new project with the same name in that team takes over its initiative, without a note. The old description stays in its history.
 
 It's all or nothing. If Linear can't be read to the end, or Hub's rules refuse anything, nothing is saved and the exit code is 1.
 

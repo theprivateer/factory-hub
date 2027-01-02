@@ -907,6 +907,20 @@ describe('Linear\'s projects', function () {
         expectASecondRunToChangeNothing();
     });
 
+    test('with no team are skipped, and the rest still come', function () {
+        $output = importInitiatives([
+            linearProject('Pond liner', teams: []),
+            linearProject('Old fence', ['trashed' => true], []),
+            linearProject('New roof'),
+        ]);
+
+        expect($output)->toContain('Initiatives: 1 made, 0 changed, 0 unchanged, 2 skipped.')
+            ->and($output)->toContain('skipped: Pond liner (Linear gave no team for it)')
+            ->and($output)->toContain("skipped: Old fence (it's in Linear's trash)")
+            ->and(array_values(initiativesInHub()))->toBe(['New roof']);
+        expectASecondRunToChangeNothing();
+    });
+
     test('gain an initiative with a team, and leave one behind with a note when they lose it', function () {
         importInitiatives([linearProject('Pond liner')]);
         $garden = hubInitiative('Pond liner');
@@ -923,7 +937,7 @@ describe('Linear\'s projects', function () {
         expectASecondRunToChangeNothing();
     });
 
-    test('are left alone with a note once they have gone, or are in the trash', function (array $after) {
+    test('are left alone with a note once they have gone, are in the trash or have no team', function (array $after) {
         importInitiatives([linearProject('Pond liner')]);
         $rows = rowsFromLinear();
 
@@ -933,6 +947,7 @@ describe('Linear\'s projects', function () {
     })->with([
         'gone' => [[]],
         'in the trash' => [fn (): array => [linearProject('Pond liner', ['trashed' => true])]],
+        'with no team' => [fn (): array => [linearProject('Pond liner', teams: [])]],
     ]);
 
     test('that Hub has already by name are taken over, in that project only, and Hub\'s others are not mentioned', function () {
@@ -1024,6 +1039,29 @@ describe('Linear\'s projects', function () {
             ->and(array_values(initiativesInHub()))->toBe(['one', 'two']);
     });
 
+    test('are not refused for a name that a refused one is giving up', function (array $projects) {
+        importInitiatives([linearProject('one'), linearProject('two')]);
+        $rows = rowsFromLinear();
+
+        $output = importInitiatives($projects, 1);
+
+        expect($output)->toContain('The summary field must not be greater than 255 characters.')
+            ->and($output)->not->toContain('already has an initiative')
+            ->and($output)->not->toContain('Being renamed')
+            ->and(rowsFromLinear())->toBe($rows);
+    })->with([
+        'to a new one' => [fn (): array => [linearProject('three', ['id' => 'project-one', 'description' => str_repeat('a', 256)]), linearProject('one', ['id' => 'new'])]],
+        'to another' => [fn (): array => [linearProject('three', ['id' => 'project-one', 'description' => str_repeat('a', 256)]), linearProject('one', ['id' => 'project-two'])]],
+        'in a swap' => [fn (): array => [linearProject('two', ['id' => 'project-one']), linearProject('one', ['id' => 'project-two', 'description' => str_repeat('a', 256)])]],
+    ]);
+
+    test('are still refused for a name that a refused one keeps', function () {
+        importInitiatives([linearProject('one')]);
+
+        expect(importInitiatives([linearProject('one', ['description' => str_repeat('a', 256)]), linearProject('ONE', ['id' => 'new'])], 1))
+            ->toContain('Initiative ONE (GRDN): GRDN already has an initiative called ONE.');
+    });
+
     test('never collide with a name that is only for the time being', function () {
         importInitiatives([linearProject('one', ['id' => 'a']), linearProject('two', ['id' => 'b'])]);
         $id = hubInitiative('one')->id;
@@ -1050,6 +1088,11 @@ describe('Linear\'s projects', function () {
             ->and($output)->toContain('Nothing was saved')
             ->and($output)->not->toContain('Done.')
             ->and($output)->not->toContain('Zanzibar')
+            ->and(rowsFromLinear())->toBe($rows);
+
+        // On the same answers it's refused again, in the same words.
+        $this->travel(1)->hour();
+        expect(importFromLinear(1))->toBe($output)
             ->and(rowsFromLinear())->toBe($rows);
     })->with([
         'a name that one made in Hub has' => [

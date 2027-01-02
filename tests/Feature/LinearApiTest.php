@@ -232,6 +232,13 @@ test('a workspace with no projects is not a failure', function () {
     expect(app(LinearApi::class)->projects())->toBe([]);
 });
 
+test('a project with no teams is not a failure', function () {
+    $project = linearProject('Pond liner', teams: []);
+    fakeLinear([], projects: [$project]);
+
+    expect(app(LinearApi::class)->projects())->toBe([$project]);
+});
+
 test('a project with a field missing is a failure', function (string $field, ?string $named = null) {
     $project = linearProject(LINEAR_PRIVATE_TEXT, ['description' => LINEAR_PRIVATE_TEXT, 'content' => LINEAR_PRIVATE_TEXT]);
     fakeLinear([], projects: [linearProject('Pond liner'), Arr::except($project, $field)]);
@@ -240,7 +247,7 @@ test('a project with a field missing is a failure', function (string $field, ?st
         ->toBe("Linear's answer isn't in the form Hub expects. In projects, look at: ".($named ?? $field).'.');
 })->with([
     ['id'], ['name'], ['description'], ['content'], ['trashed'], ['createdAt'], ['status'],
-    ['teams', 'teams, teams.pageInfo.hasNextPage'],
+    ['teams', 'teams, teams.pageInfo.hasNextPage, teams.nodes'],
 ]);
 
 test('a project with a field in another form is a failure', function (string $path, mixed $value, ?string $named = null) {
@@ -263,7 +270,8 @@ test('a project with a field in another form is a failure', function (string $pa
     'no type of status' => ['status.type', null],
     'a status with no type' => ['status', ['name' => LINEAR_PRIVATE_TEXT], 'status'],
     'no list of teams' => ['teams.nodes', null],
-    'no teams' => ['teams.nodes', []],
+    'empty text for the list of teams' => ['teams.nodes', ''],
+    'an empty object for the list of teams' => ['teams.nodes', (object) []],
     'teams as an object' => ['teams.nodes', ['first' => ['id' => 'team-GRDN', 'key' => 'GRDN']]],
     'a null team' => ['teams.nodes.0', null, 'teams.nodes.0, teams.nodes.0.id, teams.nodes.0.key'],
     'a team with no id' => ['teams.nodes.0', ['key' => 'GRDN'], 'teams.nodes.0.id'],
